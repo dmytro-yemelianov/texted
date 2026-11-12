@@ -12,6 +12,11 @@ use texted_app::{
     visuals::{Effect, LaceColour, LaceStyle, Look, Machine, Preset},
 };
 use winit::keyboard::{Key, NamedKey};
+#[path = "archive_ui.rs"]
+mod archive_ui;
+#[path = "ornament_ui.rs"]
+mod ornament;
+use crate::lace::archive;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rect {
     pub x: usize,
@@ -67,7 +72,13 @@ const ORN_SHAPE: usize = INSET_Y + 14;
 const MOTION_FLICKER: usize = ORN_SHAPE + 3;
 const MOTION_GROW: usize = ORN_SHAPE + 4;
 const MOTION_SPARKS: usize = ORN_SHAPE + 5;
-const FIELDS: usize = MOTION_SPARKS + 1;
+const ORN_ENABLE: usize = MOTION_SPARKS + 1;
+const ARCHIVE_EDIT: usize = ORN_ENABLE + 1;
+const ARCHIVE_ENABLE: usize = ARCHIVE_EDIT + 1;
+const ARCHIVE_COLOURS: usize = ARCHIVE_EDIT + 2;
+const ARCHIVE_SIZE: usize = ARCHIVE_EDIT + 3;
+const ARCHIVE_STRENGTH: usize = ARCHIVE_EDIT + 4;
+const FIELDS: usize = ARCHIVE_STRENGTH + 1;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -78,7 +89,7 @@ const fn effect(e: Effect) -> usize {
     FIRST_EFFECT + e as usize
 }
 /// Every row sits on one tab; Tab walks the rows in this order.
-const TABS: [Tab; 9] = [
+const TABS: [Tab; 10] = [
     // The palette row draws as a grid of palette cards.
     Tab {
         name: "Palette",
@@ -147,14 +158,25 @@ const TABS: [Tab; 9] = [
     Tab {
         name: "Ornament",
         fields: &[
-            ORN_MATCH,
+            ORN_ENABLE,
             ORN_EDIT,
+            ORN_MATCH,
             ORN_ON,
             ORN_MIX,
             ORN_COLOUR,
             ORN_SHAPE,
             ORN_SHAPE + 1,
             ORN_SHAPE + 2,
+        ],
+    },
+    Tab {
+        name: "UPA",
+        fields: &[
+            ARCHIVE_EDIT,
+            ARCHIVE_ENABLE,
+            ARCHIVE_COLOURS,
+            ARCHIVE_SIZE,
+            ARCHIVE_STRENGTH,
         ],
     },
     Tab {
@@ -166,7 +188,8 @@ const PALETTE_TAB: usize = 0;
 const STYLE_TAB: usize = 1;
 const LACE_TAB: usize = 6;
 const ORN_TAB: usize = 7;
-const MOTION_TAB: usize = 8;
+const ARCHIVE_TAB: usize = 8;
+const MOTION_TAB: usize = 9;
 /// The tab that holds a field.
 fn tab_of(field: usize) -> usize {
     TABS.iter()
@@ -196,6 +219,7 @@ fn slider(field: usize) -> bool {
             | LACE_SPACING
             | LACE_SEED
             | ORN_MIX
+            | ARCHIVE_STRENGTH
     ) || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
         || ((FIRST_EFFECT..SHADOW).contains(&field)
             && !matches!(
@@ -234,6 +258,7 @@ enum TabStrip {
 struct Panel {
     rect: Rect,
     input: usize,
+    label_left: usize,
     row_top: usize,
     step: usize,
     row_h: usize,
@@ -262,6 +287,7 @@ impl Panel {
                 h,
             },
             input,
+            label_left: pad,
             row_top,
             step,
             row_h,
@@ -442,6 +468,18 @@ struct Choice {
     enabled: bool,
 }
 impl Choice {
+    fn button_label(&self, compact: bool) -> &str {
+        if compact {
+            match self.value {
+                Value::ArchiveColours(archive::Colours::Theme) => return "UI",
+                Value::ArchiveColours(archive::Colours::Classic) => return "Red",
+                Value::ArchiveSize(archive::Size::Small) => return "1x",
+                Value::ArchiveSize(archive::Size::FitRow) => return "Fit",
+                _ => {}
+            }
+        }
+        &self.label
+    }
     fn new(label: String, value: Value) -> Self {
         Self {
             label,
@@ -479,6 +517,9 @@ pub(crate) struct AppearanceUi {
     palette_scroll: usize,
     /// The lace style the Ornament tab edits.
     editing: LaceStyle,
+    ornament_previews: ornament::Previews,
+    archive_previews: archive_ui::Previews,
+    archive_editing: u16,
 }
 impl AppearanceUi {
     /// Tells the Lace row whether the face can carry lace; `Some(reason)` blocks turning it on.
@@ -486,6 +527,8 @@ impl AppearanceUi {
         self.lace_unavailable = reason;
     }
     pub fn new(mut settings: Appearance) -> Self {
+        let archive_editing =
+            archive::pattern(settings.visuals().lace.styles.archive.pattern).number;
         settings.typography.normalize();
         settings.pixel_typography.normalize();
         let palette = settings
@@ -514,6 +557,9 @@ impl AppearanceUi {
             slide: None,
             palette_scroll: 0,
             editing: LaceStyle::Lines,
+            ornament_previews: ornament::Previews::default(),
+            archive_previews: archive_ui::Previews::default(),
+            archive_editing,
         }
     }
     pub fn set_terminal_graphics(&mut self, enabled: bool) {
@@ -578,7 +624,7 @@ impl AppearanceUi {
     fn tab_fields(&self, tab: usize) -> &'static [usize] {
         let fields = TABS[tab].fields;
         if tab == ORN_TAB && self.editing.params().iter().all(Option::is_none) {
-            &fields[..ORN_SHAPE - ORN_MATCH]
+            &fields[..fields.len() - 3]
         } else {
             fields
         }
@@ -586,9 +632,74 @@ impl AppearanceUi {
     fn fields(&self) -> &'static [usize] {
         self.tab_fields(self.tab())
     }
+    /// The style gallery owns ORN_EDIT; the remaining fields use ordinary rows.
+    fn row_fields(&self) -> impl Iterator<Item = usize> + '_ {
+        self.fields()
+            .iter()
+            .copied()
+            .filter(|&f| !matches!(f, ORN_EDIT | ARCHIVE_EDIT))
+    }
     /// The edited lace style's settings.
     fn look(&self) -> texted_app::visuals::StyleLook {
         *self.settings.visuals().lace.styles.get(self.editing)
+    }
+    fn step_ornament(&mut self, delta: isize) {
+        let index = LaceStyle::ALL
+            .iter()
+            .position(|s| *s == self.editing)
+            .unwrap();
+        self.editing = LaceStyle::ALL
+            [(index as isize + delta).rem_euclid(LaceStyle::ALL.len() as isize) as usize];
+    }
+    fn select_archive(&mut self, number: u16) {
+        self.archive_editing = archive::pattern(number).number;
+        if !self.cell_backend && self.lace_unavailable.is_none() {
+            self.choose(&Choice::new(
+                String::new(),
+                Value::ArchivePattern(self.archive_editing),
+            ));
+            self.accepted = true;
+        }
+    }
+    fn step_archive(&mut self, delta: isize) {
+        let all = archive::patterns();
+        let at = all
+            .iter()
+            .position(|p| p.number == self.archive_editing)
+            .unwrap_or(0);
+        self.select_archive(
+            all[(at as isize + delta).rem_euclid(all.len() as isize) as usize].number,
+        );
+    }
+    fn archive_active(&self) -> bool {
+        let lace = self.settings.visuals().lace;
+        lace.enabled && lace.styles.dividers && lace.styles.archive.enabled
+    }
+    fn toggle_archive(&mut self) {
+        if self.cell_backend {
+            return;
+        }
+        let on = !self.archive_active();
+        if on && self.lace_unavailable.is_some() {
+            return;
+        }
+        if on {
+            self.select_archive(self.archive_editing);
+        } else {
+            self.choose(&Choice::new(String::new(), Value::ArchiveEnabled(false)));
+        }
+        self.accepted = true;
+    }
+    fn toggle_ornament(&mut self) {
+        if self.cell_backend {
+            return;
+        }
+        let on = !self.look().on;
+        if on && self.lace_unavailable.is_some() {
+            return;
+        }
+        self.choose(&Choice::new(String::new(), Value::OrnOn(on)));
+        self.accepted = true;
     }
     /// A row's title; the Ornament shape rows take the edited style's.
     fn title(&self, field: usize, compact: bool) -> &'static str {
@@ -604,7 +715,7 @@ impl AppearanceUi {
         if slot >= self.rows.get() {
             return None;
         }
-        self.fields().get(self.scroll + slot).copied()
+        self.row_fields().nth(self.scroll + slot)
     }
     fn slot_of(&self, field: usize) -> Option<usize> {
         (0..self.rows.get()).find(|&slot| self.field_at(slot) == Some(field))
@@ -616,12 +727,11 @@ impl AppearanceUi {
         if tab != self.tab() {
             self.scroll = 0;
         }
+        if matches!(self.focus, ORN_EDIT | ARCHIVE_EDIT) {
+            return;
+        }
         let rows = self.rows.get();
-        let index = self
-            .fields()
-            .iter()
-            .position(|&f| f == self.focus)
-            .unwrap_or(0);
+        let index = self.row_fields().position(|f| f == self.focus).unwrap_or(0);
         if index < self.scroll {
             self.scroll = index;
         } else if index >= self.scroll + rows {
@@ -656,6 +766,7 @@ impl AppearanceUi {
             (false, STYLE_TAB) => "Reset defaults",
             (false, LACE_TAB) => "Lace defaults",
             (false, MOTION_TAB) => "Motion off",
+            (false, ARCHIVE_TAB) => "UPA defaults",
             (false, ORN_TAB) => match self.editing {
                 LaceStyle::Lines => "Lines defaults",
                 LaceStyle::Vine => "Vine defaults",
@@ -686,13 +797,23 @@ impl AppearanceUi {
             PALETTE_TAB => Reset::Palette,
             LACE_TAB => Reset::Lace,
             ORN_TAB => Reset::Ornament,
+            ARCHIVE_TAB => Reset::Archive,
             MOTION_TAB => Reset::Motion,
             _ => Reset::PaletteLook,
         };
         AppearanceEdit::new(&mut self.settings, &mut self.editing).reset(scope);
+        if self.tab() == ARCHIVE_TAB {
+            self.archive_editing = self.settings.visuals().lace.styles.archive.pattern;
+        }
         self.palette = self.settings.palette().unwrap();
     }
     pub fn browse(&mut self, forward: bool, width: usize, height: usize, compact: bool) {
+        if self.focus == ARCHIVE_EDIT && self.dropdown.is_none() {
+            return self.step_archive(if forward { 1 } else { -1 });
+        }
+        if self.focus == ORN_EDIT && self.dropdown.is_none() {
+            return self.step_ornament(if forward { 1 } else { -1 });
+        }
         if self.dropdown.is_none()
             && (self.is_slider(self.focus)
                 || self.buttons(width, height, compact, self.focus).is_some())
@@ -917,7 +1038,7 @@ impl AppearanceUi {
         let w = inner / n;
         let widest = choices
             .iter()
-            .map(|c| c.label.chars().count())
+            .map(|c| c.button_label(compact).chars().count())
             .max()
             .unwrap_or(0);
         if widest * cell + if compact { 4 } else { 12 } > w {
@@ -948,6 +1069,10 @@ impl AppearanceUi {
     /// A press on a row: sliders take the pointer's value and follow it, buttons choose
     /// at once, and lists open.
     fn press_field(&mut self, field: usize, x: f32, width: usize, height: usize, compact: bool) {
+        if matches!(field, ORN_EDIT | ARCHIVE_EDIT) {
+            self.set_focus(field);
+            return;
+        }
         if let Some(buttons) = self.buttons(width, height, compact, field) {
             self.cancel_preview();
             self.set_focus(field);
@@ -974,7 +1099,13 @@ impl AppearanceUi {
         had
     }
     fn panel(&self, width: usize, height: usize, compact: bool) -> Panel {
-        let p = Panel::placed(width, height, compact, self.position);
+        let p = if self.tab() == ORN_TAB {
+            ornament::Layout::new(width, height, compact, self.position).panel
+        } else if self.tab() == ARCHIVE_TAB {
+            archive_ui::layout(width, height, compact, self.position).panel
+        } else {
+            Panel::placed(width, height, compact, self.position)
+        };
         self.rows.set(p.rows);
         p
     }
@@ -991,6 +1122,24 @@ impl AppearanceUi {
             return Shape::Grabbing;
         }
         let p = self.panel(width, height, compact);
+        if self.tab() == ORN_TAB
+            && ornament::Layout::new(width, height, compact, self.position)
+                .hit(x, y, self.editing)
+                .is_some()
+        {
+            return Shape::Pointer;
+        }
+        if self.tab() == ARCHIVE_TAB
+            && archive_ui::hit(
+                &archive_ui::layout(width, height, compact, self.position),
+                x,
+                y,
+                self.archive_editing,
+            )
+            .is_some()
+        {
+            return Shape::Pointer;
+        }
         if self.dropdown.is_some_and(|d| {
             self.popup(d, width, height, compact, &self.choices(d.field))
                 .rect
@@ -1046,7 +1195,7 @@ impl AppearanceUi {
             CORNER => Value::Corner(self.settings.visuals().corner_inset),
             INSET_X => Value::Inset(true, self.settings.visuals().inset_x),
             INSET_Y => Value::Inset(false, self.settings.visuals().inset_y),
-            LACE => Value::Lace(self.settings.visuals().lace.enabled),
+            LACE | ORN_ENABLE => Value::Lace(self.settings.visuals().lace.enabled),
             ORN_MATCH => Value::ByLetter(self.settings.visuals().lace.styles.by_letter),
             LACE_DIVIDERS => Value::Dividers(self.settings.visuals().lace.styles.dividers),
             LACE_FLOURISH => Value::Flourishes(self.settings.visuals().lace.styles.flourishes),
@@ -1054,6 +1203,12 @@ impl AppearanceUi {
             MOTION_GROW => Value::Grow(self.settings.visuals().lace.styles.grow),
             MOTION_SPARKS => Value::CaretSparks(self.settings.visuals().lace.styles.caret_sparks),
             ORN_EDIT => Value::Editing(self.editing),
+            ARCHIVE_EDIT => Value::ArchivePattern(self.archive_editing),
+            ARCHIVE_ENABLE => Value::ArchiveEnabled(self.archive_active()),
+            ARCHIVE_COLOURS => {
+                Value::ArchiveColours(self.settings.visuals().lace.styles.archive.colours)
+            }
+            ARCHIVE_SIZE => Value::ArchiveSize(self.settings.visuals().lace.styles.archive.size),
             ORN_ON => Value::OrnOn(self.look().on),
             ORN_MIX => Value::OrnMix(twentieths(self.look().mix).max(1)),
             ORN_COLOUR => Value::OrnColour(self.look().colour),
@@ -1064,6 +1219,9 @@ impl AppearanceUi {
                 Value::OrnShape(i, step)
             }
             LACE_DENSITY => Value::LaceDensity(twentieths(self.settings.visuals().lace.density)),
+            ARCHIVE_STRENGTH => Value::ArchiveStrength(
+                twentieths(self.settings.visuals().lace.styles.archive.strength).max(1),
+            ),
             LACE_STRENGTH => {
                 Value::LaceStrength(twentieths(self.settings.visuals().lace.strength).max(1))
             }
@@ -1126,7 +1284,9 @@ impl AppearanceUi {
                 Some(reason) => format!("Unavailable: {reason}"),
                 None => if v.lace.enabled { "On" } else { "Off" }.into(),
             },
-            Value::LaceDensity(n) | Value::LaceStrength(n) => format!("{:.2}", f32::from(n) / 20.0),
+            Value::LaceDensity(n) | Value::LaceStrength(n) | Value::ArchiveStrength(n) => {
+                format!("{:.2}", f32::from(n) / 20.0)
+            }
             Value::LaceSpacing(n) => format!("{n} {}", if n == 1 { "cell" } else { "cells" }),
             Value::LaceSerifs(on) => if on { "Strokes" } else { "Ignored" }.into(),
             Value::ByLetter(on)
@@ -1136,6 +1296,10 @@ impl AppearanceUi {
             | Value::Grow(on)
             | Value::CaretSparks(on) => if on { "On" } else { "Off" }.into(),
             Value::Editing(style) => style.name().into(),
+            Value::ArchivePattern(number) => archive::pattern(number).name(),
+            Value::ArchiveEnabled(on) => if on { "On" } else { "Off" }.into(),
+            Value::ArchiveColours(colours) => colours.name().into(),
+            Value::ArchiveSize(size) => size.name().into(),
             Value::OrnOn(on) => if on { "On" } else { "Off" }.into(),
             Value::OrnMix(n) => format!("{:.2}", f32::from(n) / 20.0),
             Value::OrnColour(colour) => colour.name().into(),
@@ -1255,7 +1419,7 @@ impl AppearanceUi {
                 .map(|n| Choice::new(n.to_string(), Value::Inset(row == INSET_X, n)))
                 .collect(),
             // A face that cannot carry lace shows On disabled.
-            LACE => [false, true]
+            LACE | ORN_ENABLE => [false, true]
                 .into_iter()
                 .map(|on| Choice {
                     enabled: !on || self.lace_unavailable.is_none(),
@@ -1292,9 +1456,34 @@ impl AppearanceUi {
                     })
                     .collect()
             }
+            ARCHIVE_EDIT => archive::patterns()
+                .iter()
+                .map(|p| Choice::new(p.name(), Value::ArchivePattern(p.number)))
+                .collect(),
+            ARCHIVE_ENABLE => [false, true]
+                .into_iter()
+                .map(|on| Choice {
+                    enabled: !on || self.lace_unavailable.is_none(),
+                    ..Choice::new(
+                        if on { "On" } else { "Off" }.into(),
+                        Value::ArchiveEnabled(on),
+                    )
+                })
+                .collect(),
+            ARCHIVE_COLOURS => [archive::Colours::Theme, archive::Colours::Classic]
+                .into_iter()
+                .map(|c| Choice::new(c.name().into(), Value::ArchiveColours(c)))
+                .collect(),
+            ARCHIVE_SIZE => [archive::Size::Small, archive::Size::FitRow]
+                .into_iter()
+                .map(|s| Choice::new(s.name().into(), Value::ArchiveSize(s)))
+                .collect(),
             ORN_ON => [false, true]
                 .into_iter()
-                .map(|on| Choice::new(if on { "On" } else { "Off" }.into(), Value::OrnOn(on)))
+                .map(|on| Choice {
+                    enabled: !on || self.lace_unavailable.is_none(),
+                    ..Choice::new(if on { "On" } else { "Off" }.into(), Value::OrnOn(on))
+                })
                 .collect(),
             ORN_MIX => (1..=20)
                 .map(|n| Choice::new(format!("{:.2}", f32::from(n) / 20.0), Value::OrnMix(n)))
@@ -1320,6 +1509,14 @@ impl AppearanceUi {
             }
             LACE_DENSITY => (0..=20)
                 .map(|n| Choice::new(format!("{:.2}", f32::from(n) / 20.0), Value::LaceDensity(n)))
+                .collect(),
+            ARCHIVE_STRENGTH => (1..=20)
+                .map(|n| {
+                    Choice::new(
+                        format!("{:.2}", f32::from(n) / 20.0),
+                        Value::ArchiveStrength(n),
+                    )
+                })
                 .collect(),
             LACE_STRENGTH => (1..=20)
                 .map(|n| {
@@ -1391,11 +1588,22 @@ impl AppearanceUi {
         Arc::new(choices)
     }
     fn choose(&mut self, choice: &Choice) {
-        if !choice.enabled || (choice.value == Value::Lace(true) && self.lace_unavailable.is_some())
+        if !choice.enabled
+            || (matches!(
+                choice.value,
+                Value::Lace(true)
+                    | Value::OrnOn(true)
+                    | Value::ArchiveEnabled(true)
+                    | Value::ArchivePattern(_)
+            ) && self.lace_unavailable.is_some())
         {
             return;
         }
-        AppearanceEdit::new(&mut self.settings, &mut self.editing).apply(choice.value);
+        let mut edit = AppearanceEdit::new(&mut self.settings, &mut self.editing);
+        edit.apply(choice.value);
+        if choice.value == Value::OrnOn(true) {
+            edit.apply(Value::Lace(true));
+        }
         self.palette = self.settings.palette().unwrap();
     }
     fn popup(
@@ -1488,7 +1696,7 @@ impl AppearanceUi {
                 return self.palette_scroll != before;
             }
             let visible = self.panel(width, height, compact).rows;
-            let count = self.fields().len();
+            let count = self.row_fields().count();
             if rows == 0.0 || count <= visible {
                 return false;
             }
@@ -1500,7 +1708,8 @@ impl AppearanceUi {
                 (self.scroll + 1).min(most)
             };
             // Keep the focus on a row that is still shown.
-            if self.slot_of(self.focus).is_none() {
+            if !matches!(self.focus, ORN_EDIT | ARCHIVE_EDIT) && self.slot_of(self.focus).is_none()
+            {
                 let edge = if rows > 0.0 { visible - 1 } else { 0 };
                 self.focus = self.field_at(edge).unwrap_or(self.focus);
             }
@@ -1599,6 +1808,37 @@ impl AppearanceUi {
             }
             // The card grid covers the rows; between cards nothing opens a list.
             if matches!(hit_panel(&p, x, y), Some(Hit::Field(_))) {
+                return;
+            }
+        }
+        if self.tab() == ORN_TAB {
+            let layout = ornament::Layout::new(width, height, compact, self.position);
+            if let Some(action) = layout.hit(x, y, self.editing) {
+                self.cancel_preview();
+                self.set_focus(ORN_EDIT);
+                match action {
+                    ornament::Action::Select(style) => {
+                        self.editing = style;
+                        self.scroll = 0;
+                    }
+                    ornament::Action::Toggle(style) => {
+                        self.editing = style;
+                        self.toggle_ornament();
+                    }
+                    ornament::Action::Step(delta) => self.step_ornament(delta),
+                }
+                return;
+            }
+        }
+        if self.tab() == ARCHIVE_TAB {
+            let layout = archive_ui::layout(width, height, compact, self.position);
+            if let Some(action) = archive_ui::hit(&layout, x, y, self.archive_editing) {
+                self.cancel_preview();
+                self.set_focus(ARCHIVE_EDIT);
+                match action {
+                    archive_ui::Action::Select(number) => self.select_archive(number),
+                    archive_ui::Action::Step(delta) => self.step_archive(delta),
+                }
                 return;
             }
         }
@@ -1718,6 +1958,22 @@ impl AppearanceUi {
             Key::Named(NamedKey::Tab) => self.step_focus(input.modifiers.shift_key()),
             Key::Named(NamedKey::PageUp) => self.step_tab(true),
             Key::Named(NamedKey::PageDown) => self.step_tab(false),
+            _ if activate && self.focus == ARCHIVE_EDIT => self.toggle_archive(),
+            Key::Named(key) if self.focus == ARCHIVE_EDIT => match key {
+                NamedKey::ArrowLeft | NamedKey::ArrowUp => self.step_archive(-1),
+                NamedKey::ArrowRight | NamedKey::ArrowDown => self.step_archive(1),
+                NamedKey::Home => self.select_archive(archive::patterns()[0].number),
+                NamedKey::End => self.select_archive(archive::patterns().last().unwrap().number),
+                _ => {}
+            },
+            _ if activate && self.focus == ORN_EDIT => self.toggle_ornament(),
+            Key::Named(key) if self.focus == ORN_EDIT => match key {
+                NamedKey::ArrowLeft | NamedKey::ArrowUp => self.step_ornament(-1),
+                NamedKey::ArrowRight | NamedKey::ArrowDown => self.step_ornament(1),
+                NamedKey::Home => self.editing = LaceStyle::Lines,
+                NamedKey::End => self.editing = LaceStyle::Flame,
+                _ => {}
+            },
             // Arrows walk the palette cards, which apply at once.
             Key::Named(
                 key @ (NamedKey::ArrowLeft
@@ -1875,8 +2131,8 @@ impl AppearanceUi {
                         &self.font_query
                     }
                 )
-            } else if self.fields().len() > p.rows {
-                let total = self.fields().len();
+            } else if self.row_fields().count() > p.rows {
+                let total = self.row_fields().count();
                 let first = self.scroll + 1;
                 let last = (self.scroll + p.rows).min(total);
                 format!(
@@ -1887,6 +2143,18 @@ impl AppearanceUi {
                         "  Tab: field  Enter: list"
                     }
                 )
+            } else if current == ARCHIVE_TAB {
+                if compact {
+                    "Arrows: pattern".into()
+                } else {
+                    "Click or arrows: use pattern   Space: on/off   Tab: controls".into()
+                }
+            } else if current == ORN_TAB {
+                if compact {
+                    "Arrows: style  Space: on".into()
+                } else {
+                    "Click: edit style   Checkbox: enable   Arrows: style   Space: on/off".into()
+                }
             } else if current == PALETTE_TAB && compact {
                 "Arrows: palette".into()
             } else if current == PALETTE_TAB {
@@ -1902,6 +2170,37 @@ impl AppearanceUi {
         if current == PALETTE_TAB {
             self.paint_palettes(draws, font, &p, (width, height), compact);
         }
+        if current == ARCHIVE_TAB {
+            let active = self.archive_active();
+            self.archive_previews.paint(
+                draws,
+                font,
+                &archive_ui::layout(width, height, compact, self.position),
+                (width, height),
+                self.settings.visuals().lace.styles.archive,
+                self.archive_editing,
+                self.settings.editor_typography().family.cell().1,
+                &c,
+                self.focus == ARCHIVE_EDIT,
+                active,
+                self.cell_backend,
+                self.lace_unavailable.as_deref(),
+            );
+        }
+        if current == ORN_TAB {
+            self.ornament_previews.paint(
+                draws,
+                font,
+                &ornament::Layout::new(width, height, compact, self.position),
+                (width, height),
+                &self.settings.visuals().lace.styles,
+                self.editing,
+                &c,
+                self.focus == ORN_EDIT,
+                self.cell_backend,
+                self.lace_unavailable.as_deref(),
+            );
+        }
         for slot in 0..p.rows {
             if current == PALETTE_TAB {
                 break;
@@ -1915,10 +2214,10 @@ impl AppearanceUi {
                 draws,
                 font,
                 (width, height),
-                (r.x + p.pad, text_y),
+                (r.x + p.label_left, text_y),
                 self.title(field, compact),
                 c.text,
-                p.input.saturating_sub(2 * p.pad),
+                p.input.saturating_sub(p.label_left + p.pad),
             );
             draw_box(
                 draws,
@@ -2227,7 +2526,8 @@ impl AppearanceUi {
                     c.input_border,
                 );
             }
-            let text_w = (choice.label.chars().count() as f32 * cell) as usize;
+            let text = choice.button_label(compact);
+            let text_w = (text.chars().count() as f32 * cell) as usize;
             let x = r.x + r.w.saturating_sub(text_w) / 2;
             let colour = if !choice.enabled {
                 c.input_border
@@ -2236,15 +2536,7 @@ impl AppearanceUi {
             } else {
                 c.status_text
             };
-            label(
-                draws,
-                font,
-                (width, height),
-                (x, text_y),
-                &choice.label,
-                colour,
-                r.w,
-            );
+            label(draws, font, (width, height), (x, text_y), text, colour, r.w);
             let on = field == ORN_EDIT
                 && self
                     .settings
@@ -2509,9 +2801,9 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         // The Lace tab's rows.
         "Lace", "Density", "Str", "Spacing", "Serifs", "Pattern", "Divider", "Swash",
         // The Ornament tab's rows; the shape rows take the edited style's titles.
-        "Letters", "Edit", "On", "Mix", "Colour", "Size", "Spacing", "Detail",
+        "Letters", "Edit", "Use", "Mix", "Colour", "Size", "Spacing", "Detail",
         // The Motion tab's rows.
-        "Flicker", "Grow", "Sparks",
+        "Flicker", "Grow", "Sparks", "Lace", "Pattern", "UPA", "Colour", "Size", "Str",
     ];
     const FULL: [&str; FIELDS - Effect::ALL.len()] = [
         "Palette",
@@ -2540,7 +2832,7 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         "Flourishes",
         "By letter",
         "Edit style",
-        "On",
+        "Use style",
         "Mix",
         "Colour",
         "Size",
@@ -2549,6 +2841,12 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         "Flicker",
         "Grow",
         "Caret sparks",
+        "Ornaments",
+        "UPA pattern",
+        "UPA dividers",
+        "Colour",
+        "Size",
+        "Strength",
     ];
     let index = if field >= SHADOW {
         field - Effect::ALL.len()
@@ -2579,6 +2877,226 @@ mod tests {
     use super::*;
     use texted_app::{appearance::Theme, visuals::Visuals};
     use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+    #[test]
+    fn archive_gallery_applies_directly_persists_and_keeps_other_styles() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(ARCHIVE_EDIT);
+        let before = ui.settings.visuals().lace.styles.vine;
+        for (w, h, compact) in [(980, 700, false), (160, 144, true)] {
+            let layout = archive_ui::layout(w, h, compact, None);
+            let (number, r) = archive_ui::cards(&layout, ui.archive_editing)[0];
+            ui.click(w, h, (r.x + r.w / 2) as f32, (r.y + 4) as f32, compact);
+            assert_eq!(ui.settings.visuals().lace.styles.archive.pattern, number);
+            assert!(ui.archive_active() && ui.take_accepted());
+            ui.key(&key_input(NamedKey::ArrowRight, false), w, h, compact);
+            assert_ne!(ui.archive_editing, number);
+            ui.key(&key_input(NamedKey::Enter, false), w, h, compact);
+            assert!(!ui.archive_active() && ui.dropdown.is_none());
+            ui.key(&key_input(NamedKey::Enter, false), w, h, compact);
+            assert!(ui.archive_active());
+            for field in [ARCHIVE_ENABLE, ARCHIVE_COLOURS, ARCHIVE_SIZE] {
+                ui.set_focus(field);
+                ui.panel(w, h, compact);
+                assert!(
+                    ui.buttons(w, h, compact, field).is_some(),
+                    "field {field} must be direct buttons"
+                );
+            }
+            ui.set_focus(ARCHIVE_EDIT);
+        }
+        assert_eq!(ui.settings.visuals().lace.styles.vine, before);
+        let letter_strength = ui.settings.visuals().lace.strength;
+        ui.choose(&Choice::new(String::new(), Value::ArchiveStrength(18)));
+        assert_eq!(ui.settings.visuals().lace.strength, letter_strength);
+        assert_eq!(ui.settings.visuals().lace.styles.archive.strength, 0.9);
+        let encoded = serde_json::to_string(&ui.settings).unwrap();
+        let restored: Appearance = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            restored.visuals().lace.styles.archive,
+            ui.settings.visuals().lace.styles.archive
+        );
+        ui.set_lace_unavailable(Some("unsupported face".into()));
+        ui.choose(&Choice::new(String::new(), Value::ArchiveEnabled(false)));
+        ui.step_archive(1);
+        assert!(!ui.archive_active());
+        ui.set_lace_unavailable(None);
+        ui.set_cell_backend(true);
+        ui.select_archive(70);
+        assert!(!ui.archive_active());
+    }
+    #[test]
+    fn archive_preview_uses_live_settings_and_renders_responsive_layouts() {
+        use crate::{framebuffer::ScreenMapping, raster::Rasterizer};
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(ARCHIVE_EDIT);
+        ui.select_archive(70);
+        let render = |ui: &mut AppearanceUi, w: usize, h: usize, compact: bool| {
+            let mut font = FontEngine::new(if compact { 8.0 } else { 18.0 });
+            let mut draws = DrawList::default();
+            ui.paint(&mut draws, &mut font, w, h, compact);
+            Rasterizer::default()
+                .render(
+                    &draws,
+                    w as u32,
+                    h as u32,
+                    ScreenMapping::new((w as u32, h as u32), None),
+                )
+                .unwrap()
+                .to_vec()
+        };
+        let first = render(&mut ui, 980, 700, false);
+        assert_eq!(first, render(&mut ui, 980, 700, false));
+        ui.choose(&Choice::new(
+            String::new(),
+            Value::ArchiveColours(archive::Colours::Classic),
+        ));
+        let coloured = render(&mut ui, 980, 700, false);
+        assert_ne!(first, coloured);
+        ui.choose(&Choice::new(
+            String::new(),
+            Value::ArchiveSize(archive::Size::FitRow),
+        ));
+        let fitted = render(&mut ui, 980, 700, false);
+        assert_ne!(coloured, fitted);
+        ui.choose(&Choice::new(String::new(), Value::ArchiveStrength(18)));
+        assert_ne!(fitted, render(&mut ui, 980, 700, false));
+        for (w, h, compact) in [
+            (980, 700, false),
+            (700, 500, false),
+            (320, 200, true),
+            (160, 144, true),
+        ] {
+            let pixels = render(&mut ui, w, h, compact);
+            let layout = archive_ui::layout(w, h, compact, None);
+            assert!(layout.panel.rect.x + layout.panel.rect.w <= w);
+            assert!(layout.panel.rect.y + layout.panel.rect.h <= h);
+            assert!(layout.preview.y + layout.preview.h <= layout.panel.row(0).y);
+            if let Some(dir) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+                use std::io::Write;
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut file = std::fs::File::create(
+                    std::path::PathBuf::from(dir).join(format!("upa-{w}x{h}.ppm")),
+                )
+                .unwrap();
+                write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                file.write_all(&pixels).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn ornament_gallery_selects_toggles_and_steps_without_dropdowns() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(ORN_EDIT);
+        for (w, h, compact) in [(980, 700, false), (160, 144, true)] {
+            let layout = ornament::Layout::new(w, h, compact, None);
+            let (style, card) = if layout.wide {
+                layout.cards(ui.editing)[1]
+            } else {
+                layout.cards(ui.editing)[0]
+            };
+            ui.click(
+                w,
+                h,
+                (card.x + card.w / 2) as f32,
+                (card.y + 4) as f32,
+                compact,
+            );
+            assert_eq!(ui.editing, style);
+            assert!(ui.dropdown.is_none() && ui.open);
+            let before = ui.look().on;
+            ui.click(w, h, (card.x + 4) as f32, (card.y + 4) as f32, compact);
+            assert_ne!(ui.look().on, before);
+            assert!(ui.settings.visuals().lace.enabled && ui.take_accepted());
+            ui.key(&key_input(NamedKey::ArrowRight, false), w, h, compact);
+            assert_ne!(ui.editing, style);
+            let before = ui.look().on;
+            ui.key(&key_input(NamedKey::Enter, false), w, h, compact);
+            assert_ne!(ui.look().on, before);
+            assert!(ui.dropdown.is_none());
+        }
+    }
+    #[test]
+    fn ornament_gallery_respects_unavailable_faces_and_cell_terminals() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_focus(ORN_EDIT);
+        ui.editing = LaceStyle::Leaves;
+        ui.set_lace_unavailable(Some("No compatible strokes".into()));
+        ui.toggle_ornament();
+        assert!(!ui.look().on && !ui.settings.visuals().lace.enabled);
+        ui.set_lace_unavailable(None);
+        ui.set_cell_backend(true);
+        ui.toggle_ornament();
+        assert!(!ui.look().on && !ui.settings.visuals().lace.enabled);
+        ui.set_cell_backend(false);
+        ui.toggle_ornament();
+        assert!(ui.look().on && ui.settings.visuals().lace.enabled);
+    }
+    #[test]
+    fn ornament_preview_renders_live_changes_without_editing_settings() {
+        use crate::{framebuffer::ScreenMapping, raster::Rasterizer};
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(ORN_EDIT);
+        ui.editing = LaceStyle::Vine;
+        let mut font = FontEngine::new(18.0);
+        let render = |ui: &mut AppearanceUi, font: &mut FontEngine| {
+            let mut draws = DrawList::default();
+            ui.paint(&mut draws, font, 980, 700, false);
+            Rasterizer::default()
+                .render(&draws, 980, 700, ScreenMapping::new((980, 700), None))
+                .unwrap()
+                .to_vec()
+        };
+        let before = ui.settings.clone();
+        let first = render(&mut ui, &mut font);
+        assert_eq!(render(&mut ui, &mut font), first);
+        assert_eq!(ui.settings, before);
+        ui.choose(&Choice::new(
+            String::new(),
+            Value::OrnColour(LaceColour::Gold),
+        ));
+        let coloured = render(&mut ui, &mut font);
+        assert_ne!(coloured, first);
+        ui.choose(&Choice::new(String::new(), Value::OrnShape(0, 20)));
+        assert_ne!(render(&mut ui, &mut font), coloured);
+        // An explicit destination also makes these real renderings easy to inspect locally.
+        if let Some(directory) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+            use std::io::Write;
+            let directory = std::path::PathBuf::from(directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            for (w, h, compact) in [
+                (980, 700, false),
+                (700, 500, false),
+                (320, 200, true),
+                (160, 144, true),
+            ] {
+                let mut font = if compact {
+                    FontEngine::new(8.0)
+                } else {
+                    FontEngine::new(18.0)
+                };
+                let mut draws = DrawList::default();
+                ui.paint(&mut draws, &mut font, w, h, compact);
+                let mut raster = Rasterizer::default();
+                let bytes = raster
+                    .render(
+                        &draws,
+                        w as u32,
+                        h as u32,
+                        ScreenMapping::new((w as u32, h as u32), None),
+                    )
+                    .unwrap();
+                let mut file =
+                    std::fs::File::create(directory.join(format!("ornaments-{w}x{h}.ppm")))
+                        .unwrap();
+                write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                file.write_all(bytes).unwrap();
+            }
+        }
+    }
     fn press(ui: &mut AppearanceUi, key: NamedKey, compact: bool) {
         let logical = Key::Named(key);
         let (w, h) = if compact { (256, 192) } else { (980, 700) };
@@ -2806,7 +3324,7 @@ mod tests {
             names,
             [
                 "Palette", "Style", "Screen", "Signal", "Pixels", "Frame", "Lace", "Ornament",
-                "Motion"
+                "UPA", "Motion"
             ]
         );
         let mut fields: Vec<usize> = TABS.iter().flat_map(|t| t.fields.iter().copied()).collect();
@@ -2819,11 +3337,21 @@ mod tests {
         assert_eq!(TABS[ORN_TAB].name, "Ornament");
         assert_eq!(
             TABS[ORN_TAB].fields,
-            (ORN_MATCH..MOTION_FLICKER).collect::<Vec<_>>()
+            [
+                ORN_ENABLE,
+                ORN_EDIT,
+                ORN_MATCH,
+                ORN_ON,
+                ORN_MIX,
+                ORN_COLOUR,
+                ORN_SHAPE,
+                ORN_SHAPE + 1,
+                ORN_SHAPE + 2
+            ]
         );
         assert_eq!(
             TABS[MOTION_TAB].fields,
-            (MOTION_FLICKER..FIELDS).collect::<Vec<_>>()
+            (MOTION_FLICKER..=MOTION_SPARKS).collect::<Vec<_>>()
         );
         assert_eq!(
             TABS[LACE_TAB].fields,
@@ -2846,7 +3374,7 @@ mod tests {
             ui.set_focus(tab.fields[0]);
             for &field in ui.tab_fields(index) {
                 assert!(
-                    ui.slot_of(field).is_some(),
+                    matches!(field, ORN_EDIT | ARCHIVE_EDIT) || ui.slot_of(field).is_some(),
                     "{} hides field {field}",
                     tab.name
                 );
@@ -2869,7 +3397,7 @@ mod tests {
             ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
             assert_eq!(ui.focus, expected);
             assert!(
-                ui.slot_of(ui.focus).is_some(),
+                matches!(ui.focus, ORN_EDIT | ARCHIVE_EDIT) || ui.slot_of(ui.focus).is_some(),
                 "field {} is off screen",
                 ui.focus
             );
@@ -2907,12 +3435,13 @@ mod tests {
         for (w, h, compact) in [(980, 700, false), (700, 500, false)] {
             let mut ui = AppearanceUi::new(Appearance::default());
             ui.set_open(true);
-            let p = Panel::new(w, h, compact);
-            let TabStrip::Titles(titles) = p.tabs() else {
-                panic!("{w}x{h} pages its tabs");
-            };
-            let close = p.rect.x + p.rect.w - 28;
-            for (index, title) in titles.iter().enumerate().rev() {
+            for index in (0..TABS.len()).rev() {
+                let p = ui.panel(w, h, compact);
+                let TabStrip::Titles(titles) = p.tabs() else {
+                    panic!("{w}x{h} pages its tabs");
+                };
+                let title = titles[index];
+                let close = p.rect.x + p.rect.w - 28;
                 assert!(
                     title.x + title.w <= close,
                     "{} runs into X",
@@ -2931,9 +3460,6 @@ mod tests {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         let centred = Panel::new(w, h, false).rect;
-        let TabStrip::Titles(titles) = Panel::new(w, h, false).tabs() else {
-            panic!("a window lays out every tab title");
-        };
         // A pointer trembles a pixel or two while pressed.
         let shaky = |ui: &mut AppearanceUi, x: usize, y: usize| {
             let (x, y) = (x as f32, y as f32);
@@ -2942,10 +3468,21 @@ mod tests {
             ui.hover(w, h, x + 2.0, y - 2.0, false);
             ui.end_drag();
         };
-        for (index, title) in titles.iter().enumerate().rev() {
+        for index in (0..TABS.len()).rev() {
+            let TabStrip::Titles(titles) = ui.panel(w, h, false).tabs() else {
+                unreachable!()
+            };
+            let title = titles[index];
             shaky(&mut ui, title.x + 4, title.y + 4);
             assert_eq!(ui.tab(), index);
-            assert_eq!(ui.panel(w, h, false).rect, centred, "{}", TABS[index].name);
+            let expected = if index == ORN_TAB {
+                ornament::Layout::new(w, h, false, None).panel.rect
+            } else if index == ARCHIVE_TAB {
+                archive_ui::layout(w, h, false, None).panel.rect
+            } else {
+                centred
+            };
+            assert_eq!(ui.panel(w, h, false).rect, expected, "{}", TABS[index].name);
         }
         let free = (centred.x + centred.w - 60, centred.y + 15);
         shaky(&mut ui, free.0, free.1);
@@ -3431,7 +3968,7 @@ mod tests {
                 "Flourishes"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 20);
+        assert_eq!(FIELDS, INSET_Y + 26);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Off");
@@ -3462,7 +3999,7 @@ mod tests {
         assert_eq!(ui.tab(), ORN_TAB);
         assert_eq!(
             ui.fields(),
-            &[ORN_MATCH, ORN_EDIT, ORN_ON, ORN_MIX, ORN_COLOUR],
+            &[ORN_ENABLE, ORN_EDIT, ORN_MATCH, ORN_ON, ORN_MIX, ORN_COLOUR],
             "Lines has no shape"
         );
         assert_eq!(ui.field_text(ORN_EDIT), "Lines");
@@ -3471,8 +4008,8 @@ mod tests {
         assert!(ui.settings.visuals().lace.styles.by_letter);
         assert_eq!(ui.field_text(ORN_ON), "On");
         pick(&mut ui, ORN_EDIT, "Vine");
-        assert_eq!(ui.fields().len(), 8);
-        let titles: Vec<&str> = ui.fields()[5..]
+        assert_eq!(ui.fields().len(), 9);
+        let titles: Vec<&str> = ui.fields()[6..]
             .iter()
             .map(|&f| ui.title(f, false))
             .collect();
@@ -3504,7 +4041,7 @@ mod tests {
         assert!(ui.settings.visuals().lace.styles.lines.on);
         // Thorns' shape rows have their own titles.
         pick(&mut ui, ORN_EDIT, "Thorns");
-        let titles: Vec<&str> = ui.fields()[5..]
+        let titles: Vec<&str> = ui.fields()[6..]
             .iter()
             .map(|&f| ui.title(f, true))
             .collect();
@@ -3544,8 +4081,8 @@ mod tests {
         assert!(segments(&ui, 1).is_none(), "eleven resolutions stay a list");
         ui.set_focus(ORN_EDIT);
         assert!(
-            segments(&ui, ORN_EDIT).is_none(),
-            "thirteen styles stay a list"
+            ui.slot_of(ORN_EDIT).is_none(),
+            "styles have their own gallery"
         );
         // A narrow row falls back to the list when the labels do not fit.
         let (cw, ch) = (256, 192);
@@ -3753,8 +4290,12 @@ mod tests {
         ui.set_open(true);
         for _ in 0..FIELDS {
             ui.key(&key_input(NamedKey::Tab, false), w, h, true);
-            let slot = ui.slot_of(ui.focus).expect("focused field is shown");
-            assert!(p.row(slot).y + p.row(slot).h <= p.rect.y + p.buttons);
+            let panel = ui.panel(w, h, true);
+            assert!(panel.rect.y + panel.rect.h <= h);
+            if !matches!(ui.focus, ORN_EDIT | ARCHIVE_EDIT) {
+                let slot = ui.slot_of(ui.focus).expect("focused field is shown");
+                assert!(panel.row(slot).y + panel.row(slot).h <= panel.rect.y + panel.buttons);
+            }
         }
     }
     #[test]

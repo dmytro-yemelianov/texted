@@ -317,17 +317,41 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
     // Empty-space ornaments: a divider in its blank row, a flourish rising into the one
     // above its paragraph's first row.
     for e in lace.extras {
-        let sprite = &e.look.sprite;
-        if sprite.width == 0 || !(is_drawn(at(e.row)) || is_drawn(at(e.row) - 1)) {
+        if !(is_drawn(at(e.row)) || is_drawn(at(e.row) - 1)) {
             continue;
         }
-        let glyph = font.sprite_glyph(sprite);
-        let x = (model.text_start_x as f32 + e.col as f32 * font.char_width_px).round()
-            + sprite.origin[0] as f32 * pixel;
-        let y = row_top(e.row) + 2.0 + sprite.origin[1] as f32 * pixel;
-        let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
-        let color = colours[e.look.style as usize];
-        buffer.push_within([x, y, size[0], size[1]], area, color, Some(glyph));
+        let mut draw = |sprite: &std::sync::Arc<crate::lace::sprite::Sprite>, color: u32| {
+            if sprite.width == 0 {
+                return;
+            }
+            let glyph = font.sprite_glyph(sprite);
+            let x = (model.text_start_x as f32 + e.col as f32 * font.char_width_px).round()
+                + sprite.origin[0] as f32 * pixel;
+            let y = row_top(e.row) + 2.0 + sprite.origin[1] as f32 * pixel;
+            let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
+            buffer.push_within([x, y, size[0], size[1]], area, color, Some(glyph));
+        };
+        match &e.look {
+            crate::lace::service::ExtraLook::Procedural(look) => {
+                draw(&look.sprite, colours[look.style as usize])
+            }
+            crate::lace::service::ExtraLook::Archive {
+                tile,
+                colours,
+                strength,
+            } => {
+                for layer in &tile.layers {
+                    draw(
+                        &layer.sprite,
+                        mix(
+                            model.palette.bg,
+                            colours.resolve(layer.ink, model.palette),
+                            *strength,
+                        ),
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1008,6 +1032,16 @@ mod tests {
         first_row: isize,
         height: usize,
     ) -> (DrawList, Palette, (usize, usize)) {
+        painted_with_extras(text, zoom, lace, first_row, height, &[])
+    }
+    fn painted_with_extras(
+        text: &str,
+        zoom: u16,
+        lace: &[Placed],
+        first_row: isize,
+        height: usize,
+        extras: &[crate::lace::service::Extra],
+    ) -> (DrawList, Palette, (usize, usize)) {
         let snapshot = texted_buffer::TextBuffer::from_string(text.into()).create_snapshot();
         let mut font = FontEngine::with_typography(Typography {
             family: FontFamily::Vga,
@@ -1056,7 +1090,7 @@ mod tests {
                 lace: Some(LaceLayer {
                     placed: lace,
                     looks: &looks,
-                    extras: &[],
+                    extras,
                     colours: [palette.text; crate::visuals::LaceStyle::ALL.len()],
                     first_row,
                     strength: 0.35,
@@ -1090,6 +1124,79 @@ mod tests {
             .enumerate()
             .filter(|(_, d)| d.glyph.is_some() && d.color == palette.text)
             .collect()
+    }
+
+    #[test]
+    fn archive_colour_layers_align_scale_and_clip_in_the_document_renderer() {
+        use crate::lace::{
+            archive,
+            service::{Extra, ExtraLook},
+        };
+        let mut cache = archive::Cache::default();
+        let settings = archive::Settings {
+            colours: archive::Colours::Classic,
+            size: archive::Size::FitRow,
+            ..Default::default()
+        };
+        let tile = cache.get(settings, 192, 16).unwrap();
+        let size = [tile.layers[0].sprite.width, tile.layers[0].sprite.height];
+        let extra = Extra {
+            row: 1,
+            col: 2,
+            look: ExtraLook::Archive {
+                tile: tile.clone(),
+                colours: settings.colours,
+                strength: settings.strength,
+            },
+        };
+        let text = "A quiet place to write.\n\nPatterns keep their shape between paragraphs.";
+        for zoom in [100, 200] {
+            let (list, palette, _) =
+                painted_with_extras(text, zoom, &[], 0, 400, std::slice::from_ref(&extra));
+            let drawn = quads(&list, size);
+            assert_eq!(drawn.len(), tile.layers.len());
+            assert!(drawn.iter().all(|(_, d)| d.rect == drawn[0].1.rect));
+            assert_eq!(drawn[0].1.rect[2], size[0] as f32 * f32::from(zoom) / 100.0);
+            for ((_, draw), layer) in drawn.iter().zip(&tile.layers) {
+                assert_eq!(
+                    draw.color,
+                    mix(
+                        palette.bg,
+                        settings.colours.resolve(layer.ink, &palette),
+                        settings.strength
+                    )
+                );
+            }
+            assert!(drawn.last().unwrap().0 < text_quads(&list, &palette)[0].0);
+            if zoom == 200 {
+                if let Some(dir) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+                    use std::io::Write;
+                    let mut raster = crate::raster::Rasterizer::default();
+                    let pixels = raster
+                        .render(
+                            &list,
+                            800,
+                            400,
+                            crate::framebuffer::ScreenMapping::new((800, 400), None),
+                        )
+                        .unwrap();
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut file = std::fs::File::create(
+                        std::path::PathBuf::from(dir).join("upa-document.ppm"),
+                    )
+                    .unwrap();
+                    write!(file, "P6\n800 400\n255\n").unwrap();
+                    file.write_all(pixels).unwrap();
+                }
+            }
+        }
+        let clipped = Extra { col: -3, ..extra };
+        let (list, _, _) = painted_with_extras(text, 100, &[], 0, 400, &[clipped]);
+        let drawn = quads(&list, size);
+        assert_eq!(drawn.len(), tile.layers.len());
+        assert!(drawn
+            .iter()
+            .all(|(_, d)| d.rect[2] < size[0] as f32 && d.crop[0] > 0.0));
     }
 
     #[test]

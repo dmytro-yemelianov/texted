@@ -1,0 +1,179 @@
+{
+  "version": "texted:upa:v1",
+  "rights_status": "undetermined",
+  "citation": "Hough, Helen. Ukrainian Folk Embroidery Patterns. James G Collins & Associates, 2025. Derived from patterns identified and drawn by Klymentij [Klemens] B. Habdank-Rohozynskyj.",
+  "corpus_sha256": "a1e51d00eba03aa1ee26faef31e3d62d4743171ace3cc43a5f1d05e0e38d750f",
+  "source_sha256": "e083b217283bfb559996d24a32e7826935cb9ff84c30b28a5af0b820f66b81bb",
+  "patterns": [
+    {
+      "id": "p08_L_b09",
+      "number": 8,
+      "pdf_page": 9,
+      "canonical_color_sha256": "74e990d96485a50a58e43ea2b7239d9fa1dbbf47a3af96d4b6b42f55972d1d46",
+      "rows": [
+        "BBDBBBDB",
+        "BDDDBDAD",
+        "DDBDDABA",
+        "DBBBABBA"
+      ]
+    },
+    {
+      "id": "p08_L_b13",
+      "number": 97,
+      "pdf_page": 9,
+      "canonical_color_sha256": "50f09c8b20ac799921fdfd5522447b8d42ba52cddd5e15dc5ea4ecd6909c7889",
+      "rows": [
+        "BAABDDBDD",
+        "AAAABBDDB",
+        "AAAABDDBB",
+        "BAABDDBDD"
+      ]
+    },
+    {
+      "id": "p08_R_b04",
+      "number": 90,
+      "pdf_page": 9,
+      "canonical_color_sha256": "3f8ffe5f3f72cd34590eddcfcc4c76d453ad7c6c04207b96687815ac7c3ac5e7",
+      "rows": [
+        "BDBBBABB",
+        "DDDBBABB",
+        "BDBBAAAB",
+        "ADAAADAA",
+        "DDDDDDDD"
+      ]
+    },
+    {
+      "id": "p08_R_b06",
+      "number": 162,
+      "pdf_page": 9,
+      "canonical_color_sha256": "e8ea69afe555aa3d45b8c648a1c0cc76c43992ad127ca02f2be37c8c2a278191",
+      "rows": [
+        "BBBDD",
+        "DBDAA",
+        "BDBAA",
+        "DBDBB",
+        "DDDDD"
+      ]
+    },
+    {
+      "id": "p08_R_b07",
+      "number": 70,
+      "pdf_page": 9,
+      "canonical_color_sha256": "916adbb9b4ccb0ab36b0ef823a32b30eb96df5011a3fc10d9351166894ed041d",
+      "rows": [
+        "BAABAABBBDDDB",
+        "BBABBABBDDDAD",
+        "AABAABAADDADD",
+        "BBABBABBDADDD",
+        "BAABAABBBDDDB"
+      ]
+    },
+    {
+      "id": "p08_R_b10",
+      "number": 30,
+      "pdf_page": 9,
+      "canonical_color_sha256": "0e1e4f98c8c7ac6e2dab011dc0e8126d9500e6eefb00a753c2fcecceb9b1dc93",
+      "rows": [
+        "DBDDDDBDBDBDDDDBDB",
+        "BDFFFFDBBBDAAAADBB",
+        "DFFFFFFDBDAAAAAADB",
+        "FFFDDFFFDAAADDAAAD",
+        "FFDEEDFDAAADEEDADF",
+        "FDEEEEDAAADEEEEDFF"
+      ]
+    },
+    {
+      "id": "p09_-_b03",
+      "number": 153,
+      "pdf_page": 10,
+      "canonical_color_sha256": "f16ed35b1a0d606b0613f7ed892c4685a9501bc63c1c6f7b5817da2e396b7690",
+      "rows": [
+        "BBDBBBDB",
+        "BDDDBDAD",
+        "DDBDDABA",
+        "DBBBABBA",
+        "BBDBBBDB",
+        "BDDDBDDD",
+        "DDDDDDDD"
+      ]
+    },
+    {
+      "id": "p09_-_b04",
+      "number": 35,
+      "pdf_page": 10,
+      "canonical_color_sha256": "0e79b6ade85103132e84761a5c208b07c824773027ab8422a695f91a3158f777",
+      "rows": [
+        "BBAAAB",
+        "BAAAAA",
+        "DAABAA",
+        "DDBBBD",
+        "DAABAA",
+        "BAAAAA",
+        "BBAAAB"
+      ]
+    },
+    {
+      "id": "p09_-_b07",
+      "number": 20,
+      "pdf_page": 10,
+      "canonical_color_sha256": "19ca1d06c600f1e1bb2dd9d4527c639bae72517ad2dd5fbaa509effeb7c40818",
+      "rows": [
+        "BDDDDDBBDDBBBCBBDDBDDDDDBBDDBBBFBBDD",
+        "BDBBBBDBDDBBCCCBDDBDBBBBDBDDBBFFFBDD",
+        "DBAAABBDBBBCCCCCBBDBEEEBBDBBBFFFFFBB",
+        "BBAAAABBDBBCCCCBBDBBEEEEBBDBBFFFFBBD",
+        "BBAAAAABBDBCCCBBDBBBEEEEEBBDBFFFBBDB",
+        "DBBAABBDDBDBBBBDBDDBBEEBBDDBDBBBBDBD",
+        "DBBBABBDDBDDDDDBBDDBBBEBBDDBDDDDDBBD"
+      ]
+    },
+    {
+      "id": "p10_-_b06",
+      "number": 15,
+      "pdf_page": 11,
+      "canonical_color_sha256": "476276178568fb47b0ae0e7193fa77bfdd4368892438d673ea14e18232c891a1",
+      "rows": [
+        "BBDDDBBBB",
+        "BDDDDDBBB",
+        "DBBBBBDBB",
+        "BDDDDBBDB",
+        "BBDDDDBBD",
+        "DBBBBBDBB",
+        "BDDDDDBBB",
+        "BBDDDBBBB"
+      ]
+    },
+    {
+      "id": "p10_-_b07",
+      "number": 112,
+      "pdf_page": 11,
+      "canonical_color_sha256": "46c385b28540becda5907f7575f4a1a97e83d6f587926ceebb273fb472fa90d3",
+      "rows": [
+        "BBAAABBBBBBDDDBBBB",
+        "BAAAAABBBBDDDDDBBB",
+        "ABBBBBABBDBBBBBDBB",
+        "BAAAABBABBDDDDBBDB",
+        "BBAAAABBABBDDDDBBD",
+        "DBBBBBDBBABBBBBABB",
+        "BDDDDDBBBBAAAAABBB",
+        "BBDDDBBBBBBAAABBBB"
+      ]
+    },
+    {
+      "id": "p11_-_b01",
+      "number": 7,
+      "pdf_page": 12,
+      "canonical_color_sha256": "9da2c0b4eddcaf292d4972794402298afbeade04f5556f392e6cc814970f7630",
+      "rows": [
+        "AAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAADBAABAABAABAABDAA",
+        "AAAADBAABAABDBAABAABDA",
+        "AAAABAABAABDADBAABAABA",
+        "DADBAABAABAAAAABAABAAB",
+        "BDBAABAABDAAAAADBAABAA",
+        "ABAABAABDAAAAAAADBAABA",
+        "AAAAAAAAAAAAAAAAAAAAAA"
+      ]
+    }
+  ]
+}

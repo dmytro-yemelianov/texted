@@ -19,10 +19,10 @@ use super::layer::{
     pick, pick_spot, second_cell, spot_variant, variant, Placed, Row, Selector, Settings, Spot,
     SpotKind,
 };
-use super::sprite::Sprite;
 use super::style::{affinity, divider, flourish, styled, truncate, VARIANTS};
 use super::table::{Entry, Need, Relation, Tables};
 use super::vectorize::FaceMetrics;
+use super::{archive, sprite::Sprite};
 use crate::bitmap_fonts::BitmapFace;
 use crate::bounded_cache::BoundedCache;
 use crate::visuals::{LaceStyle, LaceStyles};
@@ -92,6 +92,7 @@ pub struct LaceService {
     dressed: BoundedCache<DressedKey, (Arc<Entry>, Arc<Sprite>)>,
     /// Empty-space ornaments' sprites by kind, style and look, for `dressed_as` too.
     spot_sprites: BoundedCache<(SpotKind, LaceStyle, u8), Arc<Sprite>>,
+    archive_sprites: archive::Cache,
     /// When each growing connection appeared, and when each recently edited line changed.
     born: HashMap<Place, f64>,
     edited: HashMap<usize, f64>,
@@ -115,7 +116,16 @@ pub struct Look {
 pub struct Extra {
     pub row: usize,
     pub col: isize,
-    pub look: Look,
+    pub look: ExtraLook,
+}
+#[derive(Clone, Debug)]
+pub enum ExtraLook {
+    Procedural(Look),
+    Archive {
+        tile: Arc<archive::Tile>,
+        colours: archive::Colours,
+        strength: f32,
+    },
 }
 
 /// What to draw: the chosen connections and, for each, its look (none when every style
@@ -237,6 +247,7 @@ impl LaceService {
             refinements: 0,
             dressed: BoundedCache::new(MAX_DRESSED, 8 * 1024 * 1024),
             spot_sprites: BoundedCache::new(2048, 4 * 1024 * 1024),
+            archive_sprites: archive::Cache::default(),
             born: HashMap::new(),
             edited: HashMap::new(),
             dressed_as: None,
@@ -500,17 +511,39 @@ impl LaceService {
         // Empty-space ornaments, each in one of the styles that are on.
         let cell = [f32::from(face.cell[0]), f32::from(face.cell[1])];
         let x_top = f32::from(m.x_top);
-        let found = if weights.is_empty() {
+        let found = if weights.is_empty() && !styles.archive.enabled {
             Vec::new()
         } else {
             self.shown.spots.clone()
         };
         let sprites = &mut self.spot_sprites;
+        let archive_sprites = &mut self.archive_sprites;
         self.shown.extras = found
             .into_iter()
-            .map(|spot| {
+            .filter_map(|spot| {
                 let row = &rows[spot.row];
                 let doc_col = spot.col;
+                if let SpotKind::Divider { cells } = spot.kind {
+                    if styles.archive.enabled && styles.dividers {
+                        let tile = archive_sprites.get(
+                            styles.archive,
+                            cells.saturating_mul(face.cell[0]),
+                            face.cell[1],
+                        )?;
+                        return Some(Extra {
+                            row: spot.row,
+                            col: spot.col as isize - row.start_col as isize,
+                            look: ExtraLook::Archive {
+                                tile,
+                                colours: styles.archive.colours,
+                                strength: styles.archive.strength,
+                            },
+                        });
+                    }
+                }
+                if weights.is_empty() {
+                    return None;
+                }
                 let style = pick_spot(row.line, doc_col, spot.kind, seed, &weights)
                     .unwrap_or(LaceStyle::Lines);
                 let look = spot_variant(row.line, doc_col, spot.kind, seed);
@@ -528,11 +561,11 @@ impl LaceService {
                     sprites.insert(key, sprite.clone(), sprite.retained_bytes());
                     sprite
                 };
-                Extra {
+                Some(Extra {
                     row: spot.row,
                     col: spot.col as isize - row.start_col as isize,
-                    look: Look { style, sprite },
-                }
+                    look: ExtraLook::Procedural(Look { style, sprite }),
+                })
             })
             .collect();
         self.shown.styles = Some(*styles);
@@ -931,6 +964,84 @@ mod tests {
     }
 
     #[test]
+    fn archive_dividers_work_without_letter_styles_and_reuse_masks_when_scrolled() {
+        let (mut service, _recv) = service();
+        let face = face(FontFamily::Vga);
+        let metrics = FaceMetrics::measure(
+            |c| face.glyph(c).map(<[u8]>::to_vec),
+            face.width,
+            face.height,
+        )
+        .unwrap();
+        let settings = Settings {
+            density: 1.0,
+            spacing: 1,
+            seed: 1,
+        };
+        let mut styles = LaceStyles::default();
+        styles.lines.on = false;
+        styles.dividers = true;
+        styles.archive.enabled = true;
+        let spots = [Spot {
+            row: 0,
+            col: 12,
+            kind: SpotKind::Divider { cells: 24 },
+        }];
+        let get = |service: &mut LaceService, start_col, styles: &LaceStyles| {
+            let rows = [Row {
+                line: 11,
+                start_col,
+                text: "",
+            }];
+            let shown = service.place(
+                key(face),
+                face,
+                metrics,
+                DOCUMENT,
+                &rows,
+                &spots,
+                settings,
+                styles,
+                0.0,
+            );
+            assert!(shown.looks.is_empty());
+            assert_eq!(shown.extras.len(), 1);
+            assert_eq!(shown.extras[0].col, 12 - start_col as isize);
+            match &shown.extras[0].look {
+                ExtraLook::Archive { tile, .. } => tile.clone(),
+                _ => panic!("archive divider expected"),
+            }
+        };
+        let initial = get(&mut service, 0, &styles);
+        assert!(Arc::ptr_eq(&initial, &get(&mut service, 8, &styles)));
+        styles.archive.colours = archive::Colours::Classic;
+        styles.archive.strength = 0.9;
+        assert!(Arc::ptr_eq(&initial, &get(&mut service, 8, &styles)));
+        styles.archive.pattern = 8;
+        assert!(!Arc::ptr_eq(&initial, &get(&mut service, 8, &styles)));
+        styles.archive.enabled = false;
+        let rows = [Row {
+            line: 11,
+            start_col: 0,
+            text: "",
+        }];
+        assert!(service
+            .place(
+                key(face),
+                face,
+                metrics,
+                DOCUMENT,
+                &rows,
+                &spots,
+                settings,
+                &styles,
+                0.0
+            )
+            .extras
+            .is_empty());
+    }
+
+    #[test]
     fn dividers_and_flourishes_fill_the_blank_row_between_paragraphs() {
         let (mut s, recv) = service();
         let vga = face(FontFamily::Vga);
@@ -1017,7 +1128,10 @@ mod tests {
         assert_eq!(kinds.len(), 2, "{kinds:?}");
         assert_eq!(kinds[0].0, 1, "the divider is on the blank row");
         assert_eq!(kinds[1], (2, 0), "the flourish starts the second paragraph");
-        assert!(l.extras.iter().all(|e| e.look.sprite.width > 8));
+        assert!(l
+            .extras
+            .iter()
+            .all(|e| matches!(&e.look, ExtraLook::Procedural(look) if look.sprite.width > 8)));
         // Every style off: no ornaments either.
         for style in LaceStyle::ALL {
             styles.get_mut(style).on = false;

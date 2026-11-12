@@ -39,6 +39,11 @@ pub(crate) enum Value {
     Editing(LaceStyle),
     /// The edited style's settings: on, mix in twentieths, colour, a shape row's step.
     OrnOn(bool),
+    ArchivePattern(u16),
+    ArchiveEnabled(bool),
+    ArchiveStrength(u8),
+    ArchiveColours(crate::lace::archive::Colours),
+    ArchiveSize(crate::lace::archive::Size),
     OrnMix(u8),
     OrnColour(LaceColour),
     OrnShape(usize, u16),
@@ -56,6 +61,7 @@ pub(crate) enum Reset {
     PaletteLook,
     Lace,
     Ornament,
+    Archive,
     Motion,
 }
 
@@ -128,6 +134,28 @@ impl<'a> AppearanceEdit<'a> {
             Value::CaretSparks(on) => self.visuals_mut().lace.styles.caret_sparks = on,
             Value::Editing(style) => *self.editing = style,
             Value::OrnOn(on) => self.look_mut().on = on,
+            Value::ArchivePattern(number) => {
+                let lace = &mut self.visuals_mut().lace;
+                lace.styles.archive.pattern = crate::lace::archive::pattern(number).number;
+                lace.styles.archive.enabled = true;
+                lace.styles.dividers = true;
+                lace.enabled = true;
+            }
+            Value::ArchiveEnabled(on) => {
+                let lace = &mut self.visuals_mut().lace;
+                lace.styles.archive.enabled = on;
+                if on {
+                    lace.enabled = true;
+                    lace.styles.dividers = true;
+                }
+            }
+            Value::ArchiveStrength(value) => {
+                self.visuals_mut().lace.styles.archive.strength = f32::from(value) / 20.0
+            }
+            Value::ArchiveColours(colours) => {
+                self.visuals_mut().lace.styles.archive.colours = colours
+            }
+            Value::ArchiveSize(size) => self.visuals_mut().lace.styles.archive.size = size,
             Value::OrnMix(n) => self.look_mut().mix = f32::from(n) / 20.0,
             Value::OrnColour(colour) => self.look_mut().colour = colour,
             Value::OrnShape(i, step) => {
@@ -165,6 +193,13 @@ impl<'a> AppearanceEdit<'a> {
     }
     pub fn reset(&mut self, scope: Reset) {
         match scope {
+            Reset::Archive => {
+                let settings = &mut self.visuals_mut().lace.styles.archive;
+                *settings = crate::lace::archive::Settings {
+                    enabled: settings.enabled,
+                    ..Default::default()
+                };
+            }
             Reset::Motion => {
                 let styles = &mut self.visuals_mut().lace.styles;
                 (styles.flicker, styles.grow, styles.caret_sparks) = (false, false, false);

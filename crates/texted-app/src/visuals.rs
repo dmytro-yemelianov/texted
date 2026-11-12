@@ -1051,6 +1051,8 @@ pub struct LaceStyles {
     /// Ornaments in empty space: a rule on the blank row between paragraphs, and a
     /// flourish rising from a paragraph's first letter.
     pub dividers: bool,
+    /// Optional source-bound archive design for paragraph dividers.
+    pub archive: crate::lace::archive::Settings,
     pub flourishes: bool,
     /// Motion: lightning, sparks and flames change their look four times a second; new
     /// connections on an edited line grow in; typed characters throw sparks.
@@ -1076,6 +1078,7 @@ impl Default for LaceStyles {
             flame: StyleLook::defaults(LaceStyle::Flame, false, LaceColour::Ember),
             by_letter: false,
             dividers: false,
+            archive: Default::default(),
             flourishes: false,
             flicker: false,
             grow: false,
@@ -1123,6 +1126,7 @@ impl LaceStyles {
         *Self::default().get(style)
     }
     fn normalized(mut self) -> Self {
+        self.archive = self.archive.normalized();
         for style in LaceStyle::ALL {
             let look = self.get_mut(style);
             *look = look.normalized(style);
