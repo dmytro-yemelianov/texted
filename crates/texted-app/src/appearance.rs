@@ -19,9 +19,13 @@ pub enum Theme {
     /// ShaderWallpaper's Mac System 2.0 and Game Boy machines.
     MacSystem2,
     GameBoy,
+    /// ShaderWallpaper's ZX Spectrum and Atari ST machines; Pixel SSH's own ZX Spectrum and
+    /// Atari palettes are above.
+    ZxBlue,
+    AtariSt,
 }
 impl Theme {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::ModernDark,
         Self::ModernLight,
         Self::Vga,
@@ -34,6 +38,8 @@ impl Theme {
         Self::GreenCrt,
         Self::MacSystem2,
         Self::GameBoy,
+        Self::ZxBlue,
+        Self::AtariSt,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -49,6 +55,8 @@ impl Theme {
             Self::GreenCrt => "Green CRT",
             Self::MacSystem2 => "Mac System 2.0",
             Self::GameBoy => "Game Boy",
+            Self::ZxBlue => "ZX Blue",
+            Self::AtariSt => "Atari ST",
         }
     }
     pub fn step(self, delta: i32) -> Self {
@@ -93,6 +101,14 @@ impl Theme {
             ),
             Self::GameBoy => (
                 0x9cad75, 0x2e3d1f, 0x8e9f68, 0x47592e, 0x1a2412, 0x7d8e57, 0xb5c48f, 0x6e7f4a,
+            ),
+            // The panel is 6% toward white, the selection 30% toward the regions colour, and
+            // search matches 35% and 60% toward details.
+            Self::ZxBlue => (
+                0x050a6b, 0x2eff75, 0x141974, 0xfadb33, 0xff5cdb, 0x0d4e94, 0x5b5357, 0x988749,
+            ),
+            Self::AtariSt => (
+                0x171a1f, 0xd6e6eb, 0x25282c, 0xfab857, 0x87ff9e, 0x29545c, 0x665133, 0x9f7941,
             ),
             Self::ModernDark => unreachable!(),
         };
@@ -604,6 +620,55 @@ mod tests {
             assert_eq!(serde_json::to_string(&theme).unwrap(), format!("\"{id}\""));
             assert!(Theme::ALL.contains(&theme));
         }
+    }
+    #[test]
+    fn shaderwallpaper_zx_and_atari_st_palettes_join_the_themes() {
+        // ShaderWallpaper's background, clock, details and accent, as Mac and Game Boy use them.
+        for (theme, id, name, bg, text, muted, accent) in [
+            (
+                Theme::ZxBlue,
+                "zx_blue",
+                "ZX Blue",
+                0x050a6b,
+                0x2eff75,
+                0xfadb33,
+                0xff5cdb,
+            ),
+            (
+                Theme::AtariSt,
+                "atari_st",
+                "Atari ST",
+                0x171a1f,
+                0xd6e6eb,
+                0xfab857,
+                0x87ff9e,
+            ),
+        ] {
+            let p = theme.palette();
+            assert_eq!(
+                (p.bg, p.text, p.gutter_text, p.caret, p.shadow),
+                (bg, text, muted, accent, 0),
+                "{name}"
+            );
+            assert_eq!(theme.name(), name);
+            assert_eq!(serde_json::to_string(&theme).unwrap(), format!("\"{id}\""));
+            assert!(Theme::ALL.contains(&theme));
+        }
+        assert_eq!(Theme::ALL.len(), 14);
+        use crate::{
+            framebuffer::Framebuffer,
+            visuals::{Machine, Visuals},
+        };
+        assert_eq!(Framebuffer::Auto.resolve(Theme::ZxBlue), Some((256, 192)));
+        assert_eq!(Framebuffer::Auto.resolve(Theme::AtariSt), Some((320, 200)));
+        assert_eq!(
+            Visuals::for_theme(Theme::ZxBlue),
+            Machine::ZxSpectrum.visuals()
+        );
+        assert_eq!(
+            Visuals::for_theme(Theme::AtariSt),
+            Machine::AtariSt.visuals()
+        );
     }
     #[test]
     fn every_theme_has_a_shadow_color_and_it_can_be_overridden() {

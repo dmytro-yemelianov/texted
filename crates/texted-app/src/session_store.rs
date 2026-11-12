@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use texted_io::{DiskStamp, IoManager, LineEnding, TextEncoding};
 const VERSION: u32 = 1;
@@ -141,13 +141,36 @@ impl SessionStore {
         })
     }
     pub fn save(&self, tabs: &[TabState], active: usize) -> Result<(), String> {
+        self.save_with(tabs, active, |path, text| {
+            IoManager::save_rope(path, text, false, LineEnding::Lf)
+        })
+    }
+    fn save_with(
+        &self,
+        tabs: &[TabState],
+        active: usize,
+        mut write: impl FnMut(&Path, &Rope) -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        // Never overwrite drafts belonging to the committed session. Orphans left by an
+        // interrupted save also reserve their names until a later save commits.
+        let old: HashSet<_> = fs::read_dir(&self.dir)
+            .map_err(|e| e.to_string())?
+            .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut next_draft = 0usize;
         let mut saved = Vec::with_capacity(tabs.len());
-        for (index, tab) in tabs.iter().enumerate() {
+        for tab in tabs {
             let draft = match &tab.draft {
                 Some(text) => {
-                    let name = format!("draft-{index}.txt");
-                    IoManager::save_rope(self.dir.join(&name), text, false, LineEnding::Lf)
-                        .map_err(|e| e.to_string())?;
+                    let name = loop {
+                        let name = format!("draft-{next_draft}.txt");
+                        next_draft += 1;
+                        if !old.contains(&name) {
+                            break name;
+                        }
+                    };
+                    write(&self.dir.join(&name), text).map_err(|e| e.to_string())?;
                     Some(name)
                 }
                 None => None,
@@ -170,23 +193,18 @@ impl SessionStore {
                 }),
             });
         }
-        let kept: HashSet<String> = saved.iter().filter_map(|t| t.draft.clone()).collect();
         let json = serde_json::to_string_pretty(&SessionFile {
             version: VERSION,
             active,
             tabs: saved,
         })
         .map_err(|e| e.to_string())?;
-        IoManager::save_atomic(self.dir.join(SESSION), &json, false, LineEnding::Lf)
-            .map_err(|e| e.to_string())?;
-        // Remove old drafts only once the saved session no longer names them.
-        for entry in fs::read_dir(&self.dir)
-            .map_err(|e| e.to_string())?
-            .flatten()
-        {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if is_draft_name(&name) && !kept.contains(&name) {
-                let _ = fs::remove_file(entry.path());
+        write(&self.dir.join(SESSION), &Rope::from_str(&json)).map_err(|e| e.to_string())?;
+        // Only a successful, synced manifest makes old drafts safe to remove. On a
+        // write error keep both generations, since rename may have preceded the error.
+        for name in old {
+            if is_draft_name(&name) {
+                let _ = fs::remove_file(self.dir.join(name));
             }
         }
         Ok(())
@@ -305,6 +323,86 @@ mod tests {
         store.save(&[], 0).unwrap();
         assert!(drafts(&dir).is_empty());
         assert!(store.load().unwrap().tabs.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn failed_saves_preserve_committed_drafts_until_a_retry_succeeds() {
+        // Fail either the second draft or the manifest, after at least one new draft
+        // has reached disk. Reordering tabs must never replace an old tab's text.
+        for fail_at in [2, 3] {
+            let dir = folder(&format!("partial-save-{fail_at}"));
+            let store = SessionStore::open(dir.clone()).unwrap();
+            store
+                .save(
+                    &[tab("/a", Some("UNSAVED A")), tab("/b", Some("UNSAVED B"))],
+                    0,
+                )
+                .unwrap();
+            let manifest = fs::read_to_string(dir.join(SESSION)).unwrap();
+            let before = store.load().unwrap();
+            let changed = [tab("/b", Some("EDITED B")), tab("/a", Some("EDITED A"))];
+            let mut writes = 0;
+            let result = store.save_with(&changed, 1, |path, text| {
+                writes += 1;
+                if writes == fail_at {
+                    return Err(std::io::Error::other("injected write failure"));
+                }
+                IoManager::save_rope(path, text, false, LineEnding::Lf)
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read_to_string(dir.join(SESSION)).unwrap(), manifest);
+            assert_eq!(store.load().unwrap().tabs, before.tabs);
+            for (tab, expected) in before.tabs.iter().zip(["UNSAVED A", "UNSAVED B"]) {
+                assert_eq!(
+                    fs::read_to_string(tab.draft.as_ref().unwrap()).unwrap(),
+                    expected
+                );
+            }
+            // A retry also skips orphan names, then removes both old and orphan drafts.
+            store.save(&changed, 1).unwrap();
+            let after = store.load().unwrap();
+            assert_eq!(after.active, 1);
+            assert_eq!(drafts(&dir).len(), 2);
+            for ((tab, path), expected) in after
+                .tabs
+                .iter()
+                .zip(["/b", "/a"])
+                .zip(["EDITED B", "EDITED A"])
+            {
+                assert_eq!(tab.path.as_deref(), Some(Path::new(path)));
+                assert_eq!(
+                    fs::read_to_string(tab.draft.as_ref().unwrap()).unwrap(),
+                    expected
+                );
+            }
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    #[test]
+    fn an_error_after_manifest_rename_keeps_the_new_drafts_recoverable() {
+        let dir = folder("manifest-renamed");
+        let store = SessionStore::open(dir.clone()).unwrap();
+        store.save(&[tab("/a", Some("old"))], 0).unwrap();
+        let result = store.save_with(&[tab("/b", Some("new"))], 0, |path, text| {
+            IoManager::save_rope(path, text, false, LineEnding::Lf)?;
+            if path.file_name().unwrap() == SESSION {
+                // The atomic writer may rename successfully and then fail to sync its parent.
+                return Err(std::io::Error::other("injected sync failure"));
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        let restored = store.load().unwrap();
+        assert_eq!(restored.tabs[0].path.as_deref(), Some(Path::new("/b")));
+        assert_eq!(
+            fs::read_to_string(restored.tabs[0].draft.as_ref().unwrap()).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            drafts(&dir).len(),
+            2,
+            "both generations remain after an error"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

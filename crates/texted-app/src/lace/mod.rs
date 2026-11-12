@@ -11,6 +11,8 @@ pub mod ligatures;
 #[cfg(test)]
 pub mod model_font;
 pub mod service;
+pub mod sparks;
 pub mod sprite;
+pub mod style;
 pub mod table;
 pub mod vectorize;

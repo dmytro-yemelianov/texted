@@ -685,6 +685,408 @@ const EFFECTS_MODEL: u8 = 2;
 fn wallpaper_model() -> u8 {
     1
 }
+/// How the lace draws a connection: a plain stroke, or one dressed as a plant or a spark.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaceStyle {
+    #[default]
+    Lines,
+    /// A wavy stem with a curled tendril on longer connections.
+    Vine,
+    /// The vine with leaves along it.
+    Leaves,
+    /// A straight stem with backward spikes.
+    Thorns,
+    /// A jagged bolt that forks on longer connections.
+    Lightning,
+    /// Embroidery: cross-stitches over a running stitch.
+    Stitch,
+    /// A circuit trace: square turns, vias at the corners.
+    Circuit,
+    /// Beads on a thread.
+    Beads,
+    /// Two strands twisted round each other.
+    Rope,
+    /// A double wire with barbs.
+    Barbed,
+    /// A rough root with side branches.
+    Roots,
+    /// Little four-point stars on a dotted trail.
+    Sparks,
+    /// Flame tongues rising from the stroke.
+    Flame,
+}
+impl LaceStyle {
+    pub const ALL: [Self; 13] = [
+        Self::Lines,
+        Self::Vine,
+        Self::Leaves,
+        Self::Thorns,
+        Self::Lightning,
+        Self::Stitch,
+        Self::Circuit,
+        Self::Beads,
+        Self::Rope,
+        Self::Barbed,
+        Self::Roots,
+        Self::Sparks,
+        Self::Flame,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lines => "Lines",
+            Self::Vine => "Vine",
+            Self::Leaves => "Leaves",
+            Self::Thorns => "Thorns",
+            Self::Lightning => "Lightning",
+            Self::Stitch => "Stitch",
+            Self::Circuit => "Circuit",
+            Self::Beads => "Beads",
+            Self::Rope => "Rope",
+            Self::Barbed => "Barbed",
+            Self::Roots => "Roots",
+            Self::Sparks => "Sparks",
+            Self::Flame => "Flame",
+        }
+    }
+    /// What the style's size, spacing and detail settings mean, in that order; Lines
+    /// has none.
+    pub fn params(self) -> [Option<StyleParam>; 3] {
+        let p = |title, short, low, high, step, default| {
+            Some(StyleParam {
+                title,
+                short,
+                low,
+                high,
+                step,
+                default,
+            })
+        };
+        match self {
+            Self::Lines => [None, None, None],
+            Self::Vine => [
+                p("Wave", "Wave", 0.0, 2.0, 0.25, 1.0),
+                p("Wavelength", "Wavelen", 3.0, 10.0, 0.5, 6.0),
+                p("Curls", "Curls", 0.0, 1.0, 0.1, 1.0),
+            ],
+            Self::Leaves => [
+                p("Leaf size", "Leaf", 1.5, 4.0, 0.25, 2.75),
+                p("Leaf gap", "Gap", 3.0, 8.0, 0.5, 4.0),
+                p("Stem wave", "Wave", 0.0, 2.0, 0.25, 1.0),
+            ],
+            Self::Thorns => [
+                p("Length", "Length", 1.0, 3.5, 0.25, 2.0),
+                p("Thorn gap", "Gap", 2.0, 6.0, 0.5, 3.0),
+                p("Slant", "Slant", 0.0, 1.0, 0.1, 0.5),
+            ],
+            Self::Lightning => [
+                p("Jag", "Jag", 0.5, 2.5, 0.25, 1.25),
+                p("Kink gap", "Kinks", 2.0, 5.0, 0.5, 3.0),
+                p("Forks", "Forks", 0.0, 1.0, 0.1, 1.0),
+            ],
+            Self::Stitch => [
+                p("Cross", "Cross", 1.0, 3.0, 0.5, 1.5),
+                p("Stitch gap", "Gap", 2.0, 6.0, 0.5, 3.0),
+                p("Thread", "Thread", 0.0, 1.0, 0.1, 0.5),
+            ],
+            Self::Circuit => [
+                p("Via", "Via", 0.0, 2.0, 0.5, 1.0),
+                p("Turn", "Turn", 0.2, 0.8, 0.1, 0.5),
+                p("Chamfer", "Chamfer", 0.0, 1.0, 0.1, 0.5),
+            ],
+            Self::Beads => [
+                p("Bead", "Bead", 0.5, 2.0, 0.25, 1.0),
+                p("Bead gap", "Gap", 2.0, 6.0, 0.5, 3.0),
+                p("Thread", "Thread", 0.0, 1.0, 0.1, 1.0),
+            ],
+            Self::Rope => [
+                p("Twist", "Twist", 0.5, 2.0, 0.25, 1.0),
+                p("Lay", "Lay", 2.0, 8.0, 0.5, 4.0),
+                p("Braid", "Braid", 0.0, 1.0, 0.1, 0.0),
+            ],
+            Self::Barbed => [
+                p("Barb", "Barb", 1.0, 3.0, 0.25, 1.5),
+                p("Barb gap", "Gap", 3.0, 8.0, 0.5, 5.0),
+                p("Twist", "Twist", 0.0, 1.0, 0.25, 0.5),
+            ],
+            Self::Roots => [
+                p("Branch", "Branch", 1.0, 4.0, 0.25, 2.5),
+                p("Branch gap", "Gap", 2.0, 6.0, 0.5, 3.5),
+                p("Forks", "Forks", 0.0, 1.0, 0.1, 0.5),
+            ],
+            Self::Sparks => [
+                p("Star", "Star", 0.5, 2.0, 0.5, 1.0),
+                p("Star gap", "Gap", 3.0, 8.0, 0.5, 4.0),
+                p("Dashes", "Dashes", 0.0, 1.0, 0.1, 0.5),
+            ],
+            Self::Flame => [
+                p("Height", "Height", 1.0, 4.0, 0.25, 2.5),
+                p("Tongue gap", "Gap", 1.5, 4.0, 0.5, 2.5),
+                p("Flicker", "Flicker", 0.0, 1.0, 0.1, 0.5),
+            ],
+        }
+    }
+}
+/// One shape setting of a lace style: its titles and range, in font pixels or as a chance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StyleParam {
+    pub title: &'static str,
+    /// A title that fits seven cells.
+    pub short: &'static str,
+    pub low: f32,
+    pub high: f32,
+    pub step: f32,
+    pub default: f32,
+}
+impl StyleParam {
+    pub fn steps(&self) -> u16 {
+        ((self.high - self.low) / self.step).round() as u16
+    }
+    pub fn value_at(&self, step: u16) -> f32 {
+        self.low + f32::from(step.min(self.steps())) * self.step
+    }
+    pub fn step_of(&self, value: f32) -> u16 {
+        ((value - self.low) / self.step)
+            .round()
+            .clamp(0.0, f32::from(self.steps())) as u16
+    }
+    fn clamp(&self, value: f32) -> f32 {
+        if value.is_finite() {
+            value.clamp(self.low, self.high)
+        } else {
+            self.default
+        }
+    }
+}
+/// A lace style's colour: one of the palette's, or a fixed one. Strength still sets how
+/// far it stands out from the background.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaceColour {
+    /// The text colour, as the lace has always used.
+    #[default]
+    Ink,
+    Accent,
+    Muted,
+    Highlight,
+    Leaf,
+    Moss,
+    Gold,
+    Ember,
+    Rose,
+    Sky,
+    Violet,
+    Frost,
+    Bark,
+}
+impl LaceColour {
+    pub const ALL: [Self; 13] = [
+        Self::Ink,
+        Self::Accent,
+        Self::Muted,
+        Self::Highlight,
+        Self::Leaf,
+        Self::Moss,
+        Self::Gold,
+        Self::Ember,
+        Self::Rose,
+        Self::Sky,
+        Self::Violet,
+        Self::Frost,
+        Self::Bark,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ink => "Ink",
+            Self::Accent => "Accent",
+            Self::Muted => "Muted",
+            Self::Highlight => "Highlight",
+            Self::Leaf => "Leaf",
+            Self::Moss => "Moss",
+            Self::Gold => "Gold",
+            Self::Ember => "Ember",
+            Self::Rose => "Rose",
+            Self::Sky => "Sky",
+            Self::Violet => "Violet",
+            Self::Frost => "Frost",
+            Self::Bark => "Bark",
+        }
+    }
+    pub fn resolve(self, palette: &crate::appearance::Palette) -> u32 {
+        match self {
+            Self::Ink => palette.text,
+            Self::Accent => palette.caret,
+            Self::Muted => palette.gutter_text,
+            Self::Highlight => palette.search_active,
+            Self::Leaf => 0x6abf4b,
+            Self::Moss => 0x8a9a5b,
+            Self::Gold => 0xe8b84a,
+            Self::Ember => 0xe0603a,
+            Self::Rose => 0xd65a8a,
+            Self::Sky => 0x5aa8e8,
+            Self::Violet => 0x9a78dc,
+            Self::Frost => 0xe4eefa,
+            Self::Bark => 0xa0703c,
+        }
+    }
+}
+/// One lace style's settings. Size, spacing and detail mean what `LaceStyle::params` says.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StyleLook {
+    pub on: bool,
+    /// How often connections take this style among the styles that are on, 0.05 to 1.
+    pub mix: f32,
+    pub colour: LaceColour,
+    pub size: f32,
+    pub spacing: f32,
+    pub detail: f32,
+}
+impl Default for StyleLook {
+    /// A style object missing its shape takes the style's defaults when normalised.
+    fn default() -> Self {
+        Self {
+            on: false,
+            mix: 1.0,
+            colour: LaceColour::Ink,
+            size: f32::NAN,
+            spacing: f32::NAN,
+            detail: f32::NAN,
+        }
+    }
+}
+impl StyleLook {
+    pub fn shape(&self) -> [f32; 3] {
+        [self.size, self.spacing, self.detail]
+    }
+    fn defaults(style: LaceStyle, on: bool, colour: LaceColour) -> Self {
+        let [size, spacing, detail] = style.params().map(|p| p.map_or(0.0, |p| p.default));
+        Self {
+            on,
+            mix: 1.0,
+            colour,
+            size,
+            spacing,
+            detail,
+        }
+    }
+    fn normalized(self, style: LaceStyle) -> Self {
+        let [size, spacing, detail] = style.params();
+        let fit = |p: Option<StyleParam>, v: f32| p.map_or(0.0, |p| p.clamp(v));
+        Self {
+            mix: if self.mix.is_finite() {
+                self.mix.clamp(0.05, 1.0)
+            } else {
+                1.0
+            },
+            size: fit(size, self.size),
+            spacing: fit(spacing, self.spacing),
+            detail: fit(detail, self.detail),
+            ..self
+        }
+    }
+}
+/// Every lace style's settings; several can be on at once.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LaceStyles {
+    pub lines: StyleLook,
+    pub vine: StyleLook,
+    pub leaves: StyleLook,
+    pub thorns: StyleLook,
+    pub lightning: StyleLook,
+    pub stitch: StyleLook,
+    pub circuit: StyleLook,
+    pub beads: StyleLook,
+    pub rope: StyleLook,
+    pub barbed: StyleLook,
+    pub roots: StyleLook,
+    pub sparks: StyleLook,
+    pub flame: StyleLook,
+    /// Whether connections lean to styles that suit their letters' shapes.
+    pub by_letter: bool,
+    /// Ornaments in empty space: a rule on the blank row between paragraphs, and a
+    /// flourish rising from a paragraph's first letter.
+    pub dividers: bool,
+    pub flourishes: bool,
+    /// Motion: lightning, sparks and flames change their look four times a second; new
+    /// connections on an edited line grow in; typed characters throw sparks.
+    pub flicker: bool,
+    pub grow: bool,
+    pub caret_sparks: bool,
+}
+impl Default for LaceStyles {
+    fn default() -> Self {
+        Self {
+            lines: StyleLook::defaults(LaceStyle::Lines, true, LaceColour::Ink),
+            vine: StyleLook::defaults(LaceStyle::Vine, false, LaceColour::Leaf),
+            leaves: StyleLook::defaults(LaceStyle::Leaves, false, LaceColour::Moss),
+            thorns: StyleLook::defaults(LaceStyle::Thorns, false, LaceColour::Rose),
+            lightning: StyleLook::defaults(LaceStyle::Lightning, false, LaceColour::Gold),
+            stitch: StyleLook::defaults(LaceStyle::Stitch, false, LaceColour::Ember),
+            circuit: StyleLook::defaults(LaceStyle::Circuit, false, LaceColour::Leaf),
+            beads: StyleLook::defaults(LaceStyle::Beads, false, LaceColour::Violet),
+            rope: StyleLook::defaults(LaceStyle::Rope, false, LaceColour::Gold),
+            barbed: StyleLook::defaults(LaceStyle::Barbed, false, LaceColour::Frost),
+            roots: StyleLook::defaults(LaceStyle::Roots, false, LaceColour::Bark),
+            sparks: StyleLook::defaults(LaceStyle::Sparks, false, LaceColour::Sky),
+            flame: StyleLook::defaults(LaceStyle::Flame, false, LaceColour::Ember),
+            by_letter: false,
+            dividers: false,
+            flourishes: false,
+            flicker: false,
+            grow: false,
+            caret_sparks: false,
+        }
+    }
+}
+impl LaceStyles {
+    pub fn get(&self, style: LaceStyle) -> &StyleLook {
+        match style {
+            LaceStyle::Lines => &self.lines,
+            LaceStyle::Vine => &self.vine,
+            LaceStyle::Leaves => &self.leaves,
+            LaceStyle::Thorns => &self.thorns,
+            LaceStyle::Lightning => &self.lightning,
+            LaceStyle::Stitch => &self.stitch,
+            LaceStyle::Circuit => &self.circuit,
+            LaceStyle::Beads => &self.beads,
+            LaceStyle::Rope => &self.rope,
+            LaceStyle::Barbed => &self.barbed,
+            LaceStyle::Roots => &self.roots,
+            LaceStyle::Sparks => &self.sparks,
+            LaceStyle::Flame => &self.flame,
+        }
+    }
+    pub fn get_mut(&mut self, style: LaceStyle) -> &mut StyleLook {
+        match style {
+            LaceStyle::Lines => &mut self.lines,
+            LaceStyle::Vine => &mut self.vine,
+            LaceStyle::Leaves => &mut self.leaves,
+            LaceStyle::Thorns => &mut self.thorns,
+            LaceStyle::Lightning => &mut self.lightning,
+            LaceStyle::Stitch => &mut self.stitch,
+            LaceStyle::Circuit => &mut self.circuit,
+            LaceStyle::Beads => &mut self.beads,
+            LaceStyle::Rope => &mut self.rope,
+            LaceStyle::Barbed => &mut self.barbed,
+            LaceStyle::Roots => &mut self.roots,
+            LaceStyle::Sparks => &mut self.sparks,
+            LaceStyle::Flame => &mut self.flame,
+        }
+    }
+    /// One style's defaults, as `Default` sets them.
+    pub fn default_of(style: LaceStyle) -> StyleLook {
+        *Self::default().get(style)
+    }
+    fn normalized(mut self) -> Self {
+        for style in LaceStyle::ALL {
+            let look = self.get_mut(style);
+            *look = look.normalized(style);
+        }
+        self
+    }
+}
 /// The lace layer: connecting strokes drawn below the text, off by default.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -700,6 +1102,11 @@ pub struct LaceSettings {
     pub serifs: bool,
     /// Which pattern of connections, 1 to 32.
     pub seed: u32,
+    /// How connections are drawn; each takes one of the styles that are on.
+    pub styles: LaceStyles,
+    /// The previous build's single style, read once and turned into `styles`.
+    #[serde(skip_serializing)]
+    pub style: Option<LaceStyle>,
 }
 impl Default for LaceSettings {
     fn default() -> Self {
@@ -710,6 +1117,8 @@ impl Default for LaceSettings {
             spacing: 1,
             serifs: false,
             seed: 1,
+            styles: LaceStyles::default(),
+            style: None,
         }
     }
 }
@@ -723,11 +1132,19 @@ impl LaceSettings {
                 fallback
             }
         };
+        let mut styles = self.styles;
+        if let Some(only) = self.style {
+            for style in LaceStyle::ALL {
+                styles.get_mut(style).on = style == only;
+            }
+        }
         Self {
             density: finite(self.density, 0.0, 1.0, d.density),
             strength: finite(self.strength, 0.05, 1.0, d.strength),
             spacing: self.spacing.clamp(1, 3),
             seed: self.seed.clamp(1, 32),
+            styles: styles.normalized(),
+            style: None,
             ..self
         }
     }
@@ -779,8 +1196,8 @@ impl Visuals {
     /// The defaults a theme brings, as applying a machine does in ShaderWallpaper.
     pub fn for_theme(theme: Theme) -> Self {
         match theme {
-            Theme::ZxSpectrum => Machine::ZxSpectrum.visuals(),
-            Theme::Atari => Machine::AtariSt.visuals(),
+            Theme::ZxSpectrum | Theme::ZxBlue => Machine::ZxSpectrum.visuals(),
+            Theme::Atari | Theme::AtariSt => Machine::AtariSt.visuals(),
             Theme::MacSystem2 => Machine::MacSystem2.visuals(),
             Theme::GameBoy => Machine::GameBoy.visuals(),
             _ => Self::default(),
@@ -845,6 +1262,122 @@ impl Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lines_alone_are_on_by_default_and_a_single_saved_style_turns_on_alone() {
+        let d = LaceSettings::default();
+        let on: Vec<LaceStyle> = LaceStyle::ALL
+            .into_iter()
+            .filter(|&s| d.styles.get(s).on)
+            .collect();
+        assert_eq!(on, [LaceStyle::Lines]);
+        // The one-style setting of the previous build.
+        let old: Visuals =
+            serde_json::from_str(r#"{"lace":{"enabled":true,"style":"thorns"}}"#).unwrap();
+        let lace = old.normalized().lace;
+        assert!(lace.styles.thorns.on && !lace.styles.lines.on);
+        let json = serde_json::to_string(&lace).unwrap();
+        assert!(!json.contains("\"style\""), "{json}");
+        let again: LaceSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(again, lace);
+    }
+    #[test]
+    fn style_settings_are_clamped_to_each_style_s_ranges() {
+        let mut v = Visuals::default();
+        v.lace.styles.vine = StyleLook {
+            on: true,
+            mix: 0.0,
+            colour: LaceColour::Leaf,
+            size: 9.0,
+            spacing: -1.0,
+            detail: f32::NAN,
+        };
+        let vine = v.normalized().lace.styles.vine;
+        let [size, spacing, detail] = LaceStyle::Vine.params();
+        let (size, spacing, detail) = (size.unwrap(), spacing.unwrap(), detail.unwrap());
+        assert_eq!(vine.mix, 0.05);
+        assert_eq!(vine.size, size.high);
+        assert_eq!(vine.spacing, spacing.low);
+        assert_eq!(vine.detail, detail.default);
+        // Each style's defaults sit inside its ranges, on a step.
+        for style in LaceStyle::ALL {
+            let look = LaceStyles::default().get(style).to_owned();
+            for (param, value) in style.params().into_iter().zip(look.shape()) {
+                let Some(p) = param else { continue };
+                assert!((p.low..=p.high).contains(&value), "{style:?} {}", p.title);
+                let steps = (value - p.low) / p.step;
+                assert!(
+                    (steps - steps.round()).abs() < 1e-4,
+                    "{style:?} {}",
+                    p.title
+                );
+            }
+        }
+        assert!(LaceStyle::Lines.params().iter().all(Option::is_none));
+    }
+    #[test]
+    fn lace_colours_come_from_the_palette_or_are_fixed() {
+        let p = Theme::Vga.palette();
+        assert_eq!(LaceColour::Ink.resolve(&p), p.text);
+        assert_eq!(LaceColour::Accent.resolve(&p), p.caret);
+        assert_eq!(LaceColour::Muted.resolve(&p), p.gutter_text);
+        assert_eq!(LaceColour::Highlight.resolve(&p), p.search_active);
+        assert_eq!(
+            LaceColour::Leaf.resolve(&p),
+            LaceColour::Leaf.resolve(&Theme::Amber.palette())
+        );
+        let names: Vec<&str> = LaceColour::ALL.iter().map(|c| c.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "Ink",
+                "Accent",
+                "Muted",
+                "Highlight",
+                "Leaf",
+                "Moss",
+                "Gold",
+                "Ember",
+                "Rose",
+                "Sky",
+                "Violet",
+                "Frost",
+                "Bark"
+            ]
+        );
+        assert_eq!(
+            serde_json::to_string(&LaceColour::Frost).unwrap(),
+            "\"frost\""
+        );
+    }
+    #[test]
+    fn lace_styles_are_saved_by_name() {
+        let names: Vec<String> = LaceStyle::ALL
+            .iter()
+            .map(|s| serde_json::to_string(s).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "\"lines\"",
+                "\"vine\"",
+                "\"leaves\"",
+                "\"thorns\"",
+                "\"lightning\"",
+                "\"stitch\"",
+                "\"circuit\"",
+                "\"beads\"",
+                "\"rope\"",
+                "\"barbed\"",
+                "\"roots\"",
+                "\"sparks\"",
+                "\"flame\""
+            ]
+        );
+        let vine: LaceSettings =
+            serde_json::from_str(r#"{"styles":{"vine":{"on":true,"mix":0.5}}}"#).unwrap();
+        assert!(vine.styles.vine.on && vine.styles.lines.on);
+        assert!(serde_json::from_str::<LaceSettings>(r#"{"style":"moss"}"#).is_err());
+    }
     #[test]
     fn lace_settings_are_clamped() {
         let wild = |f: fn(&mut LaceSettings)| {

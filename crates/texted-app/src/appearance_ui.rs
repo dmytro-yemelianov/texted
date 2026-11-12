@@ -8,7 +8,7 @@ use texted_app::{
     appearance::{Appearance, FontFamily, MouseCursor, Palette, Theme},
     framebuffer::Framebuffer,
     input::KeyInput,
-    visuals::{Effect, Look, Machine, Preset, Visuals},
+    visuals::{Effect, LaceColour, LaceStyle, LaceStyles, Look, Machine, Preset, Visuals},
 };
 use winit::keyboard::{Key, NamedKey};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,15 +50,186 @@ const LACE_STRENGTH: usize = INSET_Y + 3;
 const LACE_SPACING: usize = INSET_Y + 4;
 const LACE_SERIFS: usize = INSET_Y + 5;
 const LACE_SEED: usize = INSET_Y + 6;
-const FIELDS: usize = LACE_SEED + 1;
+/// Ornaments in empty space.
+const LACE_DIVIDERS: usize = INSET_Y + 7;
+const LACE_FLOURISH: usize = INSET_Y + 8;
+/// The Ornament tab: whether styles follow letter shapes, which style its rows edit, then
+/// that style's settings.
+const ORN_MATCH: usize = INSET_Y + 9;
+const ORN_EDIT: usize = INSET_Y + 10;
+const ORN_ON: usize = INSET_Y + 11;
+const ORN_MIX: usize = INSET_Y + 12;
+const ORN_COLOUR: usize = INSET_Y + 13;
+/// The edited style's size, spacing and detail rows.
+const ORN_SHAPE: usize = INSET_Y + 14;
+/// The Motion tab: flicker, growth and caret sparks.
+const MOTION_FLICKER: usize = ORN_SHAPE + 3;
+const MOTION_GROW: usize = ORN_SHAPE + 4;
+const MOTION_SPARKS: usize = ORN_SHAPE + 5;
+const FIELDS: usize = MOTION_SPARKS + 1;
+/// A panel tab: its title and its rows, in order.
+struct Tab {
+    name: &'static str,
+    fields: &'static [usize],
+}
+/// An effect's row.
+const fn effect(e: Effect) -> usize {
+    FIRST_EFFECT + e as usize
+}
+/// Every row sits on one tab; Tab walks the rows in this order.
+const TABS: [Tab; 9] = [
+    // The palette row draws as a grid of palette cards.
+    Tab {
+        name: "Palette",
+        fields: &[0],
+    },
+    Tab {
+        name: "Style",
+        fields: &[1, 2, 3, 4, 5],
+    },
+    // The tube: presets, timing, and how the glass and its light look.
+    Tab {
+        name: "Screen",
+        fields: &[
+            PRESET,
+            FRAME_RATE,
+            TIME,
+            effect(Effect::Brightness),
+            effect(Effect::Curvature),
+            effect(Effect::ChromaticAberration),
+            effect(Effect::Afterglow),
+            effect(Effect::Vignette),
+            effect(Effect::Bloom),
+        ],
+    },
+    // What the picture picks up on its way to the tube.
+    Tab {
+        name: "Signal",
+        fields: &[
+            effect(Effect::Scanlines),
+            effect(Effect::Jitter),
+            effect(Effect::AntennaHum),
+            effect(Effect::Noise),
+            effect(Effect::Flicker),
+        ],
+    },
+    // The pixel grid and ditherGL's pixel separation.
+    Tab {
+        name: "Pixels",
+        fields: &[
+            effect(Effect::PixelGrid),
+            effect(Effect::Separation),
+            effect(Effect::SeparationStrength),
+            effect(Effect::MatrixSpacing),
+            effect(Effect::InnerSquare),
+            effect(Effect::MatrixBackground),
+        ],
+    },
+    Tab {
+        name: "Frame",
+        fields: &[SHADOW, SHADOW_X, SHADOW_Y, BORDER, CORNER, INSET_X, INSET_Y],
+    },
+    Tab {
+        name: "Lace",
+        fields: &[
+            LACE,
+            LACE_DENSITY,
+            LACE_STRENGTH,
+            LACE_SPACING,
+            LACE_SERIFS,
+            LACE_SEED,
+            LACE_DIVIDERS,
+            LACE_FLOURISH,
+        ],
+    },
+    // The edited style's shape rows show only for styles that have a shape.
+    Tab {
+        name: "Ornament",
+        fields: &[
+            ORN_MATCH,
+            ORN_EDIT,
+            ORN_ON,
+            ORN_MIX,
+            ORN_COLOUR,
+            ORN_SHAPE,
+            ORN_SHAPE + 1,
+            ORN_SHAPE + 2,
+        ],
+    },
+    Tab {
+        name: "Motion",
+        fields: &[MOTION_FLICKER, MOTION_GROW, MOTION_SPARKS],
+    },
+];
+const PALETTE_TAB: usize = 0;
+const STYLE_TAB: usize = 1;
+const LACE_TAB: usize = 6;
+const ORN_TAB: usize = 7;
+const MOTION_TAB: usize = 8;
+/// The tab that holds a field.
+fn tab_of(field: usize) -> usize {
+    TABS.iter()
+        .position(|t| t.fields.contains(&field))
+        .unwrap_or(0)
+}
 /// Whether a Visuals row only works in a window. Graphics terminals draw lace through
 /// the shared raster, so only cell terminals lose the Lace rows.
 fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> bool {
     field >= STYLE_FIELDS
-        && (cell_backend || (terminal_graphics && !(LACE..=LACE_SEED).contains(&field)))
+        && (cell_backend || (terminal_graphics && !(LACE..FIELDS).contains(&field)))
 }
-/// The most rows shown at once; small screens show fewer, and pages scroll.
-const ROWS: usize = 7;
+/// Rows whose values form an ordered scale: they show a slider and never open a list.
+fn slider(field: usize) -> bool {
+    matches!(
+        field,
+        3 | 4
+            | FRAME_RATE
+            | TIME
+            | SHADOW_X
+            | SHADOW_Y
+            | CORNER
+            | INSET_X
+            | INSET_Y
+            | LACE_DENSITY
+            | LACE_STRENGTH
+            | LACE_SPACING
+            | LACE_SEED
+            | ORN_MIX
+    ) || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
+        || ((FIRST_EFFECT..SHADOW).contains(&field)
+            && !matches!(
+                Effect::ALL[field - FIRST_EFFECT],
+                Effect::Separation | Effect::MatrixBackground
+            ))
+}
+/// Character cells kept for a slider's value text, left of its track.
+const SLIDER_VALUE: usize = 7;
+/// How far, in pixels, the pointer may move during a click on the title row before it drags.
+const DRAG_SLOP: f32 = 4.0;
+/// The most rows shown at once: the tallest tab, so a roomy window never scrolls.
+/// Small screens show fewer, and tabs scroll.
+const ROWS: usize = {
+    let mut most = 0;
+    let mut i = 0;
+    while i < TABS.len() {
+        if TABS[i].fields.len() > most {
+            most = TABS[i].fields.len();
+        }
+        i += 1;
+    }
+    most
+};
+/// Where the tab titles go in the title row.
+enum TabStrip {
+    /// Every tab's title, in tab order.
+    Titles(Vec<Rect>),
+    /// A narrow panel shows only the current tab's title, between arrows that turn the tabs.
+    Pager {
+        back: Rect,
+        title: Rect,
+        forward: Rect,
+    },
+}
 struct Panel {
     rect: Rect,
     input: usize,
@@ -135,15 +306,80 @@ impl Panel {
             h: self.row_h,
         }
     }
-    /// The Style and Visuals page tabs in the title row.
-    fn tab(&self, visuals: bool) -> Rect {
-        let compact = self.pad == 8;
-        let (style_w, visuals_w, h) = if compact { (48, 64, 16) } else { (72, 96, 28) };
+    /// Palette cards per row: two where both fit a name and a few swatches.
+    fn palette_columns(&self) -> usize {
+        let min = if self.pad == 8 { 168 } else { 300 };
+        let room = self.rect.w.saturating_sub(2 * self.pad);
+        if room >= 2 * min + self.pad {
+            2
+        } else {
+            1
+        }
+    }
+    /// Rows of palette cards: every row but the last, which holds the colour strip.
+    fn card_rows(&self) -> usize {
+        self.rows.saturating_sub(1).max(1)
+    }
+    /// A palette card's place in the grid, across the whole panel width.
+    fn card(&self, row: usize, column: usize) -> Rect {
+        let columns = self.palette_columns();
+        let room = self.rect.w.saturating_sub(2 * self.pad);
+        let w = room.saturating_sub((columns - 1) * self.pad) / columns;
         Rect {
-            x: self.rect.x + self.pad + if visuals { style_w } else { 0 },
-            y: self.rect.y + if compact { 2 } else { 10 },
-            w: if visuals { visuals_w } else { style_w },
+            x: self.rect.x + self.pad + column * (w + self.pad),
+            y: self.rect.y + self.row_top + row * self.step,
+            w,
+            h: self.row_h,
+        }
+    }
+    /// The palette's colour strip, in the last row's value column.
+    fn strip(&self) -> Option<Rect> {
+        (self.rows >= 2).then(|| self.row(self.rows - 1))
+    }
+    /// The tab titles, left of the close button's last 28 pixels of the title row.
+    fn tabs(&self) -> TabStrip {
+        let compact = self.pad == 8;
+        let (cell, gap, top, h) = if compact {
+            (8, 16, 2, 16)
+        } else {
+            (9, 24, 10, 28)
+        };
+        let start = self.rect.x + self.pad;
+        let end = self.rect.x + self.rect.w.saturating_sub(28);
+        let at = |x, w| Rect {
+            x,
+            y: self.rect.y + top,
+            w,
             h,
+        };
+        // The widest gap that fits; the last title needs no gap after it.
+        for gap in [gap, cell] {
+            let widths = TABS.iter().map(|t| t.name.chars().count() * cell + gap);
+            if start + widths.clone().sum::<usize>() - gap <= end {
+                let mut x = start;
+                let mut titles: Vec<Rect> = widths
+                    .map(|w| {
+                        x += w;
+                        at(x - w, w)
+                    })
+                    .collect();
+                if let Some(last) = titles.last_mut() {
+                    last.w -= gap;
+                }
+                return TabStrip::Titles(titles);
+            }
+        }
+        let arrow = 2 * cell;
+        let longest = TABS
+            .iter()
+            .map(|t| t.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        let title = longest * cell + cell;
+        TabStrip::Pager {
+            back: at(start, arrow),
+            title: at(start + arrow, title),
+            forward: at(start + arrow + title, arrow),
         }
     }
 }
@@ -151,11 +387,12 @@ impl Panel {
 enum Hit {
     Close,
     Reset,
-    /// A row slot; the page and its scroll decide which field it shows.
+    /// A row slot; the tab and its scroll decide which field it shows.
     Field(usize),
-    Page {
-        visuals: bool,
-    },
+    /// A tab's title.
+    Tab(usize),
+    /// A narrow panel's arrow; `true` turns forward.
+    TabStep(bool),
 }
 #[cfg(test)]
 fn hit(width: usize, height: usize, x: f32, y: f32, compact: bool) -> Option<Hit> {
@@ -168,9 +405,19 @@ fn hit_panel(p: &Panel, x: f32, y: f32) -> Option<Hit> {
     {
         return Some(Hit::Close);
     }
-    for visuals in [false, true] {
-        if p.tab(visuals).contains(x, y) {
-            return Some(Hit::Page { visuals });
+    match p.tabs() {
+        TabStrip::Titles(titles) => {
+            if let Some(tab) = titles.iter().position(|t| t.contains(x, y)) {
+                return Some(Hit::Tab(tab));
+            }
+        }
+        TabStrip::Pager { back, forward, .. } => {
+            if back.contains(x, y) {
+                return Some(Hit::TabStep(false));
+            }
+            if forward.contains(x, y) {
+                return Some(Hit::TabStep(true));
+            }
         }
     }
     for row in 0..p.rows {
@@ -210,6 +457,20 @@ enum Value {
     /// A panel inset in font pixels; `true` is horizontal.
     Inset(bool, u8),
     Lace(bool),
+    /// Whether lace styles follow letter shapes.
+    ByLetter(bool),
+    Dividers(bool),
+    Flourishes(bool),
+    Flicker(bool),
+    Grow(bool),
+    CaretSparks(bool),
+    /// Which lace style the Ornament rows edit; not a setting.
+    Editing(LaceStyle),
+    /// The edited style's settings: on, mix in twentieths, colour, a shape row's step.
+    OrnOn(bool),
+    OrnMix(u8),
+    OrnColour(LaceColour),
+    OrnShape(usize, u16),
     /// Lace density in twentieths, 0 to 20.
     LaceDensity(u8),
     /// Lace strength in twentieths, 1 to 20.
@@ -255,6 +516,12 @@ pub(crate) struct AppearanceUi {
     font_choices: RefCell<Option<(String, Arc<Vec<Choice>>)>>,
     /// Why the current face cannot carry lace, if it cannot.
     lace_unavailable: Option<String>,
+    /// The slider row a held pointer is moving.
+    slide: Option<usize>,
+    /// The first row of palette cards shown.
+    palette_scroll: usize,
+    /// The lace style the Ornament tab edits.
+    editing: LaceStyle,
 }
 impl AppearanceUi {
     /// Tells the Lace row whether the face can carry lace; `Some(reason)` blocks turning it on.
@@ -287,6 +554,9 @@ impl AppearanceUi {
             preview_clock: 0,
             font_choices: RefCell::new(None),
             lace_unavailable: None,
+            slide: None,
+            palette_scroll: 0,
+            editing: LaceStyle::Lines,
         }
     }
     pub fn set_terminal_graphics(&mut self, enabled: bool) {
@@ -300,8 +570,12 @@ impl AppearanceUi {
             self.settings.pixel_typography = Default::default();
         }
     }
+    /// Opening always centres the panel; a drag moves it only until it closes.
     pub fn set_open(&mut self, open: bool) {
         self.cancel_preview();
+        if open && !self.open {
+            self.position = None;
+        }
         self.open = open;
         self.drag = None;
     }
@@ -339,50 +613,146 @@ impl AppearanceUi {
         self.open = open;
         self.save_status = status;
     }
-    fn visuals_page(&self) -> bool {
-        self.focus >= STYLE_FIELDS
+    /// The tab that holds the focused field.
+    fn tab(&self) -> usize {
+        tab_of(self.focus)
     }
-    fn page(&self) -> (usize, usize) {
-        if self.visuals_page() {
-            (STYLE_FIELDS, FIELDS)
+    /// A tab's rows as shown: the Ornament tab hides the shape rows of a style without one.
+    fn tab_fields(&self, tab: usize) -> &'static [usize] {
+        let fields = TABS[tab].fields;
+        if tab == ORN_TAB && self.editing.params().iter().all(Option::is_none) {
+            &fields[..ORN_SHAPE - ORN_MATCH]
         } else {
-            (0, STYLE_FIELDS)
+            fields
         }
     }
-    /// The field a row slot shows on the current page.
+    fn fields(&self) -> &'static [usize] {
+        self.tab_fields(self.tab())
+    }
+    /// The edited lace style's settings.
+    fn look(&self) -> texted_app::visuals::StyleLook {
+        *self.settings.visuals().lace.styles.get(self.editing)
+    }
+    fn look_mut(&mut self) -> &mut texted_app::visuals::StyleLook {
+        let editing = self.editing;
+        self.visuals_mut().lace.styles.get_mut(editing)
+    }
+    /// A row's title; the Ornament shape rows take the edited style's.
+    fn title(&self, field: usize, compact: bool) -> &'static str {
+        if (ORN_SHAPE..ORN_SHAPE + 3).contains(&field) {
+            if let Some(p) = self.editing.params()[field - ORN_SHAPE] {
+                return if compact { p.short } else { p.title };
+            }
+        }
+        field_title(field, compact)
+    }
+    /// The field a row slot shows on the current tab.
     fn field_at(&self, slot: usize) -> Option<usize> {
-        let (start, end) = self.page();
-        let field = start + self.scroll + slot;
-        (slot < self.rows.get() && field < end).then_some(field)
+        if slot >= self.rows.get() {
+            return None;
+        }
+        self.fields().get(self.scroll + slot).copied()
     }
     fn slot_of(&self, field: usize) -> Option<usize> {
         (0..self.rows.get()).find(|&slot| self.field_at(slot) == Some(field))
     }
-    /// Focuses a field, turning to its page and scrolling it into view.
+    /// Focuses a field, turning to its tab and scrolling it into view.
     fn set_focus(&mut self, field: usize) {
-        let page = self.visuals_page();
+        let tab = self.tab();
         self.focus = field.min(FIELDS - 1);
-        if page != self.visuals_page() {
+        if tab != self.tab() {
             self.scroll = 0;
         }
         let rows = self.rows.get();
-        let index = self.focus - self.page().0;
+        let index = self
+            .fields()
+            .iter()
+            .position(|&f| f == self.focus)
+            .unwrap_or(0);
         if index < self.scroll {
             self.scroll = index;
         } else if index >= self.scroll + rows {
             self.scroll = index + 1 - rows;
         }
     }
+    /// Moves the focus to the next or previous row in tab order, across tabs.
     fn step_focus(&mut self, back: bool) {
-        self.set_focus((self.focus + if back { FIELDS - 1 } else { 1 }) % FIELDS);
+        let order: Vec<usize> = (0..TABS.len())
+            .flat_map(|t| self.tab_fields(t).iter().copied())
+            .collect();
+        let index = order.iter().position(|&f| f == self.focus).unwrap_or(0);
+        let next = (index + if back { order.len() - 1 } else { 1 }) % order.len();
+        self.set_focus(order[next]);
+    }
+    /// Turns to a tab, focusing its first row.
+    fn turn_tab(&mut self, tab: usize) {
+        if tab != self.tab() {
+            self.cancel_preview();
+            self.set_focus(self.tab_fields(tab)[0]);
+        }
+    }
+    fn step_tab(&mut self, back: bool) {
+        let count = TABS.len();
+        self.turn_tab((self.tab() + if back { count - 1 } else { 1 }) % count);
     }
     fn visuals_mut(&mut self) -> &mut Visuals {
         let current = self.settings.visuals();
         self.settings.visuals.get_or_insert(current)
     }
-    /// On the Visuals page, the theme's visuals; elsewhere, every appearance default.
+    /// What the reset button says on the current tab.
+    fn reset_label(&self, compact: bool) -> &'static str {
+        match (compact, self.tab()) {
+            (true, _) => "Reset",
+            (false, PALETTE_TAB) => "Default palette",
+            (false, STYLE_TAB) => "Reset defaults",
+            (false, LACE_TAB) => "Lace defaults",
+            (false, MOTION_TAB) => "Motion off",
+            (false, ORN_TAB) => match self.editing {
+                LaceStyle::Lines => "Lines defaults",
+                LaceStyle::Vine => "Vine defaults",
+                LaceStyle::Leaves => "Leaves defaults",
+                LaceStyle::Thorns => "Thorns defaults",
+                LaceStyle::Lightning => "Lightning defaults",
+                LaceStyle::Stitch => "Stitch defaults",
+                LaceStyle::Circuit => "Circuit defaults",
+                LaceStyle::Beads => "Beads defaults",
+                LaceStyle::Rope => "Rope defaults",
+                LaceStyle::Barbed => "Barbed defaults",
+                LaceStyle::Roots => "Roots defaults",
+                LaceStyle::Sparks => "Sparks defaults",
+                LaceStyle::Flame => "Flame defaults",
+            },
+            (false, _) => "Palette look",
+        }
+    }
+    /// On Palette, the default colours; on Style, every appearance default; on Lace, the lace
+    /// defaults with the layer left on or off; on the other tabs, the look that goes with the
+    /// palette (a ShaderWallpaper machine's, or none).
     pub fn reset(&mut self) {
-        if self.visuals_page() {
+        if self.tab() == MOTION_TAB {
+            self.cancel_preview();
+            let styles = &mut self.visuals_mut().lace.styles;
+            (styles.flicker, styles.grow, styles.caret_sparks) = (false, false, false);
+        } else if self.tab() == ORN_TAB {
+            self.cancel_preview();
+            let on = self.look().on;
+            *self.look_mut() = texted_app::visuals::StyleLook {
+                on,
+                ..LaceStyles::default_of(self.editing)
+            };
+        } else if self.tab() == PALETTE_TAB {
+            self.cancel_preview();
+            self.settings.theme = Theme::default();
+            self.settings.colors.clear();
+            self.palette = self.settings.palette().unwrap();
+        } else if self.tab() == LACE_TAB {
+            self.cancel_preview();
+            let lace = &mut self.visuals_mut().lace;
+            *lace = texted_app::visuals::LaceSettings {
+                enabled: lace.enabled,
+                ..Default::default()
+            };
+        } else if self.tab() != STYLE_TAB {
             self.cancel_preview();
             let (time, lace) = {
                 let v = self.settings.visuals();
@@ -398,6 +768,21 @@ impl AppearanceUi {
         }
     }
     pub fn browse(&mut self, forward: bool, width: usize, height: usize, compact: bool) {
+        if self.dropdown.is_none()
+            && (self.is_slider(self.focus)
+                || self.buttons(width, height, compact, self.focus).is_some())
+        {
+            return self.step_slider(self.focus, if forward { 1 } else { -1 });
+        }
+        if self.dropdown.is_none() && self.tab() == PALETTE_TAB {
+            let index = self.palette_index();
+            let next = if forward {
+                index + 1
+            } else {
+                index.saturating_sub(1)
+            };
+            return self.choose_palette(next, width, height, compact);
+        }
         if self.dropdown.is_none() {
             self.open_dropdown(self.focus, width, height, compact);
         }
@@ -418,6 +803,245 @@ impl AppearanceUi {
     }
     pub fn end_drag(&mut self) {
         self.drag = None;
+        self.slide = None;
+    }
+    /// Whether a held pointer is moving a slider, so pointer motion changes settings.
+    pub fn sliding(&self) -> bool {
+        self.slide.is_some()
+    }
+    /// Whether a row shows a slider here; rows a terminal manages stay plain.
+    fn is_slider(&self, field: usize) -> bool {
+        slider(field) && self.choices(field).first().is_some_and(|c| c.enabled)
+    }
+    /// A slider's stops and the one its value sits on.
+    fn stops(&self, field: usize) -> (Arc<Vec<Choice>>, usize) {
+        let choices = self.choices(field);
+        let current = self.selected(field);
+        let index = choices
+            .iter()
+            .position(|c| c.value == current)
+            .unwrap_or(match current {
+                // A fixed time between the hours sits on the nearest hour.
+                Value::Time(Some(t)) => (t as usize + 1800) / 3600 % 24 + 1,
+                _ => 0,
+            });
+        (choices, index)
+    }
+    /// Moves a slider to a stop; the value applies and saves at once.
+    fn set_stop(&mut self, field: usize, index: usize) {
+        let (choices, current) = self.stops(field);
+        let index = index.min(choices.len().saturating_sub(1));
+        if index != current {
+            self.cancel_preview();
+            self.choose(&choices[index]);
+            self.accepted = true;
+        }
+    }
+    fn step_slider(&mut self, field: usize, steps: isize) {
+        let (_, current) = self.stops(field);
+        self.set_stop(field, current.saturating_add_signed(steps));
+    }
+    /// A slider row's track: right of the value text, or the whole row when that leaves no room.
+    fn track(&self, p: &Panel, slot: usize) -> Rect {
+        let row = p.row(slot);
+        let compact = p.pad == 8;
+        let (cell, inner, gap, end) = if compact {
+            (8, 4, 8, 8)
+        } else {
+            (9, 10, 16, 14)
+        };
+        let text = row.x + inner;
+        let x = text + SLIDER_VALUE * cell + gap;
+        let end = row.x + row.w.saturating_sub(end);
+        let (x, w) = if end >= x + 16 {
+            (x, end - x)
+        } else {
+            (text, end.saturating_sub(text).max(1))
+        };
+        Rect {
+            x,
+            y: row.y,
+            w,
+            h: row.h,
+        }
+    }
+    /// The knob's width and where a stop's knob starts on a track.
+    fn knob(track: Rect, compact: bool, index: usize, stops: usize) -> (usize, usize) {
+        let knob = if compact { 4 } else { 6 };
+        let run = track.w.saturating_sub(knob);
+        let x =
+            track.x + (run * index + stops.saturating_sub(1) / 2) / stops.saturating_sub(1).max(1);
+        (knob, x)
+    }
+    /// Moves the held slider to the stop nearest the pointer.
+    fn slide_to(&mut self, field: usize, x: f32, width: usize, height: usize, compact: bool) {
+        let p = self.panel(width, height, compact);
+        let Some(slot) = self.slot_of(field) else {
+            return;
+        };
+        let track = self.track(&p, slot);
+        let (choices, _) = self.stops(field);
+        let (knob, _) = Self::knob(track, compact, 0, choices.len());
+        let run = track.w.saturating_sub(knob).max(1) as f32;
+        let at = ((x - track.x as f32 - knob as f32 / 2.0) / run).clamp(0.0, 1.0);
+        let last = choices.len().saturating_sub(1);
+        self.set_stop(field, (at * last as f32).round() as usize);
+    }
+    /// The palette cards shown, with their places.
+    fn cards(&self, p: &Panel) -> Vec<(Theme, Rect)> {
+        let columns = p.palette_columns();
+        let first = self.palette_scroll * columns;
+        (0..p.card_rows() * columns)
+            .filter_map(|i| {
+                let theme = *Theme::ALL.get(first + i)?;
+                Some((theme, p.card(i / columns, i % columns)))
+            })
+            .collect()
+    }
+    fn palette_index(&self) -> usize {
+        Theme::ALL
+            .iter()
+            .position(|t| *t == self.settings.theme)
+            .unwrap_or(0)
+    }
+    /// Chooses a palette at once and scrolls its card into view.
+    fn choose_palette(&mut self, index: usize, width: usize, height: usize, compact: bool) {
+        let theme = Theme::ALL[index.min(Theme::ALL.len() - 1)];
+        self.cancel_preview();
+        if theme != self.settings.theme {
+            self.choose(&Choice::new(theme.name().into(), Value::Theme(theme)));
+            self.accepted = true;
+        }
+        let p = self.panel(width, height, compact);
+        let (columns, rows) = (p.palette_columns(), p.card_rows());
+        let row = self.palette_index() / columns;
+        if row < self.palette_scroll {
+            self.palette_scroll = row;
+        } else if row >= self.palette_scroll + rows {
+            self.palette_scroll = row + 1 - rows;
+        }
+    }
+    /// The palette's colours for the strip: each role's colour once, in role order, at most 16.
+    fn strip_colours(&self) -> Vec<u32> {
+        let p = self.palette;
+        let mut colours = Vec::new();
+        for colour in [
+            p.bg,
+            p.text,
+            p.caret,
+            p.selection,
+            p.block_selection,
+            p.search_match,
+            p.search_active,
+            p.gutter_bg,
+            p.gutter_border,
+            p.gutter_text,
+            p.panel_bg,
+            p.panel_border,
+            p.input_bg,
+            p.input_border,
+            p.input_active,
+            p.button_bg,
+            p.button_border,
+            p.status_bg,
+            p.status_border,
+            p.status_text,
+            p.status_accent,
+            p.shadow,
+        ] {
+            if colours.len() < 16 && !colours.contains(&colour) {
+                colours.push(colour);
+            }
+        }
+        colours
+    }
+    /// Choice buttons for a row: two to five labelled buttons across it when every label
+    /// fits, or the colour row's swatches right of its name. `None` keeps the list.
+    fn segments(&self, p: &Panel, slot: usize, field: usize) -> Option<Vec<Rect>> {
+        if self.is_slider(field) {
+            return None;
+        }
+        let choices = self.choices(field);
+        let n = choices.len();
+        let compact = p.pad == 8;
+        let inset = if compact { 1 } else { 3 };
+        if field == ORN_COLOUR {
+            let track = self.track(p, slot);
+            let w = track.w / n.max(1);
+            if w < 6 {
+                return None;
+            }
+            let gap = if compact { 1 } else { 3 };
+            return Some(
+                (0..n)
+                    .map(|i| Rect {
+                        x: track.x + i * w,
+                        y: track.y + inset,
+                        w: w - gap,
+                        h: track.h - 2 * inset,
+                    })
+                    .collect(),
+            );
+        }
+        if !(2..=5).contains(&n) {
+            return None;
+        }
+        let row = p.row(slot);
+        let cell = if compact { 8 } else { 9 };
+        let inner = row.w.saturating_sub(2 * inset);
+        let w = inner / n;
+        let widest = choices
+            .iter()
+            .map(|c| c.label.chars().count())
+            .max()
+            .unwrap_or(0);
+        if widest * cell + if compact { 4 } else { 12 } > w {
+            return None;
+        }
+        Some(
+            (0..n)
+                .map(|i| Rect {
+                    x: row.x + inset + i * w,
+                    y: row.y + inset,
+                    w,
+                    h: row.h - 2 * inset,
+                })
+                .collect(),
+        )
+    }
+    /// The focused row's buttons on this screen.
+    fn buttons(
+        &self,
+        width: usize,
+        height: usize,
+        compact: bool,
+        field: usize,
+    ) -> Option<Vec<Rect>> {
+        let p = self.panel(width, height, compact);
+        self.segments(&p, self.slot_of(field)?, field)
+    }
+    /// A press on a row: sliders take the pointer's value and follow it, buttons choose
+    /// at once, and lists open.
+    fn press_field(&mut self, field: usize, x: f32, width: usize, height: usize, compact: bool) {
+        if let Some(buttons) = self.buttons(width, height, compact, field) {
+            self.cancel_preview();
+            self.set_focus(field);
+            let hit = buttons
+                .iter()
+                .position(|r| x >= r.x as f32 && x < (r.x + r.w) as f32);
+            if let Some(index) = hit.filter(|&i| self.choices(field)[i].enabled) {
+                self.set_stop(field, index);
+            }
+            return;
+        }
+        if self.is_slider(field) {
+            self.cancel_preview();
+            self.set_focus(field);
+            self.slide = Some(field);
+            self.slide_to(field, x, width, height, compact);
+        } else {
+            self.open_dropdown(field, width, height, compact);
+        }
     }
     pub fn dismiss_dropdown(&mut self) -> bool {
         let had = self.dropdown.is_some();
@@ -438,7 +1062,7 @@ impl AppearanceUi {
         y: f32,
     ) -> crate::cursor_ui::Shape {
         use crate::cursor_ui::Shape;
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.slide.is_some() {
             return Shape::Grabbing;
         }
         let p = self.panel(width, height, compact);
@@ -449,9 +1073,14 @@ impl AppearanceUi {
         }) {
             return Shape::Pointer;
         }
+        let on_tab = matches!(hit_panel(&p, x, y), Some(Hit::Tab(_) | Hit::TabStep(_)));
+        if self.tab() == PALETTE_TAB && self.cards(&p).iter().any(|(_, r)| r.contains(x, y)) {
+            return Shape::Pointer;
+        }
         if y < (p.rect.y + if compact { 24 } else { 36 }) as f32
             && p.rect.contains(x, y)
             && x < (p.rect.x + p.rect.w.saturating_sub(28)) as f32
+            && !on_tab
         {
             return Shape::Grab;
         }
@@ -493,6 +1122,22 @@ impl AppearanceUi {
             INSET_X => Value::Inset(true, self.settings.visuals().inset_x),
             INSET_Y => Value::Inset(false, self.settings.visuals().inset_y),
             LACE => Value::Lace(self.settings.visuals().lace.enabled),
+            ORN_MATCH => Value::ByLetter(self.settings.visuals().lace.styles.by_letter),
+            LACE_DIVIDERS => Value::Dividers(self.settings.visuals().lace.styles.dividers),
+            LACE_FLOURISH => Value::Flourishes(self.settings.visuals().lace.styles.flourishes),
+            MOTION_FLICKER => Value::Flicker(self.settings.visuals().lace.styles.flicker),
+            MOTION_GROW => Value::Grow(self.settings.visuals().lace.styles.grow),
+            MOTION_SPARKS => Value::CaretSparks(self.settings.visuals().lace.styles.caret_sparks),
+            ORN_EDIT => Value::Editing(self.editing),
+            ORN_ON => Value::OrnOn(self.look().on),
+            ORN_MIX => Value::OrnMix(twentieths(self.look().mix).max(1)),
+            ORN_COLOUR => Value::OrnColour(self.look().colour),
+            field @ ORN_SHAPE..MOTION_FLICKER => {
+                let i = field - ORN_SHAPE;
+                let step =
+                    self.editing.params()[i].map_or(0, |p| p.step_of(self.look().shape()[i]));
+                Value::OrnShape(i, step)
+            }
             LACE_DENSITY => Value::LaceDensity(twentieths(self.settings.visuals().lace.density)),
             LACE_STRENGTH => {
                 Value::LaceStrength(twentieths(self.settings.visuals().lace.strength).max(1))
@@ -534,32 +1179,6 @@ impl AppearanceUi {
             field => self.value_text(field),
         }
     }
-    /// A row's value as drawn in `cells` character cells: effect amounts get Pixel SSH's gauge
-    /// in front when it fits.
-    fn shown_text(&self, field: usize, cells: usize) -> String {
-        const GAUGE: usize = 5;
-        let text = self.field_text(field);
-        if let Value::Effect(index, _) = self.selected(field) {
-            let effect = Effect::ALL[index];
-            if !self.cell_backend && !self.terminal_graphics && cells > GAUGE + text.chars().count()
-            {
-                if let Some(gauge) =
-                    effect.meter(effect.get(&self.settings.visuals().effects), GAUGE)
-                {
-                    return format!("{gauge} {text}");
-                }
-            }
-        }
-        if let Value::LaceDensity(n) | Value::LaceStrength(n) = self.selected(field) {
-            if !self.cell_backend && cells > GAUGE + text.chars().count() {
-                return format!(
-                    "{} {text}",
-                    texted_app::visuals::meter(f32::from(n) / 20.0, GAUGE)
-                );
-            }
-        }
-        text
-    }
     /// What a Visuals row shows for its current value.
     fn value_text(&self, field: usize) -> String {
         let v = self.settings.visuals();
@@ -585,6 +1204,20 @@ impl AppearanceUi {
             Value::LaceDensity(n) | Value::LaceStrength(n) => format!("{:.2}", f32::from(n) / 20.0),
             Value::LaceSpacing(n) => format!("{n} {}", if n == 1 { "cell" } else { "cells" }),
             Value::LaceSerifs(on) => if on { "Strokes" } else { "Ignored" }.into(),
+            Value::ByLetter(on)
+            | Value::Dividers(on)
+            | Value::Flourishes(on)
+            | Value::Flicker(on)
+            | Value::Grow(on)
+            | Value::CaretSparks(on) => if on { "On" } else { "Off" }.into(),
+            Value::Editing(style) => style.name().into(),
+            Value::OrnOn(on) => if on { "On" } else { "Off" }.into(),
+            Value::OrnMix(n) => format!("{:.2}", f32::from(n) / 20.0),
+            Value::OrnColour(colour) => colour.name().into(),
+            Value::OrnShape(i, step) => match self.editing.params()[i] {
+                Some(p) => shape_label(&p, p.value_at(step)),
+                None => String::new(),
+            },
             Value::LaceSeed(n) => n.to_string(),
             _ => String::new(),
         }
@@ -704,6 +1337,62 @@ impl AppearanceUi {
                     ..Choice::new(if on { "On" } else { "Off" }.into(), Value::Lace(on))
                 })
                 .collect(),
+            ORN_MATCH | LACE_DIVIDERS | LACE_FLOURISH | MOTION_FLICKER | MOTION_GROW
+            | MOTION_SPARKS => [false, true]
+                .into_iter()
+                .map(|on| {
+                    let value = match row {
+                        ORN_MATCH => Value::ByLetter(on),
+                        LACE_DIVIDERS => Value::Dividers(on),
+                        LACE_FLOURISH => Value::Flourishes(on),
+                        MOTION_FLICKER => Value::Flicker(on),
+                        MOTION_GROW => Value::Grow(on),
+                        _ => Value::CaretSparks(on),
+                    };
+                    Choice::new(if on { "On" } else { "Off" }.into(), value)
+                })
+                .collect(),
+            // Styles that are on say so in the list.
+            ORN_EDIT => {
+                let styles = self.settings.visuals().lace.styles;
+                LaceStyle::ALL
+                    .into_iter()
+                    .map(|style| {
+                        let label = if styles.get(style).on {
+                            format!("{} (on)", style.name())
+                        } else {
+                            style.name().into()
+                        };
+                        Choice::new(label, Value::Editing(style))
+                    })
+                    .collect()
+            }
+            ORN_ON => [false, true]
+                .into_iter()
+                .map(|on| Choice::new(if on { "On" } else { "Off" }.into(), Value::OrnOn(on)))
+                .collect(),
+            ORN_MIX => (1..=20)
+                .map(|n| Choice::new(format!("{:.2}", f32::from(n) / 20.0), Value::OrnMix(n)))
+                .collect(),
+            ORN_COLOUR => LaceColour::ALL
+                .into_iter()
+                .map(|colour| Choice::new(colour.name().into(), Value::OrnColour(colour)))
+                .collect(),
+            field @ ORN_SHAPE..MOTION_FLICKER => {
+                let i = field - ORN_SHAPE;
+                match self.editing.params()[i] {
+                    Some(p) => (0..=p.steps())
+                        .map(|step| {
+                            Choice::new(shape_label(&p, p.value_at(step)), Value::OrnShape(i, step))
+                        })
+                        .collect(),
+                    None => vec![Choice {
+                        label: "None".into(),
+                        value: Value::OrnShape(i, 0),
+                        enabled: false,
+                    }],
+                }
+            }
             LACE_DENSITY => (0..=20)
                 .map(|n| Choice::new(format!("{:.2}", f32::from(n) / 20.0), Value::LaceDensity(n)))
                 .collect(),
@@ -781,21 +1470,11 @@ impl AppearanceUi {
             return;
         }
         match choice.value {
+            // A palette changes only the colours; machines' looks live on the Screen tab.
             Value::Theme(theme) => {
                 if self.settings.theme != theme {
                     self.settings.theme = theme;
                     self.settings.colors.clear();
-                    // Like applying a machine in ShaderWallpaper, a theme brings its visuals.
-                    // Lace is not part of a theme's look.
-                    let (time, lace) = {
-                        let v = self.settings.visuals();
-                        (v.time, v.lace)
-                    };
-                    self.settings.visuals = Some(Visuals {
-                        time,
-                        lace,
-                        ..Visuals::for_theme(theme)
-                    });
                 }
             }
             Value::Screen(screen) => self.settings.framebuffer = screen,
@@ -836,6 +1515,27 @@ impl AppearanceUi {
             // A face that cannot carry lace keeps it off.
             Value::Lace(true) if self.lace_unavailable.is_some() => {}
             Value::Lace(on) => self.visuals_mut().lace.enabled = on,
+            Value::ByLetter(on) => self.visuals_mut().lace.styles.by_letter = on,
+            Value::Dividers(on) => self.visuals_mut().lace.styles.dividers = on,
+            Value::Flourishes(on) => self.visuals_mut().lace.styles.flourishes = on,
+            Value::Flicker(on) => self.visuals_mut().lace.styles.flicker = on,
+            Value::Grow(on) => self.visuals_mut().lace.styles.grow = on,
+            Value::CaretSparks(on) => self.visuals_mut().lace.styles.caret_sparks = on,
+            Value::Editing(style) => self.editing = style,
+            Value::OrnOn(on) => self.look_mut().on = on,
+            Value::OrnMix(n) => self.look_mut().mix = f32::from(n) / 20.0,
+            Value::OrnColour(colour) => self.look_mut().colour = colour,
+            Value::OrnShape(i, step) => {
+                if let Some(p) = self.editing.params()[i] {
+                    let look = self.look_mut();
+                    let value = p.value_at(step);
+                    match i {
+                        0 => look.size = value,
+                        1 => look.spacing = value,
+                        _ => look.detail = value,
+                    }
+                }
+            }
             Value::LaceDensity(n) => self.visuals_mut().lace.density = f32::from(n) / 20.0,
             Value::LaceStrength(n) => self.visuals_mut().lace.strength = f32::from(n) / 20.0,
             Value::LaceSpacing(n) => self.visuals_mut().lace.spacing = n,
@@ -902,8 +1602,19 @@ impl AppearanceUi {
         self.dropdown = Some(d);
     }
     pub fn hover(&mut self, width: usize, height: usize, x: f32, y: f32, compact: bool) -> bool {
+        if let Some(field) = self.slide {
+            self.slide_to(field, x, width, height, compact);
+            return true;
+        }
         if let Some((sx, sy, px, py)) = self.drag {
-            self.position = Some((px + x - sx, py + y - sy));
+            // A pointer that trembles during a click leaves the panel where it was.
+            let (dx, dy) = (x - sx, y - sy);
+            let (dx, dy) = if dx.abs().max(dy.abs()) <= DRAG_SLOP {
+                (0.0, 0.0)
+            } else {
+                (dx, dy)
+            };
+            self.position = Some((px + dx, py + dy));
             let p = self.panel(width, height, compact);
             self.position = Some((p.rect.x as f32, p.rect.y as f32));
             return true;
@@ -925,13 +1636,25 @@ impl AppearanceUi {
     }
     pub fn wheel(&mut self, rows: f64, width: usize, height: usize, compact: bool) -> bool {
         let Some(mut d) = self.dropdown else {
+            if self.tab() == PALETTE_TAB {
+                let p = self.panel(width, height, compact);
+                let lines = Theme::ALL.len().div_ceil(p.palette_columns());
+                let most = lines.saturating_sub(p.card_rows());
+                let before = self.palette_scroll;
+                if rows > 0.0 {
+                    self.palette_scroll = self.palette_scroll.saturating_sub(1);
+                } else if rows < 0.0 {
+                    self.palette_scroll = (self.palette_scroll + 1).min(most);
+                }
+                return self.palette_scroll != before;
+            }
             let visible = self.panel(width, height, compact).rows;
-            let (start, end) = self.page();
-            if rows == 0.0 || end - start <= visible {
+            let count = self.fields().len();
+            if rows == 0.0 || count <= visible {
                 return false;
             }
             let before = self.scroll;
-            let most = end - start - visible;
+            let most = count - visible;
             self.scroll = if rows > 0.0 {
                 self.scroll.saturating_sub(1)
             } else {
@@ -983,13 +1706,12 @@ impl AppearanceUi {
             self.open = false;
             return;
         }
-        // A tab turns the page; the title row still drags the panel from anywhere.
+        // A tab title turns the tab and does not drag; the rest of the title row drags.
         if !over_popup {
-            for visuals in [false, true] {
-                if panel.tab(visuals).contains(x, y) && visuals != self.visuals_page() {
-                    self.cancel_preview();
-                    self.set_focus(if visuals { PRESET } else { 0 });
-                }
+            match hit_panel(&panel, x, y) {
+                Some(Hit::Tab(tab)) => return self.turn_tab(tab),
+                Some(Hit::TabStep(forward)) => return self.step_tab(!forward),
+                _ => {}
             }
         }
         if !over_popup
@@ -1025,20 +1747,31 @@ impl AppearanceUi {
             self.cancel_preview();
             if let Some(Hit::Field(slot)) = hit_panel(&self.panel(width, height, compact), x, y) {
                 if let Some(field) = self.field_at(slot).filter(|&f| f != d.field) {
-                    self.open_dropdown(field, width, height, compact);
+                    self.press_field(field, x, width, height, compact);
                 }
             }
             return;
+        }
+        if self.tab() == PALETTE_TAB {
+            let p = self.panel(width, height, compact);
+            if let Some((theme, _)) = self.cards(&p).into_iter().find(|(_, r)| r.contains(x, y)) {
+                let index = Theme::ALL.iter().position(|t| *t == theme).unwrap_or(0);
+                return self.choose_palette(index, width, height, compact);
+            }
+            // The card grid covers the rows; between cards nothing opens a list.
+            if matches!(hit_panel(&p, x, y), Some(Hit::Field(_))) {
+                return;
+            }
         }
         match hit_panel(&self.panel(width, height, compact), x, y) {
             Some(Hit::Close) => self.set_open(false),
             Some(Hit::Reset) => self.reset(),
             Some(Hit::Field(slot)) => {
                 if let Some(field) = self.field_at(slot) {
-                    self.open_dropdown(field, width, height, compact);
+                    self.press_field(field, x, width, height, compact);
                 }
             }
-            Some(Hit::Page { .. }) | None => {}
+            Some(Hit::Tab(_) | Hit::TabStep(_)) | None => {}
         }
     }
     pub fn key(&mut self, input: &KeyInput<'_>, width: usize, height: usize, compact: bool) {
@@ -1091,7 +1824,11 @@ impl AppearanceUi {
                 }
                 Key::Named(NamedKey::Tab) => {
                     self.cancel_preview();
-                    self.step_focus(input.modifiers.shift_key());
+                    if input.modifiers.control_key() {
+                        self.step_tab(input.modifiers.shift_key());
+                    } else {
+                        self.step_focus(input.modifiers.shift_key());
+                    }
                     return;
                 }
                 Key::Named(NamedKey::ArrowUp) => d.navigate(-1, &enabled),
@@ -1136,7 +1873,72 @@ impl AppearanceUi {
         }
         match input.logical {
             Key::Named(NamedKey::Escape) => self.set_open(false),
+            Key::Named(NamedKey::Tab) if input.modifiers.control_key() => {
+                self.step_tab(input.modifiers.shift_key())
+            }
             Key::Named(NamedKey::Tab) => self.step_focus(input.modifiers.shift_key()),
+            Key::Named(NamedKey::PageUp) => self.step_tab(true),
+            Key::Named(NamedKey::PageDown) => self.step_tab(false),
+            // Arrows walk the palette cards, which apply at once.
+            Key::Named(
+                key @ (NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown
+                | NamedKey::Home
+                | NamedKey::End),
+            ) if self.tab() == PALETTE_TAB => {
+                let columns = self.panel(width, height, compact).palette_columns();
+                let (index, last) = (self.palette_index(), Theme::ALL.len() - 1);
+                let next = match key {
+                    NamedKey::ArrowLeft => index.saturating_sub(1),
+                    NamedKey::ArrowRight => (index + 1).min(last),
+                    NamedKey::ArrowUp => index.checked_sub(columns).unwrap_or(index),
+                    NamedKey::ArrowDown if index + columns <= last => index + columns,
+                    NamedKey::Home => 0,
+                    NamedKey::End => last,
+                    _ => index,
+                };
+                self.choose_palette(next, width, height, compact);
+            }
+            _ if activate && self.tab() == PALETTE_TAB => {}
+            // Buttons move to the next or previous choice; Enter and Space to the next one.
+            _ if activate && self.buttons(width, height, compact, self.focus).is_some() => {
+                let (choices, current) = self.stops(self.focus);
+                self.set_stop(self.focus, (current + 1) % choices.len());
+            }
+            Key::Named(
+                key @ (NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown
+                | NamedKey::Home
+                | NamedKey::End),
+            ) if self.buttons(width, height, compact, self.focus).is_some() => match key {
+                NamedKey::ArrowRight | NamedKey::ArrowUp => self.step_slider(self.focus, 1),
+                NamedKey::ArrowLeft | NamedKey::ArrowDown => self.step_slider(self.focus, -1),
+                NamedKey::Home => self.set_stop(self.focus, 0),
+                _ => self.set_stop(self.focus, usize::MAX),
+            },
+            // A slider moves by one stop, a tenth of its scale with Shift, or to an end.
+            Key::Named(key) if self.is_slider(self.focus) => {
+                let (choices, _) = self.stops(self.focus);
+                let step = if input.modifiers.shift_key() {
+                    choices.len().div_ceil(10) as isize
+                } else {
+                    1
+                };
+                match key {
+                    NamedKey::ArrowRight | NamedKey::ArrowUp => self.step_slider(self.focus, step),
+                    NamedKey::ArrowLeft | NamedKey::ArrowDown => {
+                        self.step_slider(self.focus, -step)
+                    }
+                    NamedKey::Home => self.set_stop(self.focus, 0),
+                    NamedKey::End => self.set_stop(self.focus, usize::MAX),
+                    _ => {}
+                }
+            }
+            _ if activate && self.is_slider(self.focus) => {}
             Key::Named(
                 NamedKey::ArrowUp
                 | NamedKey::ArrowDown
@@ -1176,22 +1978,39 @@ impl AppearanceUi {
             c.panel_border,
         );
         let top = if compact { 4 } else { 16 };
-        for (visuals, name) in [(false, "Style"), (true, "Visuals")] {
-            let tab = p.tab(visuals);
-            let active = visuals == self.visuals_page();
+        let current = self.tab();
+        let mut title = |draws: &mut DrawList, at: Rect, text: &str, color: u32, under: bool| {
             label(
                 draws,
                 font,
                 (width, height),
-                (tab.x, r.y + top),
-                name,
-                if active { c.text } else { c.status_text },
-                tab.w,
+                (at.x, r.y + top),
+                text,
+                color,
+                at.w,
             );
-            if active {
-                let under = r.y + top + if compact { 9 } else { 18 };
-                let w = name.chars().count() * if compact { 8 } else { 9 };
-                draw_rect(draws, width, height, tab.x, under, w, 1, c.status_accent);
+            if under {
+                let y = r.y + top + if compact { 9 } else { 18 };
+                let w = text.chars().count() * if compact { 8 } else { 9 };
+                draw_rect(draws, width, height, at.x, y, w, 1, c.status_accent);
+            }
+        };
+        match p.tabs() {
+            TabStrip::Titles(titles) => {
+                for (index, at) in titles.into_iter().enumerate() {
+                    let active = index == current;
+                    let color = if active { c.text } else { c.status_text };
+                    title(draws, at, TABS[index].name, color, active);
+                }
+            }
+            TabStrip::Pager {
+                back,
+                title: name,
+                forward,
+            } => {
+                title(draws, back, "<", c.status_accent, false);
+                title(draws, name, TABS[current].name, c.text, true);
+                title(draws, forward, ">", c.status_accent, false);
             }
         }
         label(
@@ -1217,8 +2036,8 @@ impl AppearanceUi {
                         &self.font_query
                     }
                 )
-            } else if self.page().1 - self.page().0 > p.rows {
-                let total = self.page().1 - self.page().0;
+            } else if self.fields().len() > p.rows {
+                let total = self.fields().len();
                 let first = self.scroll + 1;
                 let last = (self.scroll + p.rows).min(total);
                 format!(
@@ -1229,15 +2048,25 @@ impl AppearanceUi {
                         "  Tab: field  Enter: list"
                     }
                 )
+            } else if current == PALETTE_TAB && compact {
+                "Arrows: palette".into()
+            } else if current == PALETTE_TAB {
+                "Arrows or click: palette  PgUp/PgDn: tab  Esc: close".into()
             } else if compact {
                 "Tab: field  Enter: list".into()
             } else {
-                "Tab: field  Enter: list  Esc: close".into()
+                "Tab: field  Enter: list  Arrows: slider  PgUp/PgDn: tab".into()
             },
             c.status_text,
             r.w.saturating_sub(2 * p.pad),
         );
+        if current == PALETTE_TAB {
+            self.paint_palettes(draws, font, &p, (width, height), compact);
+        }
         for slot in 0..p.rows {
+            if current == PALETTE_TAB {
+                break;
+            }
             let Some(field) = self.field_at(slot) else {
                 break;
             };
@@ -1248,7 +2077,7 @@ impl AppearanceUi {
                 font,
                 (width, height),
                 (r.x + p.pad, text_y),
-                field_title(field, compact),
+                self.title(field, compact),
                 c.text,
                 p.input.saturating_sub(2 * p.pad),
             );
@@ -1267,14 +2096,58 @@ impl AppearanceUi {
                     c.input_border
                 },
             );
+            let text_x = field_rect.x + if compact { 4 } else { 10 };
+            if let Some(buttons) = self.segments(&p, slot, field) {
+                if field == ORN_COLOUR {
+                    let room = buttons[0].x.saturating_sub(text_x);
+                    let text = self.field_text(field);
+                    label(
+                        draws,
+                        font,
+                        (width, height),
+                        (text_x, text_y),
+                        &text,
+                        c.text,
+                        room,
+                    );
+                }
+                self.paint_buttons(
+                    draws,
+                    font,
+                    (width, height),
+                    compact,
+                    field,
+                    &buttons,
+                    text_y,
+                );
+                continue;
+            }
+            if self.is_slider(field) {
+                let track = self.track(&p, slot);
+                // The value text keeps the cells left of the track; a narrow row has none.
+                let room = track.x.saturating_sub(text_x);
+                if room > 0 {
+                    let text = self.field_text(field);
+                    label(
+                        draws,
+                        font,
+                        (width, height),
+                        (text_x, text_y),
+                        &text,
+                        c.text,
+                        room,
+                    );
+                }
+                self.paint_slider(draws, (width, height), compact, field, track);
+                continue;
+            }
             let room = field_rect.w.saturating_sub(if compact { 20 } else { 38 });
-            let cells = (room as f32 / font.char_width_px.max(1.0)) as usize;
             label(
                 draws,
                 font,
                 (width, height),
-                (field_rect.x + if compact { 4 } else { 10 }, text_y),
-                &self.shown_text(field, cells),
+                (text_x, text_y),
+                &self.field_text(field),
                 c.text,
                 room,
             );
@@ -1291,12 +2164,7 @@ impl AppearanceUi {
                 16,
             );
         }
-        let reset = match (compact, self.visuals_page()) {
-            (true, _) => "Reset",
-            (false, false) => "Reset defaults",
-            (false, true) => "Theme visuals",
-        };
-        for (rect, text) in [(p.reset(), reset), (p.done(), "Done")] {
+        for (rect, text) in [(p.reset(), self.reset_label(compact)), (p.done(), "Done")] {
             draw_box(
                 draws,
                 width,
@@ -1334,6 +2202,294 @@ impl AppearanceUi {
         if let Some(d) = self.dropdown {
             self.paint_dropdown(draws, font, width, height, compact, d);
         }
+    }
+    /// Palette cards, each drawn in its own colours with swatches, and the current palette's
+    /// colour strip below them.
+    fn paint_palettes(
+        &self,
+        draws: &mut DrawList,
+        font: &mut FontEngine,
+        p: &Panel,
+        (width, height): (usize, usize),
+        compact: bool,
+    ) {
+        let c = self.palette;
+        let (inner, text_dy, swatch, gap) = if compact {
+            (4, 4, 8, 2)
+        } else {
+            (10, 5, 16, 4)
+        };
+        let cell = if compact { 8 } else { 9 };
+        // Room for the longest name, then as many swatches as fit, up to eight.
+        let name_w = Theme::ALL
+            .iter()
+            .map(|t| t.name().chars().count())
+            .max()
+            .unwrap_or(0)
+            * cell;
+        for (theme, card) in self.cards(p) {
+            let own = theme.palette();
+            let chosen = theme == self.settings.theme;
+            let border = if chosen {
+                c.input_active
+            } else {
+                own.panel_border
+            };
+            draw_box(
+                draws, width, height, card.x, card.y, card.w, card.h, own.bg, border,
+            );
+            if chosen {
+                draw_box(
+                    draws,
+                    width,
+                    height,
+                    card.x + 1,
+                    card.y + 1,
+                    card.w - 2,
+                    card.h - 2,
+                    own.bg,
+                    c.input_active,
+                );
+            }
+            let room = card.w.saturating_sub(2 * inner);
+            let fits = room.saturating_sub(name_w + inner) / (swatch + gap);
+            let swatches = fits.min(8);
+            let name_room = room.saturating_sub(swatches * (swatch + gap));
+            label(
+                draws,
+                font,
+                (width, height),
+                (card.x + inner, card.y + text_dy),
+                theme.name(),
+                own.text,
+                name_room,
+            );
+            let colours = [
+                own.text,
+                own.caret,
+                own.selection,
+                own.search_match,
+                own.search_active,
+                own.gutter_text,
+                own.panel_bg,
+                own.shadow,
+            ];
+            let top = card.y + (card.h - swatch) / 2;
+            for (i, colour) in colours.into_iter().take(swatches).enumerate() {
+                let x = card.x + card.w - inner - (swatches - i) * (swatch + gap) + gap;
+                draw_box(
+                    draws,
+                    width,
+                    height,
+                    x,
+                    top,
+                    swatch,
+                    swatch,
+                    colour,
+                    own.panel_border,
+                );
+            }
+        }
+        let Some(strip) = p.strip() else {
+            return;
+        };
+        let title_y = strip.y + if compact { 4 } else { 5 };
+        let title = if compact { "Colors" } else { "Colours" };
+        label(
+            draws,
+            font,
+            (width, height),
+            (p.rect.x + p.pad, title_y),
+            title,
+            c.text,
+            p.input.saturating_sub(2 * p.pad),
+        );
+        let colours = self.strip_colours();
+        let block = strip.w / colours.len().max(1);
+        for (i, colour) in colours.into_iter().enumerate() {
+            let x = strip.x + i * block;
+            draw_box(
+                draws,
+                width,
+                height,
+                x,
+                strip.y,
+                block.saturating_sub(gap / 2).max(1),
+                strip.h,
+                colour,
+                c.input_border,
+            );
+        }
+    }
+    /// Choice buttons: the chosen one filled; the colour row's swatches in their colours,
+    /// and the Ornament style buttons underlined for styles that are on.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_buttons(
+        &self,
+        draws: &mut DrawList,
+        font: &mut FontEngine,
+        (width, height): (usize, usize),
+        compact: bool,
+        field: usize,
+        buttons: &[Rect],
+        text_y: usize,
+    ) {
+        let c = self.palette;
+        let (choices, current) = self.stops(field);
+        if field == ORN_COLOUR {
+            for (i, r) in buttons.iter().enumerate() {
+                let colour = LaceColour::ALL[i].resolve(&self.palette);
+                let ring = if i == current {
+                    c.input_active
+                } else {
+                    c.input_border
+                };
+                draw_box(draws, width, height, r.x, r.y, r.w, r.h, colour, ring);
+                if i == current && r.w > 4 && r.h > 4 {
+                    draw_box(
+                        draws,
+                        width,
+                        height,
+                        r.x + 1,
+                        r.y + 1,
+                        r.w - 2,
+                        r.h - 2,
+                        colour,
+                        ring,
+                    );
+                }
+            }
+            return;
+        }
+        let cell = font.char_width_px.max(1.0);
+        for (i, (r, choice)) in buttons.iter().zip(choices.iter()).enumerate() {
+            let chosen = i == current;
+            if chosen {
+                draw_box(
+                    draws,
+                    width,
+                    height,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    c.selection,
+                    c.input_active,
+                );
+            } else if i > 0 && i != current + 1 {
+                draw_rect(
+                    draws,
+                    width,
+                    height,
+                    r.x,
+                    r.y + 3,
+                    1,
+                    r.h.saturating_sub(6),
+                    c.input_border,
+                );
+            }
+            let text_w = (choice.label.chars().count() as f32 * cell) as usize;
+            let x = r.x + r.w.saturating_sub(text_w) / 2;
+            let colour = if !choice.enabled {
+                c.input_border
+            } else if chosen {
+                c.text
+            } else {
+                c.status_text
+            };
+            label(
+                draws,
+                font,
+                (width, height),
+                (x, text_y),
+                &choice.label,
+                colour,
+                r.w,
+            );
+            let on = field == ORN_EDIT
+                && self
+                    .settings
+                    .visuals()
+                    .lace
+                    .styles
+                    .get(LaceStyle::ALL[i])
+                    .on;
+            if on {
+                let y = text_y + if compact { 9 } else { 18 };
+                draw_rect(draws, width, height, x, y, text_w, 1, c.status_accent);
+            }
+        }
+    }
+    /// A slider: the track filled up to the knob, a tick per stop when there are few, the knob.
+    fn paint_slider(
+        &self,
+        draws: &mut DrawList,
+        (width, height): (usize, usize),
+        compact: bool,
+        field: usize,
+        track: Rect,
+    ) {
+        let c = self.palette;
+        let (choices, index) = self.stops(field);
+        let stops = choices.len();
+        let (knob, knob_x) = Self::knob(track, compact, index, stops);
+        let line = if compact { 1 } else { 2 };
+        let mid = track.y + track.h / 2;
+        let line_y = mid - line / 2 - usize::from(!compact);
+        let filled = knob_x + knob / 2;
+        draw_rect(
+            draws,
+            width,
+            height,
+            track.x,
+            line_y,
+            filled.saturating_sub(track.x),
+            line,
+            c.status_accent,
+        );
+        let rest = (track.x + track.w).saturating_sub(filled);
+        draw_rect(
+            draws,
+            width,
+            height,
+            filled,
+            line_y,
+            rest,
+            line,
+            c.input_border,
+        );
+        if (2..=12).contains(&stops) {
+            let tick = if compact { 2 } else { 4 };
+            for stop in 0..stops {
+                let (_, x) = Self::knob(track, compact, stop, stops);
+                draw_rect(
+                    draws,
+                    width,
+                    height,
+                    x + knob / 2,
+                    line_y + line + 1,
+                    1,
+                    tick,
+                    c.input_border,
+                );
+            }
+        }
+        let knob_h = track.h.saturating_sub(if compact { 6 } else { 12 });
+        let color = if self.focus == field {
+            c.input_active
+        } else {
+            c.text
+        };
+        draw_rect(
+            draws,
+            width,
+            height,
+            knob_x,
+            mid - knob_h / 2,
+            knob,
+            knob_h,
+            color,
+        );
     }
     fn preview_font(&mut self, family: FontFamily) -> &mut FontEngine {
         self.preview_clock += 1;
@@ -1488,6 +2644,16 @@ impl AppearanceUi {
 fn twentieths(amount: f32) -> u8 {
     (amount * 20.0).round().clamp(0.0, 20.0) as u8
 }
+/// A shape setting's value: a chance as a percentage, a size in font pixels.
+fn shape_label(p: &texted_app::visuals::StyleParam, value: f32) -> String {
+    if p.high <= 1.0 {
+        format!("{:.0}%", value * 100.0)
+    } else if p.step < 0.5 {
+        format!("{value:.2} px")
+    } else {
+        format!("{value:.1} px")
+    }
+}
 /// Row titles; compact ones fit seven 8-pixel cells.
 fn field_title(field: usize, compact: bool) -> &'static str {
     if (FIRST_EFFECT..SHADOW).contains(&field) {
@@ -1499,13 +2665,17 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         };
     }
     const COMPACT: [&str; FIELDS - Effect::ALL.len()] = [
-        "Theme", "Screen", "Font", "Size", "Spacing", "Cursor", "Preset", "FPS", "Time", "Shadow",
-        "Shad X", "Shad Y", "Border", "Corner", "Inset X", "Inset Y",
-        // The Lace rows, as "L …" like "Shad X".
-        "Lace", "L dens", "L str", "L gap", "L serif", "L seed",
+        "Palette", "Screen", "Font", "Size", "Spacing", "Cursor", "Preset", "FPS", "Time",
+        "Shadow", "Shad X", "Shad Y", "Border", "Corner", "Inset X", "Inset Y",
+        // The Lace tab's rows.
+        "Lace", "Density", "Str", "Spacing", "Serifs", "Pattern", "Divider", "Swash",
+        // The Ornament tab's rows; the shape rows take the edited style's titles.
+        "Letters", "Edit", "On", "Mix", "Colour", "Size", "Spacing", "Detail",
+        // The Motion tab's rows.
+        "Flicker", "Grow", "Sparks",
     ];
     const FULL: [&str; FIELDS - Effect::ALL.len()] = [
-        "Theme",
+        "Palette",
         "Resolution",
         "Editor font",
         "Text scale",
@@ -1522,11 +2692,24 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         "Inset X",
         "Inset Y",
         "Lace",
-        "Lace density",
-        "Lace strength",
-        "Lace spacing",
-        "Lace serifs",
-        "Lace pattern",
+        "Density",
+        "Strength",
+        "Spacing",
+        "Serifs",
+        "Pattern",
+        "Dividers",
+        "Flourishes",
+        "By letter",
+        "Edit style",
+        "On",
+        "Mix",
+        "Colour",
+        "Size",
+        "Spacing",
+        "Detail",
+        "Flicker",
+        "Grow",
+        "Caret sparks",
     ];
     let index = if field >= SHADOW {
         field - Effect::ALL.len()
@@ -1636,25 +2819,16 @@ mod tests {
         ui.set_open(true);
         let before = ui.settings.clone();
         let p = ui.panel(980, 700, false);
-        ui.click(
-            980,
-            700,
-            (p.rect.x + 30) as f32,
-            (p.rect.y + 15) as f32,
-            false,
-        );
-        ui.hover(
-            980,
-            700,
-            (p.rect.x + 110) as f32,
-            (p.rect.y + 75) as f32,
-            false,
-        );
+        // The title row right of the tab titles.
+        let grab = p.rect.x + p.rect.w - 60;
+        ui.click(980, 700, grab as f32, (p.rect.y + 15) as f32, false);
+        ui.hover(980, 700, (grab + 80) as f32, (p.rect.y + 75) as f32, false);
         ui.end_drag();
         let moved = ui.panel(980, 700, false);
         assert_eq!(moved.rect.x, p.rect.x + 80);
         assert_eq!(moved.rect.y, (p.rect.y + 60) / 16 * 16);
-        let row = moved.row(2);
+        ui.set_focus(2);
+        let row = moved.row(ui.slot_of(2).unwrap());
         ui.click(980, 700, (row.x + 3) as f32, (row.y + 3) as f32, false);
         assert_eq!(ui.dropdown.unwrap().field, 2);
         assert_eq!(ui.settings, before);
@@ -1701,27 +2875,35 @@ mod tests {
     }
     #[test]
     fn browsing_and_cancelling_a_list_preserves_values_and_custom_colors() {
+        let (w, h) = (980, 700);
         let mut settings = Appearance::default();
         settings.colors.insert("text".into(), "#ABCDEF".into());
         let mut ui = AppearanceUi::new(settings);
         ui.set_open(true);
         let original = ui.settings.clone();
-        let r = Panel::new(980, 700, false).row(0);
-        ui.click(980, 700, (r.x + 20) as f32, (r.y + 10) as f32, false);
+        ui.set_focus(1);
+        let p = ui.panel(w, h, false);
+        let r = p.row(ui.slot_of(1).unwrap());
+        ui.click(w, h, (r.x + 20) as f32, (r.y + 10) as f32, false);
         assert!(ui.dropdown.is_some());
         assert_eq!(ui.settings, original);
         press(&mut ui, NamedKey::End, false);
-        assert_eq!(ui.dropdown.unwrap().highlighted, Theme::ALL.len() - 1);
+        assert_eq!(ui.dropdown.unwrap().highlighted, Framebuffer::ALL.len() - 1);
         assert_ne!(ui.settings, original); // Arrow navigation previews immediately.
         press(&mut ui, NamedKey::Escape, false);
         assert!(ui.open && ui.dropdown.is_none());
         assert_eq!(ui.settings, original);
-        press(&mut ui, NamedKey::Enter, false);
-        press(&mut ui, NamedKey::Enter, false);
-        assert_eq!(ui.settings, original); // Accepting the same palette keeps custom colors.
-        press(&mut ui, NamedKey::Enter, false);
+        // Choosing the palette already chosen keeps custom colors; another clears them.
+        ui.set_focus(0);
+        let p = ui.panel(w, h, false);
+        let (_, same) = ui
+            .cards(&p)
+            .into_iter()
+            .find(|(t, _)| *t == original.theme)
+            .unwrap();
+        ui.click(w, h, (same.x + 4) as f32, (same.y + 4) as f32, false);
+        assert_eq!(ui.settings, original);
         press(&mut ui, NamedKey::End, false);
-        press(&mut ui, NamedKey::Enter, false);
         assert_eq!(Some(&ui.settings.theme), Theme::ALL.last());
         assert!(ui.settings.colors.is_empty());
         assert!(ui.dropdown.is_none());
@@ -1779,39 +2961,223 @@ mod tests {
         assert!(ui.dropdown.is_none(), "{label} was not chosen");
     }
     #[test]
-    fn tab_walks_from_the_style_page_into_the_scrolling_visuals_page_and_back() {
+    fn every_field_sits_on_one_tab_and_the_tallest_tab_sets_the_panel_height() {
+        let names: Vec<&str> = TABS.iter().map(|t| t.name).collect();
+        assert_eq!(
+            names,
+            [
+                "Palette", "Style", "Screen", "Signal", "Pixels", "Frame", "Lace", "Ornament",
+                "Motion"
+            ]
+        );
+        let mut fields: Vec<usize> = TABS.iter().flat_map(|t| t.fields.iter().copied()).collect();
+        fields.sort_unstable();
+        assert_eq!(fields, (0..FIELDS).collect::<Vec<_>>());
+        assert_eq!(TABS[PALETTE_TAB].fields, &[0]);
+        assert_eq!(TABS[STYLE_TAB].fields, &[1, 2, 3, 4, 5]);
+        assert_eq!(TABS[5].fields, (SHADOW..=INSET_Y).collect::<Vec<_>>());
+        assert_eq!(MOTION_TAB, TABS.len() - 1);
+        assert_eq!(TABS[ORN_TAB].name, "Ornament");
+        assert_eq!(
+            TABS[ORN_TAB].fields,
+            (ORN_MATCH..MOTION_FLICKER).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            TABS[MOTION_TAB].fields,
+            (MOTION_FLICKER..FIELDS).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            TABS[LACE_TAB].fields,
+            (LACE..=LACE_FLOURISH).collect::<Vec<_>>()
+        );
+        for (index, e) in Effect::ALL.into_iter().enumerate() {
+            assert_eq!(effect(e), FIRST_EFFECT + index, "{}", e.title());
+        }
+        assert_eq!(ROWS, TABS.iter().map(|t| t.fields.len()).max().unwrap());
+        assert_eq!(ROWS, 9, "the Screen tab sets the height; it was seven rows");
+    }
+    #[test]
+    fn a_window_shows_every_tab_without_scrolling() {
+        let (w, h) = (980, 700);
+        assert_eq!(Panel::new(w, h, false).rows, ROWS);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        ui.set_focus(5);
-        assert!(!ui.visuals_page());
-        ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
-        assert_eq!((ui.focus, ui.visuals_page()), (PRESET, true));
-        assert_eq!(ui.field_at(0), Some(PRESET));
-        for _ in PRESET..FIELDS - 1 {
+        ui.panel(w, h, false);
+        for (index, tab) in TABS.iter().enumerate() {
+            ui.set_focus(tab.fields[0]);
+            for &field in ui.tab_fields(index) {
+                assert!(
+                    ui.slot_of(field).is_some(),
+                    "{} hides field {field}",
+                    tab.name
+                );
+            }
+            assert!(!ui.wheel(-1.0, w, h, false), "{} scrolls", tab.name);
+        }
+    }
+    #[test]
+    fn tab_walks_every_field_through_the_tabs_in_order_and_back() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        assert_eq!((ui.focus, ui.tab()), (0, PALETTE_TAB));
+        // The Ornament tab shows its shape rows only for styles that have them.
+        let order: Vec<usize> = TABS
+            .iter()
+            .flat_map(|t| t.fields.iter().copied())
+            .filter(|&f| !(ORN_SHAPE..ORN_SHAPE + 3).contains(&f))
+            .collect();
+        for &expected in &order[1..] {
             ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
+            assert_eq!(ui.focus, expected);
             assert!(
                 ui.slot_of(ui.focus).is_some(),
                 "field {} is off screen",
                 ui.focus
             );
         }
-        assert_eq!(ui.field_at(ROWS - 1), Some(FIELDS - 1));
+        assert_eq!((ui.focus, ui.tab()), (MOTION_SPARKS, MOTION_TAB));
         ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
-        assert_eq!((ui.focus, ui.visuals_page()), (0, false));
+        assert_eq!((ui.focus, ui.tab()), (0, PALETTE_TAB));
         ui.key(&key_input(NamedKey::Tab, true), 320, 200, true);
-        assert_eq!(ui.focus, FIELDS - 1);
+        assert_eq!((ui.focus, ui.tab()), (MOTION_SPARKS, MOTION_TAB));
+        ui.set_focus(5);
+        ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
+        assert_eq!((ui.focus, ui.tab()), (PRESET, STYLE_TAB + 1));
     }
     #[test]
-    fn the_visuals_tab_turns_the_page_with_the_mouse() {
+    fn page_keys_and_ctrl_tab_turn_the_tabs() {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        let tab = Panel::new(320, 200, true).tab(true);
-        ui.click(320, 200, (tab.x + 4) as f32, (tab.y + 4) as f32, true);
-        assert!(ui.visuals_page());
+        ui.key(&key_input(NamedKey::PageDown, false), 980, 700, false);
+        assert_eq!((ui.tab(), ui.focus), (STYLE_TAB, 1));
+        assert!(ui.dropdown.is_none());
+        ui.key(&key_input(NamedKey::PageUp, false), 980, 700, false);
+        assert_eq!((ui.tab(), ui.focus), (PALETTE_TAB, 0));
+        ui.key(&key_input(NamedKey::PageUp, false), 980, 700, false);
+        assert_eq!((ui.tab(), ui.focus), (MOTION_TAB, MOTION_FLICKER));
+        let mut ctrl = key_input(NamedKey::Tab, false);
+        ctrl.modifiers = winit::keyboard::ModifiersState::CONTROL;
+        ui.key(&ctrl, 980, 700, false);
+        assert_eq!((ui.tab(), ui.focus), (0, 0));
+        ctrl.modifiers |= winit::keyboard::ModifiersState::SHIFT;
+        ui.key(&ctrl, 980, 700, false);
+        assert_eq!(ui.tab(), MOTION_TAB);
+    }
+    #[test]
+    fn clicking_a_tab_title_turns_to_it() {
+        for (w, h, compact) in [(980, 700, false), (700, 500, false)] {
+            let mut ui = AppearanceUi::new(Appearance::default());
+            ui.set_open(true);
+            let p = Panel::new(w, h, compact);
+            let TabStrip::Titles(titles) = p.tabs() else {
+                panic!("{w}x{h} pages its tabs");
+            };
+            let close = p.rect.x + p.rect.w - 28;
+            for (index, title) in titles.iter().enumerate().rev() {
+                assert!(
+                    title.x + title.w <= close,
+                    "{} runs into X",
+                    TABS[index].name
+                );
+                ui.click(w, h, (title.x + 4) as f32, (title.y + 4) as f32, compact);
+                ui.end_drag();
+                assert_eq!(ui.tab(), index);
+                assert_eq!(ui.focus, TABS[index].fields[0]);
+            }
+        }
+    }
+    #[test]
+    fn a_shaky_click_on_a_tab_or_the_title_keeps_the_panel_centred() {
+        let (w, h) = (980, 700);
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        let centred = Panel::new(w, h, false).rect;
+        let TabStrip::Titles(titles) = Panel::new(w, h, false).tabs() else {
+            panic!("a window lays out every tab title");
+        };
+        // A pointer trembles a pixel or two while pressed.
+        let shaky = |ui: &mut AppearanceUi, x: usize, y: usize| {
+            let (x, y) = (x as f32, y as f32);
+            ui.click(w, h, x, y, false);
+            ui.hover(w, h, x - 1.0, y - 1.0, false);
+            ui.hover(w, h, x + 2.0, y - 2.0, false);
+            ui.end_drag();
+        };
+        for (index, title) in titles.iter().enumerate().rev() {
+            shaky(&mut ui, title.x + 4, title.y + 4);
+            assert_eq!(ui.tab(), index);
+            assert_eq!(ui.panel(w, h, false).rect, centred, "{}", TABS[index].name);
+        }
+        let free = (centred.x + centred.w - 60, centred.y + 15);
+        shaky(&mut ui, free.0, free.1);
+        assert_eq!(ui.panel(w, h, false).rect, centred, "title row");
+        // A real drag still moves it, and opening the panel again centres it.
+        ui.click(w, h, free.0 as f32, free.1 as f32, false);
+        ui.hover(w, h, free.0 as f32 - 80.0, free.1 as f32 + 64.0, false);
         ui.end_drag();
-        let style = Panel::new(320, 200, true).tab(false);
-        ui.click(320, 200, (style.x + 4) as f32, (style.y + 4) as f32, true);
-        assert!(!ui.visuals_page());
+        assert_ne!(ui.panel(w, h, false).rect, centred);
+        ui.set_open(false);
+        ui.set_open(true);
+        assert_eq!(ui.panel(w, h, false).rect, centred, "reopened");
+    }
+    #[test]
+    fn narrow_panels_page_through_the_tabs_with_arrows() {
+        for (w, h) in [(160, 144), (256, 176), (320, 200), (640, 350)] {
+            let mut ui = AppearanceUi::new(Appearance::default());
+            ui.set_open(true);
+            let p = Panel::new(w, h, true);
+            let TabStrip::Pager {
+                back,
+                title,
+                forward,
+            } = p.tabs()
+            else {
+                panic!("{w}x{h} has room for every tab title");
+            };
+            assert!(back.x + back.w <= title.x && title.x + title.w <= forward.x);
+            assert!(forward.x + forward.w <= p.rect.x + p.rect.w - 28);
+            assert!(title.w >= 6 * 8, "the longest title fits");
+            assert_eq!(
+                hit(w, h, (forward.x + 2) as f32, (forward.y + 4) as f32, true),
+                Some(Hit::TabStep(true))
+            );
+            ui.click(w, h, (forward.x + 2) as f32, (forward.y + 4) as f32, true);
+            ui.end_drag();
+            assert_eq!(ui.tab(), 1);
+            for _ in 0..2 {
+                ui.click(w, h, (back.x + 2) as f32, (back.y + 4) as f32, true);
+                ui.end_drag();
+            }
+            assert_eq!(ui.tab(), MOTION_TAB);
+        }
+    }
+    #[test]
+    fn the_lace_tab_resets_only_the_lace_and_keeps_it_on() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        pick(&mut ui, LACE, "On");
+        pick(&mut ui, LACE_DENSITY, "0.85");
+        pick(&mut ui, LACE_SEED, "9");
+        pick(&mut ui, SHADOW, "On");
+        ui.set_focus(LACE_DENSITY);
+        assert_eq!(ui.reset_label(false), "Lace defaults");
+        ui.reset();
+        let v = ui.settings.visuals();
+        assert_eq!(
+            v.lace,
+            texted_app::visuals::LaceSettings {
+                enabled: true,
+                ..Default::default()
+            }
+        );
+        assert!(v.shadow, "the lace reset left the frame alone");
+        ui.set_focus(SHADOW);
+        assert_eq!(ui.reset_label(false), "Palette look");
+        ui.set_focus(1);
+        assert_eq!(ui.reset_label(false), "Reset defaults");
+        ui.set_focus(0);
+        assert_eq!(ui.reset_label(false), "Default palette");
+        assert_eq!(ui.reset_label(true), "Reset");
     }
     #[test]
     fn a_machine_preset_fills_frame_rate_and_every_effect_and_rows_set_exact_steps() {
@@ -1907,30 +3273,276 @@ mod tests {
         assert_eq!(ui.field_text(separation), "LED Matrix");
     }
     #[test]
-    fn effect_rows_draw_a_gauge_where_it_fits() {
-        let mut ui = AppearanceUi::new(Appearance::default());
-        ui.set_open(true);
-        let scan = FIRST_EFFECT + Effect::Scanlines as usize;
-        pick(&mut ui, scan, "0.35");
-        assert_eq!(ui.field_text(scan), "0.35");
-        assert_eq!(ui.shown_text(scan, 30), "█▓░░░ 0.35");
-        // A Game Boy row has room for the number only.
-        assert_eq!(ui.shown_text(scan, 6), "0.35");
-        let separation = FIRST_EFFECT + Effect::Separation as usize;
-        assert_eq!(ui.shown_text(separation, 30), "Off");
-        assert_eq!(ui.shown_text(PRESET, 30), "Custom");
+    fn numeric_rows_are_sliders_and_choices_stay_lists() {
+        let ui = AppearanceUi::new(Appearance::default());
+        let sliders = [
+            3,
+            4,
+            FRAME_RATE,
+            TIME,
+            effect(Effect::Brightness),
+            effect(Effect::Scanlines),
+            effect(Effect::MatrixSpacing),
+            effect(Effect::InnerSquare),
+            SHADOW_X,
+            SHADOW_Y,
+            CORNER,
+            INSET_X,
+            INSET_Y,
+            LACE_DENSITY,
+            LACE_STRENGTH,
+            LACE_SPACING,
+            LACE_SEED,
+        ];
+        for field in sliders {
+            assert!(
+                ui.is_slider(field),
+                "{} is a list",
+                field_title(field, false)
+            );
+        }
+        let lists = [
+            0,
+            1,
+            2,
+            5,
+            PRESET,
+            effect(Effect::Separation),
+            effect(Effect::MatrixBackground),
+            SHADOW,
+            BORDER,
+            LACE,
+            LACE_SERIFS,
+        ];
+        for field in lists {
+            assert!(
+                !ui.is_slider(field),
+                "{} is a slider",
+                field_title(field, false)
+            );
+        }
+        // A slider row shows its value as text; the track draws the amount.
+        let scan = effect(Effect::Scanlines);
+        assert_eq!(ui.field_text(scan), "0.00");
+        // Terminals that manage a row show it as a plain, disabled row.
+        let mut cells = AppearanceUi::new(Appearance::default());
+        cells.set_cell_backend(true);
+        assert!(!cells.is_slider(3) && !cells.is_slider(LACE_DENSITY));
     }
     #[test]
-    fn a_theme_brings_its_visuals_and_reset_restores_them_without_touching_style() {
+    fn a_slider_takes_the_value_under_the_pointer_and_follows_a_drag() {
+        let (w, h) = (980, 700);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
+        ui.set_focus(LACE_DENSITY);
+        let p = ui.panel(w, h, false);
+        let slot = ui.slot_of(LACE_DENSITY).unwrap();
+        let track = ui.track(&p, slot);
+        assert!(track.w > 200, "a window gives the track room");
+        let y = (track.y + track.h / 2) as f32;
+        let density = |ui: &AppearanceUi| twentieths(ui.settings.visuals().lace.density);
+        ui.click(w, h, track.x as f32, y, false);
+        assert_eq!(density(&ui), 0);
+        assert!(ui.dropdown.is_none(), "a slider never opens a list");
+        assert!(
+            ui.take_accepted() && !ui.previewing(),
+            "slider values save at once"
+        );
+        ui.hover(w, h, (track.x + track.w / 2) as f32, y + 40.0, false);
+        assert_eq!(density(&ui), 10, "dragging follows the pointer off the row");
+        ui.hover(w, h, (track.x + track.w + 50) as f32, y, false);
+        assert_eq!(density(&ui), 20);
+        ui.end_drag();
+        ui.hover(w, h, track.x as f32, y, false);
+        assert_eq!(density(&ui), 20, "the drag ended");
+        assert!(ui.dropdown.is_none());
+        // Pressing another slider moves focus to it.
+        let seed = ui.slot_of(LACE_SEED).unwrap();
+        let t = ui.track(&p, seed);
+        ui.click(w, h, (t.x + t.w - 1) as f32, (t.y + 4) as f32, false);
+        ui.end_drag();
+        assert_eq!((ui.focus, ui.settings.visuals().lace.seed), (LACE_SEED, 32));
+    }
+    #[test]
+    fn keys_step_a_focused_slider() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(FRAME_RATE);
+        let fps = |ui: &AppearanceUi| ui.settings.visuals().fps;
+        let start = fps(&ui);
+        ui.key(&key_input(NamedKey::ArrowRight, false), 980, 700, false);
+        assert_eq!(fps(&ui), start + 1);
+        ui.key(&key_input(NamedKey::ArrowDown, false), 980, 700, false);
+        ui.key(&key_input(NamedKey::ArrowLeft, false), 980, 700, false);
+        assert_eq!(fps(&ui), start - 1);
+        ui.key(&key_input(NamedKey::ArrowUp, false), 980, 700, false);
+        assert_eq!(fps(&ui), start);
+        ui.key(&key_input(NamedKey::End, false), 980, 700, false);
+        assert_eq!(fps(&ui), 30);
+        ui.key(&key_input(NamedKey::Home, false), 980, 700, false);
+        assert_eq!(fps(&ui), 4);
+        // Shift moves a tenth of the scale (27 stops: three).
+        ui.key(&key_input(NamedKey::ArrowRight, true), 980, 700, false);
+        assert_eq!(fps(&ui), 7);
+        ui.key(&key_input(NamedKey::Enter, false), 980, 700, false);
+        assert!(
+            ui.dropdown.is_none(),
+            "Enter does not open a list on a slider"
+        );
+        // F3/F4 browse a slider too.
+        ui.browse(true, 980, 700, false);
+        assert_eq!(fps(&ui), 8);
+        assert!(ui.dropdown.is_none());
+        // Time of day starts at Live and steps through the hours.
+        ui.set_focus(TIME);
+        ui.key(&key_input(NamedKey::ArrowRight, false), 980, 700, false);
+        assert_eq!(ui.settings.visuals().time, Some(0));
+        assert_eq!(ui.field_text(TIME), "00:00:00");
+    }
+    #[test]
+    fn a_palette_keeps_the_visuals_and_palette_look_brings_its_machine() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        let before = ui.settings.visuals();
         pick(&mut ui, 0, Theme::ZxSpectrum.name());
-        assert_eq!(ui.settings.visuals(), Machine::ZxSpectrum.visuals());
+        assert_eq!(
+            ui.settings.visuals(),
+            before,
+            "the Screen tab owns the effects"
+        );
         pick(&mut ui, FIRST_EFFECT + Effect::Noise as usize, "0.10");
         ui.set_focus(FIRST_EFFECT + Effect::Noise as usize);
         ui.reset();
         assert_eq!(ui.settings.visuals(), Machine::ZxSpectrum.visuals());
         assert_eq!(ui.settings.theme, Theme::ZxSpectrum);
+        // The Palette tab's reset brings back the default colours and leaves the look.
+        ui.settings.colors.insert("text".into(), "#123456".into());
+        ui.set_focus(0);
+        ui.reset();
+        assert_eq!(ui.settings.theme, Theme::default());
+        assert!(ui.settings.colors.is_empty());
+        assert_eq!(ui.settings.visuals(), Machine::ZxSpectrum.visuals());
+    }
+    #[test]
+    fn the_palette_tab_comes_first_and_shows_every_palette_as_a_card() {
+        let (w, h) = (980, 700);
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        assert_eq!(ui.tab(), PALETTE_TAB);
+        let p = ui.panel(w, h, false);
+        assert_eq!(p.palette_columns(), 2);
+        let cards = ui.cards(&p);
+        let themes: Vec<Theme> = cards.iter().map(|(t, _)| *t).collect();
+        assert_eq!(themes, Theme::ALL, "a window shows every palette at once");
+        let strip = p.strip().expect("a colour strip below the cards");
+        for (i, (theme, card)) in cards.iter().enumerate() {
+            assert!(card.x >= p.rect.x + p.pad && card.x + card.w <= p.rect.x + p.rect.w - p.pad);
+            assert!(
+                card.y + card.h <= strip.y,
+                "{} runs into the strip",
+                theme.name()
+            );
+            for (_, other) in &cards[i + 1..] {
+                let apart = card.x + card.w <= other.x
+                    || other.x + other.w <= card.x
+                    || card.y + card.h <= other.y
+                    || other.y + other.h <= card.y;
+                assert!(apart, "{} overlaps another card", theme.name());
+            }
+        }
+        assert!(!ui.wheel(-1.0, w, h, false), "nothing to scroll");
+    }
+    #[test]
+    fn a_palette_card_changes_only_the_colours() {
+        let (w, h) = (980, 700);
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        pick(&mut ui, PRESET, Preset::Machine(Machine::AtariSt).name());
+        ui.settings.colors.insert("text".into(), "#123456".into());
+        let visuals = ui.settings.visuals();
+        ui.set_focus(0);
+        let p = ui.panel(w, h, false);
+        let (_, card) = ui
+            .cards(&p)
+            .into_iter()
+            .find(|(t, _)| *t == Theme::ZxBlue)
+            .unwrap();
+        ui.take_accepted();
+        ui.click(w, h, (card.x + 4) as f32, (card.y + 4) as f32, false);
+        assert_eq!(ui.settings.theme, Theme::ZxBlue);
+        assert_eq!(ui.settings.visuals(), visuals, "effects stay as they were");
+        assert!(ui.settings.colors.is_empty());
+        assert_eq!(ui.palette.bg, 0x050a6b);
+        assert!(ui.take_accepted() && !ui.previewing() && ui.dropdown.is_none());
+    }
+    #[test]
+    fn arrows_walk_the_palette_grid_and_apply_at_once() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        let at = |ui: &AppearanceUi| {
+            Theme::ALL
+                .iter()
+                .position(|t| *t == ui.settings.theme)
+                .unwrap()
+        };
+        let press = |ui: &mut AppearanceUi, key| ui.key(&key_input(key, false), 980, 700, false);
+        press(&mut ui, NamedKey::ArrowRight);
+        assert_eq!(at(&ui), 1);
+        press(&mut ui, NamedKey::ArrowDown);
+        assert_eq!(at(&ui), 3, "two columns");
+        press(&mut ui, NamedKey::ArrowLeft);
+        assert_eq!(at(&ui), 2);
+        press(&mut ui, NamedKey::ArrowUp);
+        assert_eq!(at(&ui), 0);
+        press(&mut ui, NamedKey::ArrowUp);
+        assert_eq!(at(&ui), 0, "the top row stays");
+        press(&mut ui, NamedKey::End);
+        assert_eq!(at(&ui), Theme::ALL.len() - 1);
+        press(&mut ui, NamedKey::ArrowRight);
+        assert_eq!(at(&ui), Theme::ALL.len() - 1, "the last card stays");
+        press(&mut ui, NamedKey::Home);
+        assert_eq!(at(&ui), 0);
+        ui.browse(true, 980, 700, false);
+        assert_eq!(at(&ui), 1);
+        press(&mut ui, NamedKey::Enter);
+        assert!(ui.dropdown.is_none(), "the cards replace the list");
+        assert!(!ui.previewing());
+    }
+    #[test]
+    fn narrow_screens_list_the_palettes_in_one_scrolling_column() {
+        let (w, h) = (160, 144);
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        let p = ui.panel(w, h, true);
+        assert_eq!(p.palette_columns(), 1);
+        assert!(ui.cards(&p).len() < Theme::ALL.len());
+        for (_, card) in ui.cards(&p) {
+            assert!(
+                card.x + card.w <= p.rect.x + p.rect.w && card.y + card.h <= p.rect.y + p.buttons
+            );
+        }
+        ui.key(&key_input(NamedKey::End, false), w, h, true);
+        let p = ui.panel(w, h, true);
+        assert!(
+            ui.cards(&p).iter().any(|(t, _)| *t == Theme::AtariSt),
+            "the chosen palette scrolls into view"
+        );
+        assert!(
+            ui.wheel(1.0, w, h, true),
+            "the wheel scrolls the cards back"
+        );
+    }
+    #[test]
+    fn the_strip_shows_the_palette_s_distinct_colours() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        let colours = ui.strip_colours();
+        assert_eq!(&colours[..2], &[ui.palette.bg, ui.palette.text]);
+        assert!(colours.len() <= 16);
+        let unique: std::collections::BTreeSet<u32> = colours.iter().copied().collect();
+        assert_eq!(unique.len(), colours.len());
+        ui.settings.colors.insert("caret".into(), "#ff0000".into());
+        ui.palette = ui.settings.palette().unwrap();
+        assert!(ui.strip_colours().contains(&0xff0000));
     }
     #[test]
     fn shadow_rows_switch_it_and_set_its_offsets() {
@@ -1961,21 +3573,26 @@ mod tests {
         assert_eq!(ui.field_text(BORDER), "Double ═║");
     }
     #[test]
-    fn visuals_page_lists_the_lace_rows() {
-        let titles: Vec<&str> = (INSET_Y..FIELDS).map(|f| field_title(f, false)).collect();
+    fn the_lace_tab_lists_the_lace_rows() {
+        let titles: Vec<&str> = TABS[LACE_TAB]
+            .fields
+            .iter()
+            .map(|&f| field_title(f, false))
+            .collect();
         assert_eq!(
             titles,
             [
-                "Inset Y",
                 "Lace",
-                "Lace density",
-                "Lace strength",
-                "Lace spacing",
-                "Lace serifs",
-                "Lace pattern"
+                "Density",
+                "Strength",
+                "Spacing",
+                "Serifs",
+                "Pattern",
+                "Dividers",
+                "Flourishes"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 7);
+        assert_eq!(FIELDS, INSET_Y + 20);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Off");
@@ -1996,12 +3613,165 @@ mod tests {
         assert_eq!(ui.choices(LACE_DENSITY).len(), 21);
         assert_eq!(ui.choices(LACE_STRENGTH).len(), 20);
         assert_eq!(ui.choices(LACE_SEED).len(), 32);
-        assert!(ui.shown_text(LACE_DENSITY, 40).starts_with("████"));
     }
     #[test]
-    fn compact_titles_fit_seven_cells_and_differ_on_each_page() {
-        for page in [0..STYLE_FIELDS, STYLE_FIELDS..FIELDS] {
-            let titles: Vec<&str> = page.map(|f| field_title(f, true)).collect();
+    fn the_ornament_tab_edits_one_style_at_a_time_and_several_can_be_on() {
+        use texted_app::visuals::{LaceColour, LaceStyles, StyleLook};
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(ORN_EDIT);
+        assert_eq!(ui.tab(), ORN_TAB);
+        assert_eq!(
+            ui.fields(),
+            &[ORN_MATCH, ORN_EDIT, ORN_ON, ORN_MIX, ORN_COLOUR],
+            "Lines has no shape"
+        );
+        assert_eq!(ui.field_text(ORN_EDIT), "Lines");
+        assert_eq!(ui.field_text(ORN_MATCH), "Off");
+        pick(&mut ui, ORN_MATCH, "On");
+        assert!(ui.settings.visuals().lace.styles.by_letter);
+        assert_eq!(ui.field_text(ORN_ON), "On");
+        pick(&mut ui, ORN_EDIT, "Vine");
+        assert_eq!(ui.fields().len(), 8);
+        let titles: Vec<&str> = ui.fields()[5..]
+            .iter()
+            .map(|&f| ui.title(f, false))
+            .collect();
+        assert_eq!(titles, ["Wave", "Wavelength", "Curls"]);
+        assert_eq!(ui.field_text(ORN_ON), "Off");
+        assert_eq!(ui.field_text(ORN_SHAPE), "1.00 px");
+        assert_eq!(ui.field_text(ORN_SHAPE + 2), "100%");
+        pick(&mut ui, ORN_ON, "On");
+        pick(&mut ui, ORN_MIX, "0.50");
+        pick(&mut ui, ORN_COLOUR, "Gold");
+        pick(&mut ui, ORN_SHAPE, "2.00 px");
+        let styles = ui.settings.visuals().lace.styles;
+        assert!(styles.lines.on && styles.vine.on, "two styles on");
+        assert_eq!(
+            (styles.vine.mix, styles.vine.colour, styles.vine.size),
+            (0.5, LaceColour::Gold, 2.0)
+        );
+        // The reset button restores the edited style and leaves it on.
+        assert_eq!(ui.reset_label(false), "Vine defaults");
+        ui.reset();
+        let vine = ui.settings.visuals().lace.styles.vine;
+        assert_eq!(
+            vine,
+            StyleLook {
+                on: true,
+                ..LaceStyles::default_of(LaceStyle::Vine)
+            }
+        );
+        assert!(ui.settings.visuals().lace.styles.lines.on);
+        // Thorns' shape rows have their own titles.
+        pick(&mut ui, ORN_EDIT, "Thorns");
+        let titles: Vec<&str> = ui.fields()[5..]
+            .iter()
+            .map(|&f| ui.title(f, true))
+            .collect();
+        assert_eq!(titles, ["Length", "Gap", "Slant"]);
+    }
+    #[test]
+    fn small_choice_rows_are_buttons_and_lists_stay_lists() {
+        let (w, h) = (980, 700);
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(LACE);
+        let segments = |ui: &AppearanceUi, field| {
+            let slot = ui.slot_of(field).unwrap();
+            ui.segments(&ui.panel(w, h, false), slot, field)
+        };
+        let on_off = segments(&ui, LACE).expect("Off and On are buttons");
+        assert_eq!(on_off.len(), 2);
+        ui.click(
+            w,
+            h,
+            (on_off[1].x + 4) as f32,
+            (on_off[1].y + 4) as f32,
+            false,
+        );
+        assert!(ui.settings.visuals().lace.enabled);
+        assert!(ui.dropdown.is_none() && ui.take_accepted());
+        // Keys step the buttons; Enter and Space move to the next one.
+        ui.key(&key_input(NamedKey::ArrowLeft, false), w, h, false);
+        assert!(!ui.settings.visuals().lace.enabled);
+        ui.key(&key_input(NamedKey::Enter, false), w, h, false);
+        assert!(ui.settings.visuals().lace.enabled);
+        assert!(ui.dropdown.is_none());
+        // Three borders fit a window's row; long lists stay lists.
+        ui.set_focus(BORDER);
+        assert_eq!(segments(&ui, BORDER).map(|s| s.len()), Some(3));
+        ui.set_focus(1);
+        assert!(segments(&ui, 1).is_none(), "eleven resolutions stay a list");
+        ui.set_focus(ORN_EDIT);
+        assert!(
+            segments(&ui, ORN_EDIT).is_none(),
+            "thirteen styles stay a list"
+        );
+        // A narrow row falls back to the list when the labels do not fit.
+        let (cw, ch) = (256, 192);
+        ui.set_focus(BORDER);
+        let narrow = ui.panel(cw, ch, true);
+        let slot = ui.slot_of(BORDER).unwrap();
+        assert!(ui.segments(&narrow, slot, BORDER).is_none());
+        ui.set_focus(ORN_ON);
+        let slot = ui.slot_of(ORN_ON).unwrap();
+        assert!(ui.segments(&narrow, slot, ORN_ON).is_some());
+    }
+    #[test]
+    fn colour_swatches_pick_a_style_s_colour() {
+        use texted_app::visuals::LaceColour;
+        let (w, h) = (980, 700);
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(ORN_COLOUR);
+        let p = ui.panel(w, h, false);
+        let slot = ui.slot_of(ORN_COLOUR).unwrap();
+        let swatches = ui
+            .segments(&p, slot, ORN_COLOUR)
+            .expect("swatches fit a window");
+        assert_eq!(swatches.len(), LaceColour::ALL.len());
+        let gold = LaceColour::ALL
+            .iter()
+            .position(|c| *c == LaceColour::Gold)
+            .unwrap();
+        let at = swatches[gold];
+        ui.click(
+            w,
+            h,
+            (at.x + at.w / 2) as f32,
+            (at.y + at.h / 2) as f32,
+            false,
+        );
+        assert_eq!(
+            ui.settings.visuals().lace.styles.lines.colour,
+            LaceColour::Gold
+        );
+        assert_eq!(ui.field_text(ORN_COLOUR), "Gold");
+    }
+    #[test]
+    fn the_motion_tab_switches_flicker_growth_and_caret_sparks() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(MOTION_FLICKER);
+        assert_eq!(ui.tab(), MOTION_TAB);
+        let titles: Vec<&str> = ui.fields().iter().map(|&f| ui.title(f, false)).collect();
+        assert_eq!(titles, ["Flicker", "Grow", "Caret sparks"]);
+        for field in [MOTION_FLICKER, MOTION_GROW, MOTION_SPARKS] {
+            assert_eq!(ui.field_text(field), "Off");
+            pick(&mut ui, field, "On");
+        }
+        let s = ui.settings.visuals().lace.styles;
+        assert!(s.flicker && s.grow && s.caret_sparks);
+        assert_eq!(ui.reset_label(false), "Motion off");
+        ui.reset();
+        let s = ui.settings.visuals().lace.styles;
+        assert!(!s.flicker && !s.grow && !s.caret_sparks);
+    }
+    #[test]
+    fn compact_titles_fit_seven_cells_and_differ_on_each_tab() {
+        for tab in &TABS {
+            let titles: Vec<&str> = tab.fields.iter().map(|&f| field_title(f, true)).collect();
             for t in &titles {
                 assert!(t.chars().count() <= 7, "{t:?} is wider than seven cells");
             }
@@ -2087,7 +3857,7 @@ mod tests {
         }
         pick(&mut kitty, LACE, "On");
         assert!(kitty.settings.visuals().lace.enabled);
-        assert!(kitty.shown_text(LACE_DENSITY, 40).starts_with('█'));
+        assert!(kitty.is_slider(LACE_DENSITY), "Kitty slides the lace rows");
     }
     #[test]
     fn compact_lists_commit_clicked_values_and_outside_clicks_dismiss_only_the_list() {
@@ -2106,7 +3876,11 @@ mod tests {
         assert!(ui.dropdown.is_none());
         ui.open_dropdown(0, 256, 192, true);
         let before = ui.settings.clone();
-        ui.click(256, 192, 0.0, 0.0, true);
+        // The panel fills this screen's height, so click the strip beside it.
+        let p = Panel::new(256, 192, true);
+        let outside = (p.rect.x + p.rect.w + 2) as f32;
+        assert!(outside < 256.0);
+        ui.click(256, 192, outside, 100.0, true);
         assert!(ui.open && ui.dropdown.is_none());
         assert_eq!(ui.settings, before);
         ui.set_open(false);
@@ -2158,7 +3932,7 @@ mod tests {
         for (w, h) in [(256, 176), (256, 192), (320, 200), (640, 350), (720, 400)] {
             let p = Panel::new(w, h, true);
             assert!(p.rect.x + p.rect.w <= w && p.rect.y + p.rect.h <= h);
-            for row in 0..ROWS {
+            for row in 0..p.rows {
                 let r = p.row(row);
                 assert!(r.x + r.w <= w && r.y + r.h <= h);
                 assert_eq!(

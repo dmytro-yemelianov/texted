@@ -25,7 +25,7 @@ use texted_app::{
     input::{self, Intent, KeyInput, SearchContext},
     lace::{
         layer,
-        service::{FaceId, FaceKey, LaceService},
+        service::{DocumentKey, FaceId, FaceKey, LaceService},
         vectorize::FaceMetrics,
     },
     preferences::{self, Preferences},
@@ -94,6 +94,11 @@ pub(crate) struct App {
     /// The effect time last drawn, which holds while unfocused, and when the next frame is due.
     effect_time: f32,
     next_effect_frame: Option<Instant>,
+    /// The lace motion clock's start; flicker, growth and caret sparks run on it.
+    lace_clock: Instant,
+    /// When drawn lace next changes by itself, on the lace clock.
+    lace_motion: Option<f64>,
+    sparks: crate::lace::sparks::Sparks,
     // Destroy the main-thread window last, after the renderer and document state.
     // Worker callbacks must notify `wake`, never capture this native window.
     window: Arc<Host>,
@@ -229,6 +234,9 @@ impl App {
             command_flash: None,
             effect_time: 0.0,
             next_effect_frame: None,
+            lace_clock: Instant::now(),
+            lace_motion: None,
+            sparks: Default::default(),
         };
         app.refresh_lace_face();
         app
@@ -692,7 +700,10 @@ impl App {
         if self.store.is_some() {
             // Unsaved tabs are kept for the next start instead of asking now.
             self.hot_exit = true;
-            self.pending_open.clear();
+            // Queued restores still own unsaved drafts. Finish loading them before
+            // replacing the session manifest and pruning its old draft files.
+            self.pending_open
+                .retain(|action| matches!(action, Action::Restore(_)));
             return;
         }
         self.quitting = true;
@@ -1119,7 +1130,43 @@ impl App {
         );
         self.window.set_cursor_icon(self.pointer_shape().system());
     }
+    /// Typed text throws sparks from the caret when the lace asks for them.
+    fn throw_sparks(&mut self, command: &EditorCommand) {
+        use texted_app::visuals::{LaceColour, LaceStyle};
+        let EditorCommand::Insert(text) = command else {
+            return;
+        };
+        let lace = self.appearance.settings.visuals().lace;
+        if text.is_empty() || !lace.enabled || !lace.styles.caret_sparks || self.window.is_cells() {
+            return;
+        }
+        let Some(caret) = self
+            .session
+            .viewport
+            .current
+            .as_ref()
+            .map(|f| f.layout.caret_rect)
+        else {
+            return;
+        };
+        if caret.x < 0.0 || caret.y < 0.0 {
+            return;
+        }
+        // The first ornament style that is on lends its colour; gold otherwise.
+        let colour = LaceStyle::ALL
+            .into_iter()
+            .filter(|&s| s != LaceStyle::Lines && lace.styles.get(s).on)
+            .map(|s| lace.styles.get(s).colour)
+            .next()
+            .unwrap_or(LaceColour::Gold)
+            .resolve(&self.appearance.palette);
+        let at = [caret.x, caret.y + 2.0 + self.font.line_height_px * 0.4];
+        let clock = self.lace_clock.elapsed().as_secs_f64();
+        self.sparks.spawn(at, colour, clock, self.font.pixel_px());
+        self.window.request_redraw();
+    }
     fn edit(&mut self, command: EditorCommand, snap: bool) {
+        self.throw_sparks(&command);
         self.session.search.state.cancel_navigation();
         let result = submit(&self.session.buffer.client, Command::Edit(command));
         match result {
@@ -1499,12 +1546,30 @@ impl App {
             return;
         }
         if self.appearance.open {
+            let (scene_x, scene_y) = self.display.to_source_clamped(self.pointer_physical);
+            // A held slider follows the pointer anywhere and applies each value it passes.
+            if self.appearance.sliding() {
+                let before = self.appearance.settings.clone();
+                self.appearance.hover(
+                    self.display.source.0 as usize,
+                    self.appearance_height(),
+                    scene_x,
+                    scene_y,
+                    self.display.pixelated,
+                );
+                if self.appearance.settings != before {
+                    self.appearance_changed(before);
+                } else {
+                    self.window.request_redraw();
+                }
+                return;
+            }
             if self.display.to_source(self.pointer_physical).is_some()
                 && self.appearance.hover(
                     self.display.source.0 as usize,
                     self.appearance_height(),
-                    self.display.to_source_clamped(self.pointer_physical).0,
-                    self.display.to_source_clamped(self.pointer_physical).1,
+                    scene_x,
+                    scene_y,
                     self.display.pixelated,
                 )
             {
@@ -1754,15 +1819,22 @@ impl App {
             self.abort_quit(); // A cancelled sheet/save aborts the quit sequence.
         }
         if self.hot_exit && self.session.settled() {
-            self.hot_exit = false;
-            match self.keep_tabs() {
-                Ok(()) => return true,
-                Err(error) => {
-                    self.store = None;
-                    self.report(Err(format!(
-                        "Could not keep the session ({error}); asking to save instead"
-                    )));
-                    self.begin_quit();
+            if let Some(action) = self.pending_open.pop_front() {
+                self.open_tab(action);
+            } else {
+                self.hot_exit = false;
+                if let Some(index) = self.restore_active.take() {
+                    self.switch_tab(index);
+                }
+                match self.keep_tabs() {
+                    Ok(()) => return true,
+                    Err(error) => {
+                        self.store = None;
+                        self.report(Err(format!(
+                            "Could not keep the session ({error}); asking to save instead"
+                        )));
+                        self.begin_quit();
+                    }
                 }
             }
         }
@@ -1947,16 +2019,34 @@ impl App {
                     spacing: lace.spacing,
                     seed: lace.seed,
                 };
+                let palette = &self.appearance.palette;
+                let colours = texted_app::visuals::LaceStyle::ALL
+                    .map(|s| lace.styles.get(s).colour.resolve(palette));
+                let shown = self.lace.place(
+                    key,
+                    self.font.face(),
+                    *metrics,
+                    DocumentKey {
+                        id: (u128::from(self.session.id) << 64) | u128::from(p.document),
+                        revision: p.snapshot.revision,
+                    },
+                    &rows,
+                    settings,
+                    &lace.styles,
+                    self.lace_clock.elapsed().as_secs_f64(),
+                );
                 Some(editor_view::LaceLayer {
-                    placed: self
-                        .lace
-                        .place(key, self.font.face(), *metrics, &rows, settings),
+                    placed: shown.placed,
+                    looks: shown.looks,
+                    extras: shown.extras,
+                    colours,
                     first_row: -(edges[0].len() as isize),
                     strength: lace.strength,
                 })
             }
             _ => None,
         };
+        let lace_drawn = lace_layer.is_some();
         editor_view::paint(
             &mut self.draws,
             &mut self.font,
@@ -1988,6 +2078,34 @@ impl App {
                 lace: lace_layer,
             },
         );
+        self.lace_motion = if lace_drawn {
+            self.lace.motion_until()
+        } else {
+            None
+        };
+        // Caret sparks fly over the text, one font pixel each, fading into the background.
+        if !self.sparks.is_empty() {
+            let clock = self.lace_clock.elapsed().as_secs_f64();
+            let pixel = self.font.pixel_px();
+            let size = pixel.round().max(1.0) as usize;
+            let bg = self.appearance.palette.bg;
+            for (at, fade, colour) in self.sparks.live(clock, pixel) {
+                if at[0] >= 0.0 && at[1] >= 0.0 {
+                    let (x, y) = (at[0] as usize, at[1] as usize);
+                    let c = editor_view::mix(colour, bg, fade);
+                    crate::graphics::draw_rect(
+                        &mut self.draws,
+                        width as usize,
+                        height as usize,
+                        x,
+                        y,
+                        size,
+                        size,
+                        c,
+                    );
+                }
+            }
+        }
         self.draws.translate(0.0, geometry.document_top() as f32);
         let labels: Vec<_> = self
             .tabs
@@ -2093,10 +2211,18 @@ impl App {
                 self.update_cursor();
                 // Moving effects advance at the Visuals frame rate while the window is in use.
                 let visuals = self.appearance.settings.visuals();
-                self.next_effect_frame = (visuals.animated()
-                    && self.focused
-                    && !self.window.is_terminal())
-                .then(|| Instant::now() + Duration::from_secs_f64(1.0 / f64::from(visuals.fps)));
+                let effects = (visuals.animated() && self.focused && !self.window.is_terminal())
+                    .then(|| {
+                        Instant::now() + Duration::from_secs_f64(1.0 / f64::from(visuals.fps))
+                    });
+                // Lace flicker and growth while the window is in use; sparks until they go out.
+                let lace = self
+                    .lace_motion
+                    .filter(|_| self.focused)
+                    .map(|at| self.lace_clock + Duration::from_secs_f64(at.max(0.0)));
+                let sparks =
+                    (!self.sparks.is_empty()).then(|| Instant::now() + Duration::from_millis(16));
+                self.next_effect_frame = [effects, lace, sparks].into_iter().flatten().min();
             }
             Ok(false) => self.window.request_redraw(),
             Err(error) => {
@@ -2112,5 +2238,81 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         self.window.set_cursor_visible(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_store::{SessionStore, TabState};
+    use texted_io::{LineEnding, TextEncoding};
+
+    #[test]
+    fn quitting_before_or_during_restore_keeps_every_unsaved_tab() {
+        for start_first in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "texted-quit-restore-{}-{start_first}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            let tab = |text| TabState {
+                path: None,
+                draft: Some(ropey::Rope::from_str(text)),
+                encoding: TextEncoding::Utf8,
+                bom: false,
+                ending: LineEnding::Lf,
+                line: 0,
+                column: 0,
+                disk: None,
+            };
+            {
+                let store = SessionStore::open(dir.clone()).unwrap();
+                store
+                    .save(
+                        &[tab("FIRST UNSAVED DRAFT"), tab("SECOND UNSAVED DRAFT")],
+                        0,
+                    )
+                    .unwrap();
+            }
+            let mut app = App::from_shell(
+                Shell {
+                    host: Host::cells(80, 24, Default::default()),
+                    renderer: RenderBackend::cells(None),
+                    menus: None,
+                    wake: Arc::new(|| {}),
+                    preferences: None,
+                },
+                vec![],
+            );
+            app.keep_session(dir.clone());
+            assert_eq!(app.pending_open.len(), 2);
+            if start_first {
+                assert!(!app.tick());
+                assert_eq!(app.pending_open.len(), 1);
+            }
+            app.pending_open
+                .push_back(Action::OpenPath(dir.join("not-opened.txt")));
+            app.begin_quit();
+            assert!(app
+                .pending_open
+                .iter()
+                .all(|a| matches!(a, Action::Restore(_))));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !app.tick() {
+                assert!(Instant::now() < deadline, "quit did not finish restoring");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            drop(app);
+            let store = SessionStore::open(dir.clone()).unwrap();
+            let restored = store.load().unwrap();
+            assert_eq!(restored.active, 0);
+            let drafts: Vec<_> = restored
+                .tabs
+                .iter()
+                .map(|tab| std::fs::read_to_string(tab.draft.as_ref().unwrap()).unwrap())
+                .collect();
+            assert_eq!(drafts, ["FIRST UNSAVED DRAFT", "SECOND UNSAVED DRAFT"]);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }

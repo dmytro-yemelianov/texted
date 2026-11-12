@@ -192,6 +192,139 @@ fn cell_hash(line: usize, doc_col: usize, rel: Relation) -> u64 {
         .fold(0, |h, v| splitmix64(h ^ v))
 }
 
+/// Which of a style's looks a connection takes: its place in the document and the
+/// pattern setting, so it stays put while scrolling and editing elsewhere.
+pub fn variant(line: usize, doc_col: usize, rel: Relation, seed: u32) -> u8 {
+    let h = splitmix64(cell_hash(line, doc_col, rel) ^ u64::from(seed) ^ 0x7ace);
+    (h % u64::from(super::style::VARIANTS)) as u8
+}
+
+/// An ornament in empty space: a divider on a blank row between paragraphs, or a
+/// flourish rising from a paragraph's first letter into the blank row above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    /// Index into the rows; the ornament's sprite is placed from `col` on that row.
+    pub row: usize,
+    pub col: usize,
+    pub kind: SpotKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpotKind {
+    /// A rule `cells` wide.
+    Divider {
+        cells: u16,
+    },
+    Flourish,
+}
+
+/// Where the empty-space ornaments go. A divider takes the first blank row after a
+/// paragraph when another paragraph follows within `rows`; it is half as wide as the
+/// shorter of the two paragraphs' neighbouring rows (6 to 40 cells), centred on it. A
+/// flourish takes a paragraph's first row (a line's start, not a wrapped continuation)
+/// below a blank row.
+pub fn spots(rows: &[Row], dividers: bool, flourishes: bool) -> Vec<Spot> {
+    let blank = |r: &Row| r.text.trim().is_empty();
+    let width = |r: &Row| r.text.trim_end().chars().count();
+    let mut out = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let Some(above) = i.checked_sub(1).map(|a| &rows[a]) else {
+            continue;
+        };
+        if dividers && blank(row) && !blank(above) {
+            if let Some(below) = rows[i + 1..].iter().find(|r| !blank(r)) {
+                let shorter = width(above).min(width(below));
+                let cells = (shorter / 2).clamp(6, 40);
+                let col = (shorter / 2).saturating_sub(cells / 2);
+                out.push(Spot {
+                    row: i,
+                    col,
+                    kind: SpotKind::Divider {
+                        cells: cells as u16,
+                    },
+                });
+            }
+        }
+        if flourishes && !blank(row) && blank(above) && row.start_col == 0 {
+            let col = row.text.chars().take_while(|c| c.is_whitespace()).count();
+            out.push(Spot {
+                row: i,
+                col,
+                kind: SpotKind::Flourish,
+            });
+        }
+    }
+    out
+}
+
+/// The cell a connection from `(row, col)` reaches: right, across `n` blanks, below,
+/// or diagonally below.
+pub fn second_cell(row: usize, col: usize, rel: Relation) -> Option<(usize, usize)> {
+    Some(match rel {
+        Relation::H => (row, col + 1),
+        Relation::S(n) => (row, col + 1 + usize::from(n)),
+        Relation::V => (row + 1, col),
+        Relation::Dr => (row + 1, col + 1),
+        Relation::Dl => (row + 1, col.checked_sub(1)?),
+    })
+}
+
+/// Which of the styles that are on a connection takes, with chances in proportion to
+/// their weights, from its place and the pattern setting; `None` when none is on.
+pub fn pick(
+    line: usize,
+    doc_col: usize,
+    rel: Relation,
+    seed: u32,
+    weights: &[(crate::visuals::LaceStyle, f32)],
+) -> Option<crate::visuals::LaceStyle> {
+    pick_by(cell_hash(line, doc_col, rel), seed, weights)
+}
+
+/// `pick` for an empty-space ornament at a place, apart from connections there.
+pub fn pick_spot(
+    line: usize,
+    doc_col: usize,
+    kind: SpotKind,
+    seed: u32,
+    weights: &[(crate::visuals::LaceStyle, f32)],
+) -> Option<crate::visuals::LaceStyle> {
+    pick_by(spot_hash(line, doc_col, kind), seed, weights)
+}
+
+/// `variant` for an empty-space ornament.
+pub fn spot_variant(line: usize, doc_col: usize, kind: SpotKind, seed: u32) -> u8 {
+    let h = splitmix64(spot_hash(line, doc_col, kind) ^ u64::from(seed) ^ 0x7ace);
+    (h % u64::from(super::style::VARIANTS)) as u8
+}
+
+fn spot_hash(line: usize, doc_col: usize, kind: SpotKind) -> u64 {
+    let code = match kind {
+        SpotKind::Divider { .. } => 0xd1,
+        SpotKind::Flourish => 0xf1,
+    };
+    [line as u64, doc_col as u64, code]
+        .into_iter()
+        .fold(0x5907, |h, v| splitmix64(h ^ v))
+}
+
+fn pick_by(
+    cell: u64,
+    seed: u32,
+    weights: &[(crate::visuals::LaceStyle, f32)],
+) -> Option<crate::visuals::LaceStyle> {
+    let total: f32 = weights.iter().map(|w| w.1).sum();
+    let h = splitmix64(cell ^ u64::from(seed) ^ 0x5717e);
+    let mut at = ((h >> 11) as f64 / (1u64 << 53) as f64) as f32 * total;
+    for &(style, weight) in weights {
+        if at < weight {
+            return Some(style);
+        }
+        at -= weight;
+    }
+    weights.last().map(|w| w.0)
+}
+
 /// splitmix64 folded over (line, document column, relation, entry index, seed),
 /// continued from the cell's part, in [0, 1).
 fn unit_hash(cell: u64, entry: usize, seed: u32) -> f64 {
@@ -637,6 +770,98 @@ fn run(rows: &[Row], tables: &Tables, s: &Settings) -> (Selection, usize) {
 mod tests {
     use super::*;
     use crate::appearance::FontFamily;
+
+    #[test]
+    fn dividers_sit_between_paragraphs_and_flourishes_start_them() {
+        let row = |line, start_col, text| Row {
+            line,
+            start_col,
+            text,
+        };
+        let rows = [
+            row(0, 0, "The first paragraph runs on for a while here."),
+            row(1, 0, ""),
+            row(2, 0, "  Second one, indented."),
+            row(2, 23, "its wrapped tail"),
+            row(3, 0, ""),
+            row(4, 0, ""),
+            row(5, 0, "Third."),
+        ];
+        let found = spots(&rows, true, true);
+        let shorter = "  Second one, indented.".len();
+        assert_eq!(
+            found,
+            [
+                Spot {
+                    row: 1,
+                    col: shorter / 2 - (shorter / 2).clamp(6, 40) / 2,
+                    kind: SpotKind::Divider { cells: 11 }
+                },
+                Spot {
+                    row: 2,
+                    col: 2,
+                    kind: SpotKind::Flourish
+                },
+                Spot {
+                    row: 4,
+                    col: 0,
+                    kind: SpotKind::Divider { cells: 6 }
+                },
+                Spot {
+                    row: 6,
+                    col: 0,
+                    kind: SpotKind::Flourish
+                },
+            ]
+        );
+        // Each kind can be off; a blank row with no paragraph after it gets nothing.
+        assert!(spots(&rows, false, true)
+            .iter()
+            .all(|s| s.kind == SpotKind::Flourish));
+        assert!(spots(&rows, true, false)
+            .iter()
+            .all(|s| s.kind != SpotKind::Flourish));
+        assert!(spots(&rows[..2], true, true).is_empty());
+    }
+
+    #[test]
+    fn styles_are_picked_in_proportion_to_their_weights() {
+        use crate::visuals::LaceStyle::{Lightning, Lines, Thorns, Vine};
+        let count = |weights: &[(crate::visuals::LaceStyle, f32)], style| {
+            (0..4000)
+                .filter(|&col| pick(col / 80, col % 80, Relation::H, 1, weights) == Some(style))
+                .count()
+        };
+        assert_eq!(count(&[(Lines, 1.0)], Lines), 4000);
+        assert_eq!(pick(0, 0, Relation::V, 1, &[]), None);
+        let even = [(Vine, 1.0), (Thorns, 1.0)];
+        let vines = count(&even, Vine);
+        assert!((1700..2300).contains(&vines), "{vines} of 4000");
+        assert_eq!(vines + count(&even, Thorns), 4000);
+        let rare = count(&[(Vine, 1.0), (Lightning, 0.1)], Lightning);
+        assert!((200..550).contains(&rare), "{rare} of 4000");
+        // The same place picks the same style.
+        assert_eq!(
+            pick(7, 3, Relation::Dr, 4, &even),
+            pick(7, 3, Relation::Dr, 4, &even)
+        );
+    }
+    #[test]
+    fn a_connection_s_look_follows_its_place_in_the_document() {
+        use crate::lace::style::VARIANTS;
+        let looks: Vec<u8> = (0..64).map(|col| variant(3, col, Relation::H, 1)).collect();
+        assert!(looks.iter().all(|&v| v < VARIANTS));
+        let kinds: BTreeSet<u8> = looks.iter().copied().collect();
+        assert_eq!(kinds.len(), usize::from(VARIANTS), "every look appears");
+        assert_eq!(
+            looks,
+            (0..64)
+                .map(|col| variant(3, col, Relation::H, 1))
+                .collect::<Vec<_>>()
+        );
+        let other: Vec<u8> = (0..64).map(|col| variant(3, col, Relation::H, 2)).collect();
+        assert_ne!(looks, other, "the pattern setting changes the looks too");
+    }
     use crate::bitmap_fonts::face;
     use crate::lace::vectorize::FaceMetrics;
     use std::collections::BTreeMap;

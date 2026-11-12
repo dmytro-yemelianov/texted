@@ -39,6 +39,12 @@ pub(crate) struct ViewModel<'a> {
 pub(crate) struct LaceLayer<'a> {
     /// Connections; `Placed::row` counts the selected rows, which start at `first_row`.
     pub placed: &'a [Placed],
+    /// Each connection's style and sprite, one per `placed`; none when every style is off.
+    pub looks: &'a [crate::lace::service::Look],
+    /// Ornaments in empty space, placed like connections.
+    pub extras: &'a [crate::lace::service::Extra],
+    /// Each style's colour, in `LaceStyle::ALL` order, before `strength` fades it.
+    pub colours: [u32; crate::visuals::LaceStyle::ALL.len()],
     /// The first selected row's place in `layout.visible_lines`: minus the number of
     /// hidden rows above. Rows outside the visible lines sit whole line heights beyond
     /// them.
@@ -267,11 +273,19 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
             None => first.y_px + at as f32 * step,
         }
     };
-    let color = mix(model.palette.bg, model.palette.text, lace.strength);
+    let colours = lace
+        .colours
+        .map(|c| mix(model.palette.bg, c, lace.strength));
     let pixel = font.pixel_px();
     // Column x accumulated and rounded as `draw_string` places glyphs, so faces whose
     // width lands on half pixels round the same way as the text.
-    let columns = placed.iter().map(|p| p.col).max().unwrap_or(0) + 1;
+    let columns = placed
+        .iter()
+        .map(|p| p.col)
+        .chain(lace.extras.iter().map(|e| e.col))
+        .max()
+        .unwrap_or(0)
+        + 1;
     let mut xs = Vec::with_capacity(columns);
     let mut x = model.text_start_x as f32;
     for _ in 0..columns {
@@ -286,8 +300,8 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
         model.width as f32,
         top + drawn as f32 * step,
     ];
-    for p in placed {
-        let sprite = &p.entry.sprite;
+    for (p, look) in placed.iter().zip(lace.looks) {
+        let (sprite, color) = (&look.sprite, colours[look.style as usize]);
         if sprite.width == 0 || sprite.height == 0 {
             continue;
         }
@@ -306,10 +320,24 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
         let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
         buffer.push_within([x, y, size[0], size[1]], area, color, Some(glyph));
     }
+    // Empty-space ornaments: a divider in its blank row, a flourish rising into the one
+    // above its paragraph's first row.
+    for e in lace.extras {
+        let sprite = &e.look.sprite;
+        if sprite.width == 0 || !(is_drawn(at(e.row)) || is_drawn(at(e.row) - 1)) {
+            continue;
+        }
+        let glyph = font.sprite_glyph(sprite);
+        let x = xs[e.col] + sprite.origin[0] as f32 * pixel;
+        let y = row_top(e.row) + 2.0 + sprite.origin[1] as f32 * pixel;
+        let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
+        let color = colours[e.look.style as usize];
+        buffer.push_within([x, y, size[0], size[1]], area, color, Some(glyph));
+    }
 }
 
 /// Each channel of `from` moved `t` of the way to `to`.
-fn mix(from: u32, to: u32, t: f32) -> u32 {
+pub(crate) fn mix(from: u32, to: u32, t: f32) -> u32 {
     [16, 8, 0].iter().fold(0, |out, &shift| {
         let (a, b) = (((from >> shift) & 255) as f32, ((to >> shift) & 255) as f32);
         out | (((a + (b - a) * t).round().clamp(0.0, 255.0) as u32) << shift)
@@ -997,6 +1025,13 @@ mod tests {
         let frame = viewport.prepare(&snapshot, &font, 800, height);
         let palette = Appearance::default().palette().unwrap();
         let (selection, search) = (SelectionState::default(), SearchState::default());
+        let looks: Vec<_> = lace
+            .iter()
+            .map(|p| crate::lace::service::Look {
+                style: crate::visuals::LaceStyle::Lines,
+                sprite: p.entry.sprite.clone(),
+            })
+            .collect();
         let mut list = DrawList::default();
         paint(
             &mut list,
@@ -1025,6 +1060,9 @@ mod tests {
                 layout_time: Duration::ZERO,
                 lace: Some(LaceLayer {
                     placed: lace,
+                    looks: &looks,
+                    extras: &[],
+                    colours: [palette.text; crate::visuals::LaceStyle::ALL.len()],
                     first_row,
                     strength: 0.35,
                 }),
