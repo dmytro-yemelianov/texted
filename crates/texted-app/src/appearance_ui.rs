@@ -78,7 +78,9 @@ const ARCHIVE_ENABLE: usize = ARCHIVE_EDIT + 1;
 const ARCHIVE_COLOURS: usize = ARCHIVE_EDIT + 2;
 const ARCHIVE_SIZE: usize = ARCHIVE_EDIT + 3;
 const ARCHIVE_STRENGTH: usize = ARCHIVE_EDIT + 4;
-const FIELDS: usize = ARCHIVE_STRENGTH + 1;
+const ARCHIVE_ARRANGEMENT: usize = ARCHIVE_EDIT + 5;
+const ARCHIVE_VARIATION: usize = ARCHIVE_EDIT + 6;
+const FIELDS: usize = ARCHIVE_VARIATION + 1;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -174,6 +176,8 @@ const TABS: [Tab; 10] = [
         fields: &[
             ARCHIVE_EDIT,
             ARCHIVE_ENABLE,
+            ARCHIVE_ARRANGEMENT,
+            ARCHIVE_VARIATION,
             ARCHIVE_COLOURS,
             ARCHIVE_SIZE,
             ARCHIVE_STRENGTH,
@@ -220,6 +224,7 @@ fn slider(field: usize) -> bool {
             | LACE_SEED
             | ORN_MIX
             | ARCHIVE_STRENGTH
+            | ARCHIVE_VARIATION
     ) || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
         || ((FIRST_EFFECT..SHADOW).contains(&field)
             && !matches!(
@@ -475,6 +480,9 @@ impl Choice {
                 Value::ArchiveColours(archive::Colours::Classic) => return "Red",
                 Value::ArchiveSize(archive::Size::Small) => return "1x",
                 Value::ArchiveSize(archive::Size::FitRow) => return "Fit",
+                Value::ArchiveArrangement(archive::Arrangement::Repeat) => return "=",
+                Value::ArchiveArrangement(archive::Arrangement::Spaced) => return ":",
+                Value::ArchiveArrangement(archive::Arrangement::Balanced) => return "<>",
                 _ => {}
             }
         }
@@ -857,7 +865,10 @@ impl AppearanceUi {
     }
     /// Whether a row shows a slider here; rows a terminal manages stay plain.
     fn is_slider(&self, field: usize) -> bool {
-        slider(field) && self.choices(field).first().is_some_and(|c| c.enabled)
+        slider(field)
+            && (self.choices(field).first().is_some_and(|c| c.enabled)
+                || (field == ARCHIVE_VARIATION
+                    && !window_only(field, self.cell_backend, self.terminal_graphics)))
     }
     /// A slider's stops and the one its value sits on.
     fn stops(&self, field: usize) -> (Arc<Vec<Choice>>, usize) {
@@ -1209,6 +1220,12 @@ impl AppearanceUi {
                 Value::ArchiveColours(self.settings.visuals().lace.styles.archive.colours)
             }
             ARCHIVE_SIZE => Value::ArchiveSize(self.settings.visuals().lace.styles.archive.size),
+            ARCHIVE_ARRANGEMENT => {
+                Value::ArchiveArrangement(self.settings.visuals().lace.styles.archive.arrangement)
+            }
+            ARCHIVE_VARIATION => {
+                Value::ArchiveVariation(self.settings.visuals().lace.styles.archive.variation)
+            }
             ORN_ON => Value::OrnOn(self.look().on),
             ORN_MIX => Value::OrnMix(twentieths(self.look().mix).max(1)),
             ORN_COLOUR => Value::OrnColour(self.look().colour),
@@ -1300,6 +1317,8 @@ impl AppearanceUi {
             Value::ArchiveEnabled(on) => if on { "On" } else { "Off" }.into(),
             Value::ArchiveColours(colours) => colours.name().into(),
             Value::ArchiveSize(size) => size.name().into(),
+            Value::ArchiveArrangement(mode) => mode.name().into(),
+            Value::ArchiveVariation(n) => n.to_string(),
             Value::OrnOn(on) => if on { "On" } else { "Off" }.into(),
             Value::OrnMix(n) => format!("{:.2}", f32::from(n) / 20.0),
             Value::OrnColour(colour) => colour.name().into(),
@@ -1473,6 +1492,17 @@ impl AppearanceUi {
             ARCHIVE_COLOURS => [archive::Colours::Theme, archive::Colours::Classic]
                 .into_iter()
                 .map(|c| Choice::new(c.name().into(), Value::ArchiveColours(c)))
+                .collect(),
+            ARCHIVE_ARRANGEMENT => archive::Arrangement::ALL
+                .into_iter()
+                .map(|mode| Choice::new(mode.name().into(), Value::ArchiveArrangement(mode)))
+                .collect(),
+            ARCHIVE_VARIATION => (1..=8)
+                .map(|n| Choice {
+                    enabled: self.settings.visuals().lace.styles.archive.arrangement
+                        != archive::Arrangement::Repeat,
+                    ..Choice::new(n.to_string(), Value::ArchiveVariation(n))
+                })
                 .collect(),
             ARCHIVE_SIZE => [archive::Size::Small, archive::Size::FitRow]
                 .into_iter()
@@ -2139,6 +2169,8 @@ impl AppearanceUi {
                     "Rows {first}-{last} of {total}{}",
                     if compact {
                         ""
+                    } else if matches!(current, ARCHIVE_TAB | ORN_TAB) {
+                        "  Tab: control  Arrows: change"
                     } else {
                         "  Tab: field  Enter: list"
                     }
@@ -2272,7 +2304,11 @@ impl AppearanceUi {
                         (width, height),
                         (text_x, text_y),
                         &text,
-                        c.text,
+                        if self.choices(field).first().is_some_and(|c| c.enabled) {
+                            c.text
+                        } else {
+                            c.status_text
+                        },
                         room,
                     );
                 }
@@ -2560,7 +2596,11 @@ impl AppearanceUi {
         field: usize,
         track: Rect,
     ) {
-        let c = self.palette;
+        let mut c = self.palette;
+        if self.choices(field).first().is_some_and(|c| !c.enabled) {
+            c.status_accent = c.input_border;
+            c.text = c.status_text;
+        }
         let (choices, index) = self.stops(field);
         let stops = choices.len();
         let (knob, knob_x) = Self::knob(track, compact, index, stops);
@@ -2803,7 +2843,8 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         // The Ornament tab's rows; the shape rows take the edited style's titles.
         "Letters", "Edit", "Use", "Mix", "Colour", "Size", "Spacing", "Detail",
         // The Motion tab's rows.
-        "Flicker", "Grow", "Sparks", "Lace", "Pattern", "UPA", "Colour", "Size", "Str",
+        "Flicker", "Grow", "Sparks", "Lace", "Pattern", "UPA", "Colour", "Size", "Str", "Layout",
+        "Variant",
     ];
     const FULL: [&str; FIELDS - Effect::ALL.len()] = [
         "Palette",
@@ -2847,6 +2888,8 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         "Colour",
         "Size",
         "Strength",
+        "Layout",
+        "Variation",
     ];
     let index = if field >= SHADOW {
         field - Effect::ALL.len()
@@ -2895,7 +2938,12 @@ mod tests {
             assert!(!ui.archive_active() && ui.dropdown.is_none());
             ui.key(&key_input(NamedKey::Enter, false), w, h, compact);
             assert!(ui.archive_active());
-            for field in [ARCHIVE_ENABLE, ARCHIVE_COLOURS, ARCHIVE_SIZE] {
+            for field in [
+                ARCHIVE_ENABLE,
+                ARCHIVE_COLOURS,
+                ARCHIVE_SIZE,
+                ARCHIVE_ARRANGEMENT,
+            ] {
                 ui.set_focus(field);
                 ui.panel(w, h, compact);
                 assert!(
@@ -2924,6 +2972,45 @@ mod tests {
         ui.set_cell_backend(true);
         ui.select_archive(70);
         assert!(!ui.archive_active());
+    }
+    #[test]
+    fn archive_composition_controls_apply_without_lists_and_preserve_original() {
+        for (w, h, compact) in [(980, 700, false), (160, 144, true)] {
+            let mut ui = AppearanceUi::new(Appearance::default());
+            ui.set_open(true);
+            ui.select_archive(70);
+            ui.set_focus(ARCHIVE_VARIATION);
+            ui.panel(w, h, compact);
+            ui.key(&key_input(NamedKey::Enter, false), w, h, compact);
+            assert!(ui.dropdown.is_none());
+            assert_eq!(ui.settings.visuals().lace.styles.archive.variation, 1);
+            ui.set_focus(ARCHIVE_ARRANGEMENT);
+            ui.panel(w, h, compact);
+            let r = ui.buttons(w, h, compact, ARCHIVE_ARRANGEMENT).unwrap()[2];
+            ui.click(
+                w,
+                h,
+                (r.x + r.w / 2) as f32,
+                (r.y + r.h / 2) as f32,
+                compact,
+            );
+            assert!(ui.dropdown.is_none());
+            assert_eq!(
+                ui.settings.visuals().lace.styles.archive.arrangement,
+                archive::Arrangement::Balanced
+            );
+            ui.set_focus(ARCHIVE_VARIATION);
+            ui.panel(w, h, compact);
+            ui.key(&key_input(NamedKey::ArrowRight, false), w, h, compact);
+            assert_eq!(ui.settings.visuals().lace.styles.archive.variation, 2);
+            assert!(ui.dropdown.is_none());
+            let encoded = serde_json::to_string(&ui.settings).unwrap();
+            let restored: Appearance = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(
+                restored.visuals().lace.styles.archive,
+                ui.settings.visuals().lace.styles.archive
+            );
+        }
     }
     #[test]
     fn archive_preview_uses_live_settings_and_renders_responsive_layouts() {
@@ -2962,6 +3049,14 @@ mod tests {
         assert_ne!(coloured, fitted);
         ui.choose(&Choice::new(String::new(), Value::ArchiveStrength(18)));
         assert_ne!(fitted, render(&mut ui, 980, 700, false));
+        ui.choose(&Choice::new(
+            String::new(),
+            Value::ArchiveArrangement(archive::Arrangement::Balanced),
+        ));
+        let balanced = render(&mut ui, 980, 700, false);
+        assert_ne!(fitted, balanced);
+        ui.choose(&Choice::new(String::new(), Value::ArchiveVariation(5)));
+        assert_ne!(balanced, render(&mut ui, 980, 700, false));
         for (w, h, compact) in [
             (980, 700, false),
             (700, 500, false),
@@ -3968,7 +4063,7 @@ mod tests {
                 "Flourishes"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 26);
+        assert_eq!(FIELDS, INSET_Y + 28);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Off");

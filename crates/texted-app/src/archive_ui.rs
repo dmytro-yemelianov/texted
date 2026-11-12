@@ -3,7 +3,7 @@ use super::{draw_box, draw_rect, label, ornament::Layout, DrawList, FontEngine, 
 use crate::lace::archive::{self, Settings};
 
 pub(super) fn layout(w: usize, h: usize, compact: bool, position: Option<(f32, f32)>) -> Layout {
-    Layout::for_gallery(w, h, compact, position, archive::patterns().len(), 4)
+    Layout::for_gallery(w, h, compact, position, archive::patterns().len(), 6)
 }
 pub(super) fn cards(layout: &Layout, editing: u16) -> Vec<(u16, Rect)> {
     if layout.wide {
@@ -139,6 +139,7 @@ impl Previews {
                         pattern: number,
                         size: archive::Size::Small,
                         strength: 1.0,
+                        arrangement: archive::Arrangement::Repeat,
                         ..settings
                     },
                     60,
@@ -185,9 +186,9 @@ impl Previews {
             format!("Preview only: {reason}")
         } else {
             format!(
-                "{} / {}",
-                archive::pattern(editing).name(),
-                if active { "Dividers" } else { "Preview" }
+                "{} / #{editing:03}{}",
+                settings.arrangement.name(),
+                if active { "" } else { " / Preview" }
             )
         };
         let heading_h = if r.h >= if compact { 28 } else { 48 } {
@@ -235,12 +236,16 @@ impl Previews {
             let p = &layout.panel;
             let y = p.rect.y + p.row_top + p.rows * p.step + 14;
             for (i, text) in [
-                "Click a pattern to use it between paragraphs.".to_owned(),
-                "Complete repeats, fitted to the blank row.".to_owned(),
                 format!(
-                    "Hough (2025), source PDF page {}.",
+                    "{}; Hough (2025), PDF p. {}.",
+                    match settings.arrangement {
+                        archive::Arrangement::Repeat => "Original repeat",
+                        archive::Arrangement::Spaced => "Generated spacing",
+                        archive::Arrangement::Balanced => "Generated balance",
+                    },
                     archive::pattern(editing).pdf_page
                 ),
+                "Narrow or framed bands keep the original repeat.".to_owned(),
             ]
             .iter()
             .enumerate()

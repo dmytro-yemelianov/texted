@@ -42,6 +42,8 @@ pub(crate) enum Value {
     ArchivePattern(u16),
     ArchiveEnabled(bool),
     ArchiveStrength(u8),
+    ArchiveArrangement(crate::lace::archive::Arrangement),
+    ArchiveVariation(u8),
     ArchiveColours(crate::lace::archive::Colours),
     ArchiveSize(crate::lace::archive::Size),
     OrnMix(u8),
@@ -156,6 +158,12 @@ impl<'a> AppearanceEdit<'a> {
                 self.visuals_mut().lace.styles.archive.colours = colours
             }
             Value::ArchiveSize(size) => self.visuals_mut().lace.styles.archive.size = size,
+            Value::ArchiveArrangement(mode) => {
+                self.visuals_mut().lace.styles.archive.arrangement = mode
+            }
+            Value::ArchiveVariation(n) => {
+                self.visuals_mut().lace.styles.archive.variation = n.clamp(1, 8)
+            }
             Value::OrnMix(n) => self.look_mut().mix = f32::from(n) / 20.0,
             Value::OrnColour(colour) => self.look_mut().colour = colour,
             Value::OrnShape(i, step) => {

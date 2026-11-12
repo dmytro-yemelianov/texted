@@ -29,3 +29,26 @@ The exporter refuses partial fills, stitches, retained source pixels, unsupporte
 axes, oversized units, or any mismatch when reconstructing the original excerpt
 from the repeat. `--check` validates the exact pinned output without rewriting it.
 Keep source and identity changes reviewable; do not silently refresh the pack.
+
+## Generated arrangements
+
+Texted composes these units in native Rust; it does not port UPA's TypeScript
+shape-mutation engine. Original mode keeps the exact repeat. Spaced mode places
+whole, consistently phased repeats in even groups; Balanced mode mirrors a
+complete wing, including its colours, across a central gap. Eight variations
+change group size, gap and equally quiet cyclic phases. Cuts minimize broken
+8-neighbour contacts, then endpoint imbalance. No cell is mutated or resampled.
+Rows with insufficient room and bands enclosed by two solid rails keep their
+original repeat. The source JSON and its checksums are unchanged.
+
+Both preview and document use the same bounded geometry cache. Arrangement and
+variation are part of the cache key; palette and opacity reuse the masks. All
+Theme inks derive from the chosen UI palette, so monochrome and custom palettes
+remain coherent. Classic retains the archive colour mapping.
+
+To export the production renderer's comparison sheet:
+
+```sh
+TEXTED_UPA_SHEET=/tmp/upa-compositions.svg cargo test -p texted-app \
+  export_archive_composition_sheet -- --ignored
+```

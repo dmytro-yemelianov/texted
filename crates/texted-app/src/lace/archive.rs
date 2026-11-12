@@ -2,9 +2,12 @@
 //! Repeats are never stretched or cropped to fit a divider. All twelve source
 //! units use whole-cell fills, so one cell maps exactly to an integer pixel block.
 use super::sprite::Sprite;
-use crate::{appearance::Palette, bounded_cache::BoundedCache, visuals::LaceColour};
+use crate::{appearance::Palette, bounded_cache::BoundedCache};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
+
+#[path = "archive_composition.rs"]
+mod composition;
 
 const DATA: &str = include_str!("../../../../assets/ornaments/upa-local.json");
 const DEFAULT_PATTERN: u16 = 70;
@@ -17,6 +20,13 @@ pub enum Colours {
     Theme,
     Classic,
 }
+fn mix(a: u32, b: u32, amount: f32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |rgb, shift| {
+        let x = ((a >> shift) & 255) as f32;
+        let y = ((b >> shift) & 255) as f32;
+        rgb | (((x + (y - x) * amount).round() as u32) << shift)
+    })
+}
 impl Colours {
     pub fn name(self) -> &'static str {
         match self {
@@ -26,15 +36,16 @@ impl Colours {
     }
     pub fn resolve(self, ink: usize, palette: &Palette) -> u32 {
         match self {
+            // All six inks come from the active palette. Monochrome and custom
+            // palettes must not acquire unrelated fixed blue/green pigments.
             Self::Theme => [
-                LaceColour::Accent,
-                LaceColour::Sky,
-                LaceColour::Ink,
-                LaceColour::Leaf,
-                LaceColour::Gold,
-                LaceColour::Ember,
-            ][ink]
-                .resolve(palette),
+                palette.status_accent,
+                mix(palette.text, palette.status_accent, 0.65),
+                palette.text,
+                mix(palette.text, palette.gutter_text, 0.35),
+                palette.caret,
+                mix(palette.text, palette.status_accent, 0.3),
+            ][ink],
             // Black follows the text ink so it stays visible on dark palettes.
             Self::Classic => [
                 0xdc143c,
@@ -62,6 +73,25 @@ impl Size {
         }
     }
 }
+/// Generated arrangements stay separate from the exact archived repeat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Arrangement {
+    #[default]
+    Repeat,
+    Spaced,
+    Balanced,
+}
+impl Arrangement {
+    pub const ALL: [Self; 3] = [Self::Repeat, Self::Spaced, Self::Balanced];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Repeat => "Original",
+            Self::Spaced => "Spaced",
+            Self::Balanced => "Balanced",
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -71,6 +101,8 @@ pub struct Settings {
     pub colours: Colours,
     pub size: Size,
     pub strength: f32,
+    pub arrangement: Arrangement,
+    pub variation: u8,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -80,6 +112,8 @@ impl Default for Settings {
             colours: Colours::Theme,
             size: Size::Small,
             strength: 0.65,
+            arrangement: Arrangement::Repeat,
+            variation: 1,
         }
     }
 }
@@ -87,6 +121,7 @@ impl Settings {
     pub fn normalized(self) -> Self {
         Self {
             pattern: pattern(self.pattern).number,
+            variation: self.variation.clamp(1, 8),
             strength: if self.strength.is_finite() {
                 self.strength.clamp(0.05, 1.0)
             } else {
@@ -155,7 +190,7 @@ impl Tile {
                 .sum::<usize>()
     }
 }
-fn render(pattern: &Pattern, width: u16, height: u16, size: Size) -> Option<Tile> {
+fn render(pattern: &Pattern, width: u16, height: u16, settings: Settings) -> Option<Tile> {
     if width == 0 || width > 4096 || height == 0 || height > 256 {
         return None;
     }
@@ -167,12 +202,17 @@ fn render(pattern: &Pattern, width: u16, height: u16, size: Size) -> Option<Tile
     // Prefer a pixel of breathing room; a native eight-row unit can still fit an
     // eight-pixel strike exactly. Never downsample or drop a source row.
     let available = height.saturating_sub(2).max(h);
-    let scale = match size {
+    let scale = match settings.size {
         Size::Small => 1,
         Size::FitRow => (available / h).min(3).min(width / w),
     };
-    let repeats = width / (w * scale);
-    let (span, high) = (repeats * w * scale, h * scale);
+    let band = composition::compose(
+        pattern,
+        width / scale,
+        settings.arrangement,
+        settings.variation,
+    );
+    let (span, high) = (band.width * scale, h * scale);
     let origin = [((width - span) / 2) as i32, ((height - high) / 2) as i32];
     let mut layers = Vec::new();
     for (ink, symbol) in INKS.iter().enumerate() {
@@ -186,7 +226,7 @@ fn render(pattern: &Pattern, width: u16, height: u16, size: Size) -> Option<Tile
         let mut coverage = vec![0; span * high];
         for y in 0..high {
             for x in 0..span {
-                if pattern.rows[y / scale].as_bytes()[(x / scale) % w] == *symbol {
+                if band.cells[(y / scale) * band.width + x / scale] == *symbol {
                     coverage[y * span + x] = 255;
                 }
             }
@@ -210,7 +250,16 @@ fn render(pattern: &Pattern, width: u16, height: u16, size: Size) -> Option<Tile
 }
 /// Both the editor and settings use the same bounded geometry cache. Palette changes
 /// reuse the masks; there is no parsing, tiling or per-cell work during a redraw.
-pub(crate) struct Cache(BoundedCache<(u16, u16, u16, Size), Arc<Tile>>);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    pattern: u16,
+    width: u16,
+    height: u16,
+    size: Size,
+    arrangement: Arrangement,
+    variation: u8,
+}
+pub(crate) struct Cache(BoundedCache<Key, Arc<Tile>>);
 impl Default for Cache {
     fn default() -> Self {
         Self(BoundedCache::new(64, 2 * 1024 * 1024))
@@ -219,11 +268,22 @@ impl Default for Cache {
 impl Cache {
     pub fn get(&mut self, settings: Settings, width: u16, height: u16) -> Option<Arc<Tile>> {
         let p = pattern(settings.pattern);
-        let key = (p.number, width, height, settings.size);
+        let key = Key {
+            pattern: p.number,
+            width,
+            height,
+            size: settings.size,
+            arrangement: settings.arrangement,
+            variation: if settings.arrangement == Arrangement::Repeat {
+                1
+            } else {
+                settings.variation.clamp(1, 8)
+            },
+        };
         if let Some(tile) = self.0.get(&key) {
             return Some(tile.clone());
         }
-        let tile = Arc::new(render(p, width, height, settings.size)?);
+        let tile = Arc::new(render(p, width, height, settings)?);
         self.0.insert(key, tile.clone(), tile.retained_bytes());
         Some(tile)
     }
@@ -255,7 +315,16 @@ mod tests {
         for p in patterns() {
             for size in [Size::Small, Size::FitRow] {
                 for height in [8, 14, 16, 24] {
-                    let tile = render(p, 131, height, size).unwrap();
+                    let tile = render(
+                        p,
+                        131,
+                        height,
+                        Settings {
+                            size,
+                            ..Settings::default()
+                        },
+                    )
+                    .unwrap();
                     let first = &tile.layers[0].sprite;
                     assert_eq!(
                         first.width as usize % (p.width() * usize::from(tile.scale)),
@@ -297,6 +366,38 @@ mod tests {
             )
             .unwrap();
         assert!(Arc::ptr_eq(&a, &b));
+        let composed = Settings {
+            arrangement: Arrangement::Balanced,
+            ..settings
+        };
+        let c = cache.get(composed, 180, 16).unwrap();
+        assert!(!Arc::ptr_eq(&a, &c));
+        assert!(Arc::ptr_eq(&c, &cache.get(composed, 180, 16).unwrap()));
+        let d = cache
+            .get(
+                Settings {
+                    variation: 5,
+                    ..composed
+                },
+                180,
+                16,
+            )
+            .unwrap();
+        assert!(!Arc::ptr_eq(&c, &d));
+        assert_ne!(c.layers[0].sprite.coverage, d.layers[0].sprite.coverage);
+        assert!(Arc::ptr_eq(
+            &a,
+            &cache
+                .get(
+                    Settings {
+                        variation: 8,
+                        ..settings
+                    },
+                    180,
+                    16
+                )
+                .unwrap()
+        ));
         assert!(cache.get(settings, 2, 16).is_none());
         assert!(cache.get(settings, 180, 2).is_none());
         assert_eq!(
@@ -308,5 +409,93 @@ mod tests {
             .pattern,
             DEFAULT_PATTERN
         );
+    }
+
+    #[test]
+    fn theme_inks_respect_monochrome_and_custom_palettes() {
+        use crate::appearance::Theme;
+        for ink in 0..INKS.len() {
+            let amber = Colours::Theme.resolve(ink, &Theme::Amber.palette());
+            assert!((amber >> 16) >= ((amber >> 8) & 255));
+            assert!(((amber >> 8) & 255) >= (amber & 255));
+            let grey = Colours::Theme.resolve(ink, &Theme::MacSystem2.palette());
+            assert_eq!(grey >> 16, grey & 255);
+            assert_eq!((grey >> 8) & 255, grey & 255);
+            let custom = Palette {
+                text: 0x24685a,
+                status_accent: 0x24685a,
+                caret: 0x24685a,
+                gutter_text: 0x24685a,
+                ..Palette::default()
+            };
+            assert_eq!(Colours::Theme.resolve(ink, &custom), 0x24685a);
+        }
+        // Old saved settings keep the exact source, with variation inert.
+        let old: Settings = serde_json::from_str(r#"{"enabled":true,"pattern":70}"#).unwrap();
+        assert_eq!(old.arrangement, Arrangement::Repeat);
+        assert_eq!(old.variation, 1);
+    }
+
+    #[test]
+    #[ignore = "exports a visual review sheet when TEXTED_UPA_SHEET is set"]
+    fn export_archive_composition_sheet() {
+        use std::fmt::Write;
+        let mut svg = String::from("<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='1190'><rect width='1200' height='1190' fill='#1e1e1e'/><g font-family='Menlo,monospace' fill='#d4d4d4'>");
+        let palette = Palette::default();
+        for (column, mode) in Arrangement::ALL.into_iter().enumerate() {
+            write!(
+                svg,
+                "<text x='{}' y='28' font-size='18'>{}</text>",
+                20 + column * 400,
+                mode.name()
+            )
+            .unwrap();
+            for (row, p) in patterns().iter().enumerate() {
+                let base_y = 62 + row * 93;
+                write!(
+                    svg,
+                    "<text x='{}' y='{base_y}' font-size='12'>#{:03}</text>",
+                    20 + column * 400,
+                    p.number
+                )
+                .unwrap();
+                for (width, y) in [(180, base_y + 4), (60, base_y + 40)] {
+                    let tile = render(
+                        p,
+                        width,
+                        16,
+                        Settings {
+                            arrangement: mode,
+                            variation: 3,
+                            ..Settings::default()
+                        },
+                    )
+                    .unwrap();
+                    for layer in &tile.layers {
+                        let s = &layer.sprite;
+                        for yy in 0..s.height as usize {
+                            for xx in 0..s.width as usize {
+                                if s.coverage[yy * s.width as usize + xx] != 0 {
+                                    write!(
+                                        svg,
+                                        "<rect x='{}' y='{}' width='2' height='2' fill='#{:06x}'/>",
+                                        20 + column * 400 + (xx + s.origin[0] as usize) * 2,
+                                        y + (yy + s.origin[1] as usize) * 2,
+                                        Colours::Theme.resolve(layer.ink, &palette)
+                                    )
+                                    .unwrap();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        svg.push_str("</g></svg>");
+        std::fs::write(
+            std::env::var_os("TEXTED_UPA_SHEET").expect("TEXTED_UPA_SHEET"),
+            svg,
+        )
+        .unwrap();
     }
 }
