@@ -65,7 +65,13 @@ impl<R: BufRead> Read for DecodingReader<R> {
         while !self.finished && !out.is_empty() {
             let input = self.inner.fill_buf()?;
             let last = input.is_empty();
-            let (result, read, written, _) = self.decoder.decode_to_utf8(input, out, last);
+            let (result, read, written, had_errors) = self.decoder.decode_to_utf8(input, out, last);
+            if had_errors {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Malformed text in the selected encoding; the file was not opened",
+                ));
+            }
             self.inner.consume(read);
             self.finished = last && result == encoding_rs::CoderResult::InputEmpty;
             if written > 0 {
@@ -335,13 +341,7 @@ impl IoManager {
         path: P,
         encoding: Option<TextEncoding>,
     ) -> io::Result<LoadedDocument> {
-        let path = path.as_ref();
-        match Self::read(path, encoding, true) {
-            Err(error) if encoding.is_none() && error.kind() == io::ErrorKind::InvalidData => {
-                Self::read(path, Some(guess_single_byte(path)?), true)
-            }
-            result => result,
-        }
+        Self::read(path.as_ref(), encoding, true)
     }
     fn read(
         path: &Path,
@@ -374,23 +374,37 @@ impl IoManager {
                 finished: false,
             }))
         };
-        let (content, line_ending) = if normalize {
+        let decoded = if normalize {
             let mut reader = NormalizedReader::new(source);
-            let content = Rope::from_reader(&mut reader)?;
-            if reader.crlf && (reader.bare_lf || reader.doubled_cr) {
-                // One ending setting cannot restore these lines; keep every byte as written.
-                return Self::read(path, Some(encoding), false);
-            }
-            let ending = if reader.crlf {
-                LineEnding::Crlf
-            } else {
-                LineEnding::Lf
-            };
-            (content, ending)
+            Rope::from_reader(&mut reader).map(|content| {
+                let mixed = reader.crlf && (reader.bare_lf || reader.doubled_cr);
+                let ending = if reader.crlf {
+                    LineEnding::Crlf
+                } else {
+                    LineEnding::Lf
+                };
+                (content, ending, mixed)
+            })
         } else {
             let mut source = source;
-            (Rope::from_reader(&mut source)?, LineEnding::Lf)
+            Rope::from_reader(&mut source).map(|content| (content, LineEnding::Lf, false))
         };
+        let (content, line_ending, mixed) = match decoded {
+            // Only unmarked, implicitly UTF-8 input may be a legacy file. A BOM or
+            // explicit encoding is authoritative even when its bytes are malformed.
+            Err(error)
+                if requested.is_none()
+                    && sniffed.is_none()
+                    && error.kind() == io::ErrorKind::InvalidData =>
+            {
+                return Self::read(path, Some(guess_single_byte(path)?), normalize);
+            }
+            result => result?,
+        };
+        if mixed {
+            // One ending setting cannot restore these lines; keep every byte as written.
+            return Self::read(path, Some(encoding), false);
+        }
         Ok(LoadedDocument {
             content,
             path: Some(path.into()),
@@ -722,5 +736,40 @@ mod tests {
             reader.read_to_string(&mut text).unwrap();
             assert!(reader.doubled_cr, "capacity {capacity}");
         }
+    }
+
+    #[test]
+    fn malformed_unicode_is_rejected_without_reinterpreting_boms_or_changing_bytes() {
+        let dir = scratch("malformed-unicode");
+        let path = dir.join("doc.txt");
+        let cases: &[(&[u8], TextEncoding)] = &[
+            (&[0xff, 0xfe, 0x00, 0xd8, 0x41, 0x00], TextEncoding::Utf16Le),
+            (&[0xfe, 0xff, 0xd8, 0x00, 0x00, 0x41], TextEncoding::Utf16Be),
+            (&[0xff, 0xfe, 0x41], TextEncoding::Utf16Le),
+            (&[0xfe, 0xff, 0xdc, 0x00], TextEncoding::Utf16Be),
+            (&[0xff, 0xfe, 0x00, 0xd8], TextEncoding::Utf16Le),
+            (&[0xef, 0xbb, 0xbf, 0xc0, 0x41], TextEncoding::Utf8),
+        ];
+        for &(bytes, encoding) in cases {
+            fs::write(&path, bytes).unwrap();
+            for requested in [None, Some(encoding)] {
+                let error = IoManager::open_file_as(&path, requested)
+                    .expect_err("malformed Unicode accepted");
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+            }
+        }
+        // A valid surrogate pair may straddle every input-buffer boundary.
+        for capacity in 1..6 {
+            let mut reader = DecodingReader {
+                inner: BufReader::with_capacity(capacity, &[0x3d, 0xd8, 0x80, 0xde][..]),
+                decoder: encoding_rs::UTF_16LE.new_decoder_without_bom_handling(),
+                finished: false,
+            };
+            let mut decoded = String::new();
+            reader.read_to_string(&mut decoded).unwrap();
+            assert_eq!(decoded, "🚀");
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }

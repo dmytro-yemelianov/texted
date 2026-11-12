@@ -203,7 +203,7 @@ pub fn variant(line: usize, doc_col: usize, rel: Relation, seed: u32) -> u8 {
 /// flourish rising from a paragraph's first letter into the blank row above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
-    /// Index into the rows; the ornament's sprite is placed from `col` on that row.
+    /// Index into the displayed rows; `col` is the absolute document column.
     pub row: usize,
     pub col: usize,
     pub kind: SpotKind,
@@ -216,45 +216,6 @@ pub enum SpotKind {
         cells: u16,
     },
     Flourish,
-}
-
-/// Where the empty-space ornaments go. A divider takes the first blank row after a
-/// paragraph when another paragraph follows within `rows`; it is half as wide as the
-/// shorter of the two paragraphs' neighbouring rows (6 to 40 cells), centred on it. A
-/// flourish takes a paragraph's first row (a line's start, not a wrapped continuation)
-/// below a blank row.
-pub fn spots(rows: &[Row], dividers: bool, flourishes: bool) -> Vec<Spot> {
-    let blank = |r: &Row| r.text.trim().is_empty();
-    let width = |r: &Row| r.text.trim_end().chars().count();
-    let mut out = Vec::new();
-    for (i, row) in rows.iter().enumerate() {
-        let Some(above) = i.checked_sub(1).map(|a| &rows[a]) else {
-            continue;
-        };
-        if dividers && blank(row) && !blank(above) {
-            if let Some(below) = rows[i + 1..].iter().find(|r| !blank(r)) {
-                let shorter = width(above).min(width(below));
-                let cells = (shorter / 2).clamp(6, 40);
-                let col = (shorter / 2).saturating_sub(cells / 2);
-                out.push(Spot {
-                    row: i,
-                    col,
-                    kind: SpotKind::Divider {
-                        cells: cells as u16,
-                    },
-                });
-            }
-        }
-        if flourishes && !blank(row) && blank(above) && row.start_col == 0 {
-            let col = row.text.chars().take_while(|c| c.is_whitespace()).count();
-            out.push(Spot {
-                row: i,
-                col,
-                kind: SpotKind::Flourish,
-            });
-        }
-    }
-    out
 }
 
 /// The cell a connection from `(row, col)` reaches: right, across `n` blanks, below,
@@ -770,59 +731,6 @@ fn run(rows: &[Row], tables: &Tables, s: &Settings) -> (Selection, usize) {
 mod tests {
     use super::*;
     use crate::appearance::FontFamily;
-
-    #[test]
-    fn dividers_sit_between_paragraphs_and_flourishes_start_them() {
-        let row = |line, start_col, text| Row {
-            line,
-            start_col,
-            text,
-        };
-        let rows = [
-            row(0, 0, "The first paragraph runs on for a while here."),
-            row(1, 0, ""),
-            row(2, 0, "  Second one, indented."),
-            row(2, 23, "its wrapped tail"),
-            row(3, 0, ""),
-            row(4, 0, ""),
-            row(5, 0, "Third."),
-        ];
-        let found = spots(&rows, true, true);
-        let shorter = "  Second one, indented.".len();
-        assert_eq!(
-            found,
-            [
-                Spot {
-                    row: 1,
-                    col: shorter / 2 - (shorter / 2).clamp(6, 40) / 2,
-                    kind: SpotKind::Divider { cells: 11 }
-                },
-                Spot {
-                    row: 2,
-                    col: 2,
-                    kind: SpotKind::Flourish
-                },
-                Spot {
-                    row: 4,
-                    col: 0,
-                    kind: SpotKind::Divider { cells: 6 }
-                },
-                Spot {
-                    row: 6,
-                    col: 0,
-                    kind: SpotKind::Flourish
-                },
-            ]
-        );
-        // Each kind can be off; a blank row with no paragraph after it gets nothing.
-        assert!(spots(&rows, false, true)
-            .iter()
-            .all(|s| s.kind == SpotKind::Flourish));
-        assert!(spots(&rows, true, false)
-            .iter()
-            .all(|s| s.kind != SpotKind::Flourish));
-        assert!(spots(&rows[..2], true, true).is_empty());
-    }
 
     #[test]
     fn styles_are_picked_in_proportion_to_their_weights() {

@@ -182,8 +182,7 @@ pub struct FontEngine {
     preview_cache: HashMap<(u32, u32, u32), Arc<CachedGlyph>>,
     /// Lace sprites as glyphs, by the sprite's address; holding the sprite keeps that
     /// address from being reused while its glyph key is cached.
-    sprites: HashMap<usize, (Arc<Sprite>, Arc<CachedGlyph>)>,
-    sprite_id: u64,
+    sprites: crate::bounded_cache::BoundedCache<usize, (Arc<Sprite>, Arc<CachedGlyph>)>,
 }
 impl FontEngine {
     pub fn for_cells() -> Self {
@@ -220,8 +219,10 @@ impl FontEngine {
             cache_bytes: 0,
             preview_id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed),
             preview_cache: HashMap::new(),
-            sprites: HashMap::new(),
-            sprite_id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed),
+            sprites: crate::bounded_cache::BoundedCache::new(
+                MAX_CACHED_GLYPHS,
+                MAX_CACHED_GLYPH_BYTES,
+            ),
         }
     }
     /// The bitmap strike the editor text is drawn with.
@@ -238,17 +239,18 @@ impl FontEngine {
         if let Some((_, glyph)) = self.sprites.get(&at) {
             return glyph.clone();
         }
-        if self.sprites.len() >= MAX_CACHED_GLYPHS {
-            self.sprites.clear();
-            self.sprite_id = NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed);
-        }
         let glyph = Arc::new(CachedGlyph {
-            key: GlyphKey(self.sprite_id, self.sprites.len() as u32),
+            key: GlyphKey(NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed), 0),
             width: sprite.width,
             height: sprite.height,
             coverage: sprite.coverage.clone(),
         });
-        self.sprites.insert(at, (sprite.clone(), glyph.clone()));
+        let bytes = sprite.retained_bytes()
+            + std::mem::size_of::<CachedGlyph>()
+            + 16
+            + glyph.coverage.capacity();
+        self.sprites
+            .insert(at, (sprite.clone(), glyph.clone()), bytes);
         glyph
     }
     /// Small picker specimen; downsampling is nearest-texel and never changes document masks.
@@ -579,6 +581,29 @@ pub(crate) fn draw_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sprite_cache_eviction_never_reuses_an_atlas_key() {
+        let mut font = FontEngine::new(16.0);
+        font.sprites = crate::bounded_cache::BoundedCache::new(1, 1024);
+        let a = Arc::new(Sprite {
+            origin: [0, 0],
+            width: 1,
+            height: 1,
+            coverage: vec![255],
+        });
+        let b = Arc::new(Sprite {
+            origin: [1, 0],
+            ..(*a).clone()
+        });
+        let first = font.sprite_glyph(&a);
+        assert!(Arc::ptr_eq(&first, &font.sprite_glyph(&a)));
+        let second = font.sprite_glyph(&b);
+        let again = font.sprite_glyph(&a);
+        assert_ne!(first.key, second.key);
+        assert_ne!(first.key, again.key);
+        assert_ne!(second.key, again.key);
+        assert_eq!(first.coverage, again.coverage);
+    }
     use texted_app::appearance::FontFamily;
     #[test]
     fn tile_frames_follow_the_wallpaper_corners_edges_and_gaps() {

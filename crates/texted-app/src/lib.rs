@@ -18,7 +18,9 @@ pub mod selection;
 pub mod visuals;
 
 pub(crate) mod app;
+pub(crate) mod appearance_edit;
 pub(crate) mod appearance_ui;
+pub(crate) mod bounded_cache;
 pub(crate) mod chrome;
 pub(crate) mod context_menu;
 pub(crate) mod cursor_ui;
@@ -39,6 +41,7 @@ pub(crate) mod raster;
 pub mod runtime;
 pub(crate) mod search_ui;
 pub(crate) mod session;
+pub(crate) mod session_persistence;
 pub(crate) mod session_store;
 pub(crate) mod status_ui;
 pub(crate) mod surface;

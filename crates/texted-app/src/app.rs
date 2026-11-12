@@ -59,7 +59,7 @@ pub(crate) struct App {
     closing: bool,
     quitting: bool,
     /// Keeps tabs and unsaved text between runs; `None` means quitting asks to save.
-    store: Option<crate::session_store::SessionStore>,
+    store: Option<crate::session_persistence::SessionPersistence>,
     /// Quit is waiting for file work to settle before keeping the session.
     hot_exit: bool,
     /// The restored session's active tab, selected once every tab has loaded.
@@ -83,6 +83,7 @@ pub(crate) struct App {
     panel_help: crate::status_ui::PanelHelp,
     stats: texted_app::document_stats::DocumentStats,
     lace: LaceService,
+    ornaments: crate::lace::ornaments::Ornaments,
     /// The editor face lace was last measured on, and what the measurement said.
     lace_face: Option<(FaceId, Result<FaceMetrics, String>)>,
     pointer_inside: bool,
@@ -188,6 +189,8 @@ impl App {
         let stats = texted_app::document_stats::DocumentStats::new(move || w());
         let w = wake.clone();
         let lace = LaceService::new(move || w());
+        let w = wake.clone();
+        let ornaments = crate::lace::ornaments::Ornaments::new(move || w());
         session.message = warning;
         let mut app = Self {
             session,
@@ -225,6 +228,7 @@ impl App {
             panel_help: crate::status_ui::PanelHelp::new(),
             stats,
             lace,
+            ornaments,
             lace_face: None,
             pointer_inside: false,
             focused: false,
@@ -284,25 +288,14 @@ impl App {
     /// Restores the last session, and from now on keeps open tabs and unsaved text at
     /// quit instead of asking to save.
     pub(crate) fn keep_session(&mut self, dir: std::path::PathBuf) {
-        let store = match crate::session_store::SessionStore::open(dir) {
-            Ok(store) => store,
-            Err(error) => {
-                self.session.message = Some(format!(
-                    "Session not kept ({error}); quitting will ask to save"
-                ));
-                return;
-            }
-        };
-        let restored = match store.load() {
-            Ok(restored) => restored,
-            Err(error) => {
-                // Leave the unreadable session on disk rather than overwrite it at quit.
-                self.session.message = Some(format!(
-                    "The last session could not be read ({error}); quitting will ask to save"
-                ));
-                return;
-            }
-        };
+        let (store, restored) =
+            match crate::session_persistence::SessionPersistence::open(dir, self.wake.clone()) {
+                Ok(result) => result,
+                Err(error) => {
+                    self.session.message = Some(format!("{error}; quitting will ask to save"));
+                    return;
+                }
+            };
         let opening_files = !self.pending_open.is_empty() || !self.session.files.idle();
         let mut active = None;
         let tabs: Vec<_> = restored
@@ -327,43 +320,26 @@ impl App {
         self.store = Some(store);
     }
     /// Writes every tab, with unsaved text as drafts, for the next start.
-    fn keep_tabs(&self) -> Result<(), String> {
-        let Some(store) = &self.store else {
-            return Ok(());
-        };
-        let mut tabs = vec![];
-        let mut active = 0;
-        for index in 0..self.tabs.len() {
-            let tab = if index == self.active {
-                &self.session
-            } else {
-                self.tabs[index]
-                    .as_ref()
-                    .expect("inactive tab owns its session")
-            };
-            let snapshot = tab.buffer.client.latest().snapshot.clone();
-            let documents = &tab.files.documents;
-            let unsaved = documents.dirty(&snapshot);
-            if documents.path.is_none() && !unsaved {
-                continue;
-            }
-            if index == self.active {
-                active = tabs.len();
-            }
-            let (line, column) = snapshot.offset_to_line_col(snapshot.cursor_offset);
-            tabs.push(crate::session_store::TabState {
-                path: documents.path.clone(),
-                draft: unsaved.then(|| snapshot.content.clone()),
-                encoding: documents.encoding,
-                bom: documents.bom,
-                ending: documents.ending,
-                line,
-                column,
-                disk: documents.disk(),
-            });
-        }
-        store.save(&tabs, active)
+    fn keep_tabs(&mut self) -> Result<(), String> {
+        let snapshot =
+            crate::session_persistence::Snapshot::capture(&self.session, &self.tabs, self.active);
+        self.store
+            .as_mut()
+            .expect("session persistence is available")
+            .save(snapshot)
     }
+    fn saving_session(&self) -> bool {
+        self.store.as_ref().is_some_and(|store| store.saving())
+    }
+    fn session_save_failed(&mut self, error: String) {
+        self.hot_exit = false;
+        self.closing = false;
+        self.abort_quit();
+        self.report(Err(format!(
+            "Could not keep the session ({error}); the app is still open. Try closing again."
+        )));
+    }
+
     pub(crate) fn render_failure(&self) -> Option<&str> {
         self.render_failure.as_deref()
     }
@@ -371,7 +347,7 @@ impl App {
         self.renderer.frame()
     }
     pub(crate) fn settled(&self) -> bool {
-        self.pending_open.is_empty() && self.session.settled()
+        self.pending_open.is_empty() && self.session.settled() && !self.saving_session()
     }
     pub(crate) fn resize_graphics(&mut self, size: crate::kitty::Size) -> Result<(), String> {
         self.window.resize_graphics(size)?;
@@ -598,6 +574,9 @@ impl App {
         true
     }
     fn file_action(&mut self, action: Action) {
+        if self.saving_session() {
+            return;
+        }
         self.context = None;
         if matches!(
             action,
@@ -672,6 +651,9 @@ impl App {
         self.reset_transient();
     }
     fn begin_close(&mut self) {
+        if self.saving_session() {
+            return;
+        }
         self.popup = None;
         self.context = None;
         if self.closing {
@@ -694,6 +676,9 @@ impl App {
         crate::native_macos::cancel_terminate();
     }
     fn begin_quit(&mut self) {
+        if self.saving_session() {
+            return;
+        }
         if self.session.files.locked() {
             crate::documents::reveal_for_dialog(&self.window);
         }
@@ -739,6 +724,8 @@ impl App {
     }
     fn locked(&self) -> bool {
         self.failed
+            || self.hot_exit
+            || self.saving_session()
             || self.session.files.locked()
             || self.session.transfers.capturing()
             || self.appearance.open
@@ -1760,6 +1747,14 @@ impl App {
         );
     }
     pub(crate) fn tick(&mut self) -> bool {
+        if self.saving_session() {
+            match self.store.as_mut().and_then(|store| store.poll()) {
+                Some(Ok(())) => return true,
+                Some(Err(error)) => self.session_save_failed(error),
+                None => {}
+            }
+            return false;
+        }
         if self
             .next_effect_frame
             .is_some_and(|at| at <= Instant::now())
@@ -1797,8 +1792,11 @@ impl App {
             Ok(true) => {
                 if self.tabs.len() == 1 {
                     // The last tab was closed on purpose, so the next start begins empty.
-                    if let Some(store) = &self.store {
-                        let _ = store.save(&[], 0);
+                    if let Some(store) = &mut self.store {
+                        if let Err(error) = store.save(Default::default()) {
+                            self.session_save_failed(error);
+                        }
+                        return false;
                     }
                     return true;
                 }
@@ -1827,15 +1825,10 @@ impl App {
                     self.switch_tab(index);
                 }
                 match self.keep_tabs() {
-                    Ok(()) => return true,
-                    Err(error) => {
-                        self.store = None;
-                        self.report(Err(format!(
-                            "Could not keep the session ({error}); asking to save instead"
-                        )));
-                        self.begin_quit();
-                    }
+                    Ok(()) => self.window.set_title("Keeping tabs — Texted"),
+                    Err(error) => self.session_save_failed(error),
                 }
+                return false;
             }
         }
         if !self.closing && !self.quitting && !self.hot_exit && self.session.settled() {
@@ -2022,15 +2015,30 @@ impl App {
                 let palette = &self.appearance.palette;
                 let colours = texted_app::visuals::LaceStyle::ALL
                     .map(|s| lace.styles.get(s).colour.resolve(palette));
+                let document = DocumentKey {
+                    id: (u128::from(self.session.id) << 64) | u128::from(p.document),
+                    revision: p.snapshot.revision,
+                };
+                let anchors = if lace.styles.dividers || lace.styles.flourishes {
+                    self.ornaments.update(document, &p.snapshot, &rows)
+                } else {
+                    self.ornaments.clear();
+                    Vec::new()
+                };
+                let spots = crate::lace::ornaments::project(
+                    &anchors,
+                    &rows,
+                    frame.config.word_wrap.then(|| frame.config.columns()),
+                    lace.styles.dividers,
+                    lace.styles.flourishes,
+                );
                 let shown = self.lace.place(
                     key,
                     self.font.face(),
                     *metrics,
-                    DocumentKey {
-                        id: (u128::from(self.session.id) << 64) | u128::from(p.document),
-                        revision: p.snapshot.revision,
-                    },
+                    document,
                     &rows,
+                    &spots,
                     settings,
                     &lace.styles,
                     self.lace_clock.elapsed().as_secs_f64(),
@@ -2044,7 +2052,10 @@ impl App {
                     strength: lace.strength,
                 })
             }
-            _ => None,
+            _ => {
+                self.ornaments.clear();
+                None
+            }
         };
         let lace_drawn = lace_layer.is_some();
         editor_view::paint(
@@ -2313,6 +2324,105 @@ mod tests {
                 .collect();
             assert_eq!(drafts, ["FIRST UNSAVED DRAFT", "SECOND UNSAVED DRAFT"]);
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn failed_session_writes_keep_the_app_open_and_can_be_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        for close_last in [true, false] {
+            let root = std::env::temp_dir().join(format!(
+                "texted-session-failure-{}-{close_last}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            let dir = root.join("session");
+            let path = root.join("clean.txt");
+            std::fs::write(&path, "clean saved file").unwrap();
+            {
+                let store = SessionStore::open(dir.clone()).unwrap();
+                store
+                    .save(
+                        &[TabState {
+                            path: Some(path),
+                            draft: None,
+                            encoding: TextEncoding::Utf8,
+                            bom: false,
+                            ending: LineEnding::Lf,
+                            line: 0,
+                            column: 0,
+                            disk: None,
+                        }],
+                        0,
+                    )
+                    .unwrap();
+            }
+            let mut app = App::from_shell(
+                Shell {
+                    host: Host::cells(80, 24, Default::default()),
+                    renderer: RenderBackend::cells(None),
+                    menus: None,
+                    wake: Arc::new(|| {}),
+                    preferences: None,
+                },
+                vec![],
+            );
+            app.keep_session(dir.clone());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                assert!(!app.tick());
+                if app.settled() {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            if close_last {
+                app.begin_close();
+            } else {
+                app.begin_quit();
+            }
+            let mut exited = false;
+            while Instant::now() < deadline {
+                if app.tick() {
+                    exited = true;
+                    break;
+                }
+                if app
+                    .session
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| m.contains("Could not keep the session"))
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(!exited, "failed persistence must not exit");
+            assert!(app
+                .session
+                .message
+                .as_ref()
+                .is_some_and(|m| m.contains("Could not keep the session")));
+            assert!(!app.locked(), "failure must unlock the app");
+            if close_last {
+                app.begin_close();
+            } else {
+                app.begin_quit();
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !app.tick() {
+                assert!(Instant::now() < deadline, "retry did not finish");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            drop(app);
+            let store = SessionStore::open(dir).unwrap();
+            assert_eq!(store.load().unwrap().tabs.len(), usize::from(!close_last));
+            drop(store);
+            std::fs::remove_dir_all(root).unwrap();
         }
     }
 }

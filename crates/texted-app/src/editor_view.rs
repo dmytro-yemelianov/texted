@@ -279,13 +279,7 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
     let pixel = font.pixel_px();
     // Column x accumulated and rounded as `draw_string` places glyphs, so faces whose
     // width lands on half pixels round the same way as the text.
-    let columns = placed
-        .iter()
-        .map(|p| p.col)
-        .chain(lace.extras.iter().map(|e| e.col))
-        .max()
-        .unwrap_or(0)
-        + 1;
+    let columns = placed.iter().map(|p| p.col).max().unwrap_or(0) + 1;
     let mut xs = Vec::with_capacity(columns);
     let mut x = model.text_start_x as f32;
     for _ in 0..columns {
@@ -328,7 +322,8 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
             continue;
         }
         let glyph = font.sprite_glyph(sprite);
-        let x = xs[e.col] + sprite.origin[0] as f32 * pixel;
+        let x = (model.text_start_x as f32 + e.col as f32 * font.char_width_px).round()
+            + sprite.origin[0] as f32 * pixel;
         let y = row_top(e.row) + 2.0 + sprite.origin[1] as f32 * pixel;
         let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
         let color = colours[e.look.style as usize];

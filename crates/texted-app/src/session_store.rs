@@ -72,6 +72,20 @@ pub(crate) struct SessionStore {
     dir: PathBuf,
     _lock: Option<File>,
 }
+impl Drop for SessionStore {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(lock) = &self._lock {
+            use std::os::fd::AsRawFd;
+            // A concurrently forked helper may briefly inherit this open file
+            // description before exec closes it. Release ownership explicitly so
+            // that helper cannot prolong the session lock after our writer stops.
+            unsafe {
+                libc::flock(lock.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
 impl SessionStore {
     pub fn open(dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -214,6 +228,20 @@ impl SessionStore {
 mod tests {
     use super::*;
     use std::fs;
+    #[test]
+    #[cfg(unix)]
+    fn a_duplicate_descriptor_does_not_prolong_session_ownership() {
+        let dir = folder("duplicate-lock");
+        let store = SessionStore::open(dir.clone()).unwrap();
+        let inherited = store._lock.as_ref().unwrap().try_clone().unwrap();
+        assert!(SessionStore::open(dir.clone()).is_err());
+        drop(store);
+        let next = SessionStore::open(dir.clone()).unwrap();
+        drop(inherited);
+        assert!(SessionStore::open(dir.clone()).is_err());
+        drop(next);
+        fs::remove_dir_all(dir).unwrap();
+    }
     fn folder(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("texted-session-{name}-{}", std::process::id()));

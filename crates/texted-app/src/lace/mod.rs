@@ -10,6 +10,7 @@ pub mod layer;
 pub mod ligatures;
 #[cfg(test)]
 pub mod model_font;
+pub mod ornaments;
 pub mod service;
 pub mod sparks;
 pub mod sprite;

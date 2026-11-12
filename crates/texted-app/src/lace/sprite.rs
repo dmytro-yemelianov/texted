@@ -15,6 +15,9 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.coverage.capacity() + 2 * std::mem::size_of::<usize>()
+    }
     pub fn lit(&self, x: i32, y: i32) -> bool {
         let (dx, dy) = (x - self.origin[0], y - self.origin[1]);
         dx >= 0

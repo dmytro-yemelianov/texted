@@ -1,5 +1,6 @@
 //! Appearance panel interaction and drawing, sharing native and compact framebuffer geometry.
 use crate::{
+    appearance_edit::{AppearanceEdit, Reset, Value},
     dropdown::{Dropdown, Popup},
     graphics::{draw_box, draw_rect, DrawList, FontEngine},
 };
@@ -8,7 +9,7 @@ use texted_app::{
     appearance::{Appearance, FontFamily, MouseCursor, Palette, Theme},
     framebuffer::Framebuffer,
     input::KeyInput,
-    visuals::{Effect, LaceColour, LaceStyle, LaceStyles, Look, Machine, Preset, Visuals},
+    visuals::{Effect, LaceColour, LaceStyle, Look, Machine, Preset},
 };
 use winit::keyboard::{Key, NamedKey};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -434,51 +435,7 @@ fn hit_panel(p: &Panel, x: f32, y: f32) -> Option<Hit> {
         None
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Value {
-    Theme(Theme),
-    Screen(Framebuffer),
-    Font(FontFamily),
-    Size(u16),
-    Spacing(u16),
-    Cursor(MouseCursor),
-    Preset(Option<Preset>),
-    /// Effects that match no preset; no list entry equals it.
-    Custom,
-    Fps(u8),
-    Time(Option<u32>),
-    /// An effect by its Effect::ALL index, at a step of its range.
-    Effect(usize, u16),
-    Shadow(bool),
-    /// A shadow offset in font pixels; `true` is horizontal.
-    Offset(bool, u8),
-    Border(texted_app::visuals::Border),
-    Corner(u8),
-    /// A panel inset in font pixels; `true` is horizontal.
-    Inset(bool, u8),
-    Lace(bool),
-    /// Whether lace styles follow letter shapes.
-    ByLetter(bool),
-    Dividers(bool),
-    Flourishes(bool),
-    Flicker(bool),
-    Grow(bool),
-    CaretSparks(bool),
-    /// Which lace style the Ornament rows edit; not a setting.
-    Editing(LaceStyle),
-    /// The edited style's settings: on, mix in twentieths, colour, a shape row's step.
-    OrnOn(bool),
-    OrnMix(u8),
-    OrnColour(LaceColour),
-    OrnShape(usize, u16),
-    /// Lace density in twentieths, 0 to 20.
-    LaceDensity(u8),
-    /// Lace strength in twentieths, 1 to 20.
-    LaceStrength(u8),
-    LaceSpacing(u8),
-    LaceSerifs(bool),
-    LaceSeed(u8),
-}
+
 struct Choice {
     label: String,
     value: Value,
@@ -633,10 +590,6 @@ impl AppearanceUi {
     fn look(&self) -> texted_app::visuals::StyleLook {
         *self.settings.visuals().lace.styles.get(self.editing)
     }
-    fn look_mut(&mut self) -> &mut texted_app::visuals::StyleLook {
-        let editing = self.editing;
-        self.visuals_mut().lace.styles.get_mut(editing)
-    }
     /// A row's title; the Ornament shape rows take the edited style's.
     fn title(&self, field: usize, compact: bool) -> &'static str {
         if (ORN_SHAPE..ORN_SHAPE + 3).contains(&field) {
@@ -695,10 +648,6 @@ impl AppearanceUi {
         let count = TABS.len();
         self.turn_tab((self.tab() + if back { count - 1 } else { 1 }) % count);
     }
-    fn visuals_mut(&mut self) -> &mut Visuals {
-        let current = self.settings.visuals();
-        self.settings.visuals.get_or_insert(current)
-    }
     /// What the reset button says on the current tab.
     fn reset_label(&self, compact: bool) -> &'static str {
         match (compact, self.tab()) {
@@ -725,47 +674,23 @@ impl AppearanceUi {
             (false, _) => "Palette look",
         }
     }
-    /// On Palette, the default colours; on Style, every appearance default; on Lace, the lace
-    /// defaults with the layer left on or off; on the other tabs, the look that goes with the
-    /// palette (a ShaderWallpaper machine's, or none).
+    /// Reset the current settings group. Style restores all appearance defaults;
+    /// Screen, Signal, Pixels and Frame share the palette's machine-look reset.
     pub fn reset(&mut self) {
-        if self.tab() == MOTION_TAB {
-            self.cancel_preview();
-            let styles = &mut self.visuals_mut().lace.styles;
-            (styles.flicker, styles.grow, styles.caret_sparks) = (false, false, false);
-        } else if self.tab() == ORN_TAB {
-            self.cancel_preview();
-            let on = self.look().on;
-            *self.look_mut() = texted_app::visuals::StyleLook {
-                on,
-                ..LaceStyles::default_of(self.editing)
-            };
-        } else if self.tab() == PALETTE_TAB {
-            self.cancel_preview();
-            self.settings.theme = Theme::default();
-            self.settings.colors.clear();
-            self.palette = self.settings.palette().unwrap();
-        } else if self.tab() == LACE_TAB {
-            self.cancel_preview();
-            let lace = &mut self.visuals_mut().lace;
-            *lace = texted_app::visuals::LaceSettings {
-                enabled: lace.enabled,
-                ..Default::default()
-            };
-        } else if self.tab() != STYLE_TAB {
-            self.cancel_preview();
-            let (time, lace) = {
-                let v = self.settings.visuals();
-                (v.time, v.lace)
-            };
-            self.settings.visuals = Some(Visuals {
-                time,
-                lace,
-                ..Visuals::for_theme(self.settings.theme)
-            });
-        } else {
+        if self.tab() == STYLE_TAB {
             self.reset_defaults();
+            return;
         }
+        self.cancel_preview();
+        let scope = match self.tab() {
+            PALETTE_TAB => Reset::Palette,
+            LACE_TAB => Reset::Lace,
+            ORN_TAB => Reset::Ornament,
+            MOTION_TAB => Reset::Motion,
+            _ => Reset::PaletteLook,
+        };
+        AppearanceEdit::new(&mut self.settings, &mut self.editing).reset(scope);
+        self.palette = self.settings.palette().unwrap();
     }
     pub fn browse(&mut self, forward: bool, width: usize, height: usize, compact: bool) {
         if self.dropdown.is_none()
@@ -1466,97 +1391,11 @@ impl AppearanceUi {
         Arc::new(choices)
     }
     fn choose(&mut self, choice: &Choice) {
-        if !choice.enabled {
+        if !choice.enabled || (choice.value == Value::Lace(true) && self.lace_unavailable.is_some())
+        {
             return;
         }
-        match choice.value {
-            // A palette changes only the colours; machines' looks live on the Screen tab.
-            Value::Theme(theme) => {
-                if self.settings.theme != theme {
-                    self.settings.theme = theme;
-                    self.settings.colors.clear();
-                }
-            }
-            Value::Screen(screen) => self.settings.framebuffer = screen,
-            Value::Preset(preset) => {
-                let v = self.visuals_mut();
-                *v = match preset {
-                    // A machine brings its timing and chrome, as in ShaderWallpaper.
-                    Some(Preset::Machine(machine)) => Visuals {
-                        time: v.time,
-                        lace: v.lace,
-                        ..machine.visuals()
-                    },
-                    // Pixel SSH's presets only set the effects.
-                    Some(Preset::Look(look)) => Visuals {
-                        effects: look.effects(),
-                        ..*v
-                    },
-                    None => Visuals {
-                        effects: Default::default(),
-                        ..*v
-                    },
-                };
-            }
-            Value::Custom => {}
-            Value::Fps(fps) => self.visuals_mut().fps = fps,
-            Value::Time(time) => self.visuals_mut().time = time,
-            Value::Effect(index, step) => {
-                let effect = Effect::ALL[index];
-                effect.set(&mut self.visuals_mut().effects, effect.value_at(step));
-            }
-            Value::Shadow(on) => self.visuals_mut().shadow = on,
-            Value::Offset(true, n) => self.visuals_mut().shadow_x = n,
-            Value::Offset(false, n) => self.visuals_mut().shadow_y = n,
-            Value::Border(border) => self.visuals_mut().border = border,
-            Value::Corner(n) => self.visuals_mut().corner_inset = n,
-            Value::Inset(true, n) => self.visuals_mut().inset_x = n,
-            Value::Inset(false, n) => self.visuals_mut().inset_y = n,
-            // A face that cannot carry lace keeps it off.
-            Value::Lace(true) if self.lace_unavailable.is_some() => {}
-            Value::Lace(on) => self.visuals_mut().lace.enabled = on,
-            Value::ByLetter(on) => self.visuals_mut().lace.styles.by_letter = on,
-            Value::Dividers(on) => self.visuals_mut().lace.styles.dividers = on,
-            Value::Flourishes(on) => self.visuals_mut().lace.styles.flourishes = on,
-            Value::Flicker(on) => self.visuals_mut().lace.styles.flicker = on,
-            Value::Grow(on) => self.visuals_mut().lace.styles.grow = on,
-            Value::CaretSparks(on) => self.visuals_mut().lace.styles.caret_sparks = on,
-            Value::Editing(style) => self.editing = style,
-            Value::OrnOn(on) => self.look_mut().on = on,
-            Value::OrnMix(n) => self.look_mut().mix = f32::from(n) / 20.0,
-            Value::OrnColour(colour) => self.look_mut().colour = colour,
-            Value::OrnShape(i, step) => {
-                if let Some(p) = self.editing.params()[i] {
-                    let look = self.look_mut();
-                    let value = p.value_at(step);
-                    match i {
-                        0 => look.size = value,
-                        1 => look.spacing = value,
-                        _ => look.detail = value,
-                    }
-                }
-            }
-            Value::LaceDensity(n) => self.visuals_mut().lace.density = f32::from(n) / 20.0,
-            Value::LaceStrength(n) => self.visuals_mut().lace.strength = f32::from(n) / 20.0,
-            Value::LaceSpacing(n) => self.visuals_mut().lace.spacing = n,
-            Value::LaceSerifs(on) => self.visuals_mut().lace.serifs = on,
-            Value::LaceSeed(n) => self.visuals_mut().lace.seed = u32::from(n),
-            Value::Font(font) => {
-                let t = self.settings.editor_typography_mut();
-                let zoom = t.scale_percent();
-                t.family = font;
-                t.size_px = font.cell().1;
-                t.zoom_percent = zoom;
-            }
-            Value::Size(size) => {
-                let t = self.settings.editor_typography_mut();
-                t.size_px = t.family.cell().1;
-                t.zoom_percent = size;
-            }
-            Value::Spacing(spacing) => self.settings.editor_typography_mut().line_spacing = spacing,
-            Value::Cursor(cursor) => self.settings.mouse_cursor = cursor,
-        }
-        self.settings.editor_typography_mut().normalize();
+        AppearanceEdit::new(&mut self.settings, &mut self.editing).apply(choice.value);
         self.palette = self.settings.palette().unwrap();
     }
     fn popup(
@@ -2738,7 +2577,7 @@ fn label(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use texted_app::appearance::Theme;
+    use texted_app::{appearance::Theme, visuals::Visuals};
     use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
     fn press(ui: &mut AppearanceUi, key: NamedKey, compact: bool) {
         let logical = Key::Named(key);
@@ -3995,5 +3834,33 @@ mod tests {
         );
         assert_eq!(ui.settings, old);
         assert_eq!(hit(980, 700, 600.0, 700.0, false), Some(Hit::Close));
+    }
+
+    #[test]
+    fn lace_reset_preserves_ornament_and_motion_but_resets_its_own_fields() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        let lace = &mut ui
+            .settings
+            .visuals
+            .get_or_insert_with(Visuals::default)
+            .lace;
+        lace.enabled = true;
+        lace.density = 0.9;
+        lace.spacing = 3;
+        lace.styles.vine.on = true;
+        lace.styles.vine.mix = 0.75;
+        lace.styles.grow = true;
+        lace.styles.caret_sparks = true;
+        lace.styles.dividers = true;
+        lace.styles.flourishes = true;
+        let mut expected = lace.styles;
+        expected.dividers = false;
+        expected.flourishes = false;
+        ui.focus = LACE;
+        ui.reset();
+        let lace = ui.settings.visuals().lace;
+        assert_eq!(lace.styles, expected);
+        assert!(lace.enabled);
+        assert_eq!((lace.density, lace.spacing), (0.6, 1));
     }
 }

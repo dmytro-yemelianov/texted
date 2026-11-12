@@ -165,9 +165,52 @@ impl VisualEffects {
             ..*self
         } == n
     }
-    /// Snow, flicker, jitter and hum change every frame; without them the picture stays still.
+    /// Every effect whose shader samples the clock needs live redraws.
     pub fn animated(&self) -> bool {
-        self.noise > 0.0 || self.flicker > 0.0 || self.jitter > 0.0 || self.antenna_hum > 0.0
+        [
+            self.noise,
+            self.flicker,
+            self.jitter,
+            self.antenna_hum,
+            self.curvature,
+            self.chromatic_aberration,
+            self.afterglow,
+        ]
+        .into_iter()
+        .any(|amount| amount > 0.001)
+    }
+    /// Horizontal sampling offsets, in shader order. Keep in sync with presentation.wgsl.
+    /// Integer hashes keep CPU hit testing and GPU displacement on the same scanline.
+    pub(crate) fn signal_offsets(&self, v: f32, t: f32, height: f32) -> [f32; 2] {
+        fn hash(a: u32, b: u32) -> f32 {
+            let mut h = a.wrapping_mul(0x9e3779b9) ^ b.wrapping_mul(0x85ebca6b);
+            h ^= h >> 16;
+            h = h.wrapping_mul(0x7feb352d);
+            h ^= h >> 15;
+            (h >> 8) as f32 / 16777216.0
+        }
+        let row = (v.max(0.0) * height).floor() as u32;
+        let frame = (t * 60.0).floor() as u32;
+        let mut offsets = [0.0; 2];
+        if self.antenna_hum > 0.001 {
+            let slot = (t * 1.6).floor() as u32;
+            let burst = if hash(slot, 83) >= 0.78 {
+                (-(t * 1.6).fract() * 4.5).exp()
+            } else {
+                0.0
+            };
+            let distance = ((v - hash(slot, 39)).abs() / 0.14).clamp(0.0, 1.0);
+            let band = 1.0 - distance * distance * (3.0 - 2.0 * distance);
+            let rf = (hash(row, frame) - 0.5) * 2.0;
+            offsets[0] = band * burst * (0.016 + 0.024 * rf) * self.antenna_hum;
+        }
+        if self.jitter > 0.001 {
+            let wander = 1.0 + 0.35 * (t * 0.58 + (t * 0.23).sin()).sin();
+            let line = (hash(row, frame.wrapping_add(1731)) - 0.5) * 2.0;
+            let wave = (v * 110.0 + t * 19.0 + (t * 0.35).sin() * 4.0).sin();
+            offsets[1] = (line * 0.65 + wave * 0.35) * (self.jitter * 0.0035 * wander);
+        }
+        offsets
     }
     /// Pixel SSH's flyback anode breathing, which scales the bent picture slightly over time.
     fn breath(time: f32) -> f32 {
@@ -228,7 +271,7 @@ pub enum CrtEffect {
     Custom,
 }
 impl CrtEffect {
-    /// Subtle and Strong stay still; Wallpaper moves like the desktop it came from.
+    /// The legacy effect amounts, including each tube's gentle thermal drift.
     pub fn effects(self, custom: VisualEffects) -> VisualEffects {
         let neutral = VisualEffects::NEUTRAL;
         match self {
@@ -1512,7 +1555,7 @@ mod tests {
             assert_eq!(v.preset(), Some(Preset::Look(look)));
         }
         assert!(Look::Glitch.effects().animated());
-        assert!(!Look::Crt.effects().animated());
+        assert!(Look::Crt.effects().animated());
     }
     #[test]
     fn machines_keep_wallpaper_render_defaults_with_retuned_effects() {
@@ -1606,6 +1649,18 @@ mod tests {
         }
         .is_neutral());
         for moving in [
+            VisualEffects {
+                curvature: 0.1,
+                ..VisualEffects::NEUTRAL
+            },
+            VisualEffects {
+                chromatic_aberration: 0.1,
+                ..VisualEffects::NEUTRAL
+            },
+            VisualEffects {
+                afterglow: 0.1,
+                ..VisualEffects::NEUTRAL
+            },
             VisualEffects {
                 noise: 0.1,
                 ..VisualEffects::NEUTRAL
@@ -1761,7 +1816,7 @@ mod tests {
         for crt in [CrtEffect::Subtle, CrtEffect::Strong] {
             let e = crt.effects(VisualEffects::NEUTRAL);
             assert!(
-                !e.is_neutral() && !e.animated() && e == e.normalized(),
+                !e.is_neutral() && e.animated() && e == e.normalized(),
                 "{crt:?}"
             );
         }

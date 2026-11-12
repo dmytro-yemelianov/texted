@@ -38,6 +38,14 @@ fn texel(size: vec2<u32>, uv: vec2<f32>) -> vec4<f32> {
 fn src(size: vec2<u32>, uv: vec2<f32>) -> vec3<f32> {
     return texel(size,uv).rgb;
 }
+// Shared with VisualEffects::signal_offsets; geometry must hash identically on CPU and GPU.
+fn signal_hash(a: u32, b: u32) -> f32 {
+    var h=(a*0x9e3779b9u)^(b*0x85ebca6bu);
+    h=h^(h>>16u);
+    h=h*0x7feb352du;
+    h=h^(h>>15u);
+    return f32(h>>8u)/16777216.0;
+}
 // Dave Hoskins' hash12, as Pixel SSH uses it for decorrelated static.
 fn hash12(p: vec2<f32>) -> f32 {
     var p3=fract(vec3(p.x,p.y,p.x)*0.1031);
@@ -103,16 +111,15 @@ fn on_edge(within: vec2<f32>, t: f32) -> f32 {
         let phase=fract(uv.y*1.5-wander);
         hum_wave=exp(-phase*2.8)*0.70+sin(phase*6.28318)*0.20+sin(phase*12.56636)*0.10;
         let slot=floor(t*1.6);
-        burst=step(0.78,hash12(vec2(slot,83.19)))*exp(-fract(t*1.6)*4.5);
-        let band=falloff(0.0,0.14,abs(uv.y-hash12(vec2(slot,39.41))));
-        let rf=(hash12(vec2(floor(uv.y*res.y),floor(t*60.0)))-0.5)*2.0;
+        burst=step(0.78,signal_hash(u32(slot),83u))*exp(-fract(t*1.6)*4.5);
+        let band=falloff(0.0,0.14,abs(uv.y-signal_hash(u32(slot),39u)));
+        let rf=(signal_hash(u32(floor(uv.y*res.y)),u32(floor(t*60.0)))-0.5)*2.0;
         uv.x=clamp(uv.x+band*burst*(0.016+0.024*rf)*antenna,0.0,1.0);
     }
     // 3. Horizontal sync jitter with a non-repeating wander.
     if jitter>0.001 {
         let wander=1.0+0.35*sin(t*0.58+sin(t*0.23));
-        let seed=floor(uv.y*res.y)+floor(t*60.0)*17.31;
-        let line=(hash12(vec2(seed,seed*1.414))-0.5)*2.0;
+        let line=(signal_hash(u32(floor(uv.y*res.y)),u32(floor(t*60.0))+1731u)-0.5)*2.0;
         let wave=sin(uv.y*110.0+t*19.0+sin(t*0.35)*4.0);
         uv.x=clamp(uv.x+(line*0.65+wave*0.35)*(jitter*0.0035*wander),0.0,1.0);
     }
@@ -220,7 +227,7 @@ fn on_edge(within: vec2<f32>, t: f32) -> f32 {
             let q=max(a-outer+corner,vec2(0.0));
             let rounded=length(q)+min(max(a.x-outer+corner,a.y-outer+corner),0.0)-corner;
             if rounded>0.0 {
-                color=select(vec3(0.0,0.1,0.0),gap,gap.g>0.1);
+                color=gap;
             } else if inner>0.0 {
                 mask=mix(1.0,0.85,max(a.x,a.y)/outer*inner);
             }

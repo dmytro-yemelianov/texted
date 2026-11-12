@@ -953,4 +953,147 @@ mod tests {
             eprintln!("Hardware GPU validation passed: {:?}", adapter.get_info());
         });
     }
+    fn present_bar(mapping: texted_app::framebuffer::ScreenMapping) -> Vec<u8> {
+        pollster::block_on(async {
+            let adapter = instance()
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .unwrap();
+            let (device, queue) = device(&adapter).await.unwrap();
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let format = wgpu::TextureFormat::Rgba8Unorm;
+            let mut painter = Painter::new(device.clone(), queue, format);
+            let mut presenter = crate::presentation::PixelPresenter::new(&device, format);
+            let mut list = DrawList::default();
+            list.reset(0);
+            crate::graphics::draw_rect(&mut list, 1024, 128, 512, 0, 8, 128, 0xffffff);
+            painter.prepare(&list, 1024, 128).unwrap();
+            let target = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("effect readback"),
+                size: wgpu::Extent3d {
+                    width: 1024,
+                    height: 128,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let readback = device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 1024 * 128 * 4,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            presenter.set_effects(&painter.queue, &mapping);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let source = presenter.source(&device, (1024, 128));
+            painter.encode(&mut encoder, source, list.clear);
+            presenter.encode(
+                &mut encoder,
+                &target.create_view(&Default::default()),
+                mapping,
+            );
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4096),
+                        rows_per_image: Some(128),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 1024,
+                    height: 128,
+                    depth_or_array_layers: 1,
+                },
+            );
+            painter.queue.submit([encoder.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            readback
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            rx.recv().unwrap().unwrap();
+            let bytes = readback.slice(..).get_mapped_range().to_vec();
+            presenter.release();
+            assert!(device.pop_error_scope().await.is_none());
+            bytes
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn signal_displacement_matches_click_mapping() {
+        use texted_app::framebuffer::{ScreenMapping, VisualEffects};
+        for (jitter, antenna_hum, curvature, time) in [
+            (1.0, 0.0, 0.0, 1.0),
+            (0.0, 1.0, 0.0, 12.5),
+            (1.0, 1.0, 1.0, 12.5),
+        ] {
+            let mapping = ScreenMapping::new((1024, 128), None).with_effects(
+                VisualEffects {
+                    jitter,
+                    antenna_hum,
+                    curvature,
+                    ..VisualEffects::NEUTRAL
+                },
+                time,
+                1.0,
+            );
+            let bytes = present_bar(mapping);
+            let mut mismatches = 0;
+            let mut lit = 0;
+            for y in 0..128 {
+                for x in 0..1024 {
+                    let actual = bytes[(y * 1024 + x) * 4] > 64;
+                    let expected = mapping
+                        .to_source((x as f32 + 0.5, y as f32 + 0.5))
+                        .is_some_and(|source| (512.0..520.0).contains(&source.0));
+                    lit += usize::from(actual);
+                    mismatches += usize::from(actual != expected);
+                }
+            }
+            assert!(lit > 500);
+            assert_eq!(
+                mismatches, 0,
+                "jitter={jitter}, antenna={antenna_hum}, curvature={curvature}, time={time}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn gameboy_gap_honours_black_and_dark_theme_colours() {
+        use texted_app::{
+            framebuffer::{ScreenMapping, VisualEffects},
+            visuals::{MatrixBackground, Separation},
+        };
+        let mut mismatches = 0;
+        for (background, theme, expected) in [
+            (MatrixBackground::Black, 0x9cad75, [0, 0, 0]),
+            (MatrixBackground::Theme, 0x101020, [0x10, 0x10, 0x20]),
+        ] {
+            let effect = VisualEffects {
+                separation: Separation::GameboyMatrix,
+                matrix_background: background,
+                inner_square: 0.0,
+                ..VisualEffects::NEUTRAL
+            };
+            let mapping = ScreenMapping::new((64, 64), Some((8, 8)))
+                .with_effects(effect, 0.0, 8.0)
+                .with_glass(texted_app::visuals::Phosphor::White, theme);
+            let bytes = present_effects(mapping, 0xffffff);
+            let at = (32 * 64 + 32) * 4;
+            let actual = [bytes[at], bytes[at + 1], bytes[at + 2]];
+            println!("Game Boy gap {background:?}: expected={expected:?}, actual={actual:?}");
+            mismatches += usize::from(actual != expected);
+        }
+        assert_eq!(mismatches, 0);
+    }
 }

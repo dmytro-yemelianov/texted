@@ -16,7 +16,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 
 use super::layer::{
-    pick, pick_spot, second_cell, spot_variant, spots, variant, Placed, Row, Selector, Settings,
+    pick, pick_spot, second_cell, spot_variant, variant, Placed, Row, Selector, Settings, Spot,
     SpotKind,
 };
 use super::sprite::Sprite;
@@ -24,6 +24,7 @@ use super::style::{affinity, divider, flourish, styled, truncate, VARIANTS};
 use super::table::{Entry, Need, Relation, Tables};
 use super::vectorize::FaceMetrics;
 use crate::bitmap_fonts::BitmapFace;
+use crate::bounded_cache::BoundedCache;
 use crate::visuals::{LaceStyle, LaceStyles};
 use std::collections::HashMap;
 
@@ -83,11 +84,14 @@ pub struct LaceService {
     selector: Selector,
     shown: Shown,
     document: Option<DocumentKey>,
+    /// A pathological view can need more pairs than the budget holds. Stop refilling
+    /// evicted pairs after a few passes; a changed view gets a fresh allowance.
+    refinements: u8,
     /// Dressed sprites by entry, style and look, for `dressed_as`; each keeps its entry
     /// alive so the address stays its own.
-    dressed: HashMap<DressedKey, (Arc<Entry>, Arc<Sprite>)>,
+    dressed: BoundedCache<DressedKey, (Arc<Entry>, Arc<Sprite>)>,
     /// Empty-space ornaments' sprites by kind, style and look, for `dressed_as` too.
-    spot_sprites: HashMap<(SpotKind, LaceStyle, u8), Arc<Sprite>>,
+    spot_sprites: BoundedCache<(SpotKind, LaceStyle, u8), Arc<Sprite>>,
     /// When each growing connection appeared, and when each recently edited line changed.
     born: HashMap<Place, f64>,
     edited: HashMap<usize, f64>,
@@ -110,7 +114,7 @@ pub struct Look {
 #[derive(Clone, Debug)]
 pub struct Extra {
     pub row: usize,
-    pub col: usize,
+    pub col: isize,
     pub look: Look,
 }
 
@@ -122,7 +126,7 @@ pub struct Lace<'a> {
     pub extras: &'a [Extra],
 }
 
-/// Dressed sprites kept at most; past this the cache starts again.
+/// Dressed sprites are bounded by count and retained bytes, including their entries.
 const MAX_DRESSED: usize = 8192;
 /// How often flickering styles change their look, per second.
 const FLICKER_HZ: f64 = 4.0;
@@ -151,6 +155,7 @@ struct Shown {
     /// `placed`'s looks in `styles`.
     looks: Vec<Look>,
     extras: Vec<Extra>,
+    spots: Vec<Spot>,
     styles: Option<LaceStyles>,
     /// The clock at which flicker or growth next changes a look.
     next_motion: Option<f64>,
@@ -229,8 +234,9 @@ impl LaceService {
             selector: Selector::default(),
             shown: Shown::default(),
             document: None,
-            dressed: HashMap::new(),
-            spot_sprites: HashMap::new(),
+            refinements: 0,
+            dressed: BoundedCache::new(MAX_DRESSED, 8 * 1024 * 1024),
+            spot_sprites: BoundedCache::new(2048, 4 * 1024 * 1024),
             born: HashMap::new(),
             edited: HashMap::new(),
             dressed_as: None,
@@ -251,6 +257,7 @@ impl LaceService {
         metrics: FaceMetrics,
         document: DocumentKey,
         rows: &[Row],
+        spots: &[Spot],
         settings: Settings,
         styles: &LaceStyles,
         clock: f64,
@@ -271,6 +278,20 @@ impl LaceService {
             self.born.clear();
             self.edited.clear();
         }
+        if changed_document
+            || text_changed
+            || !same_setup
+            || self.shown.rows.len() != rows.len()
+            || self
+                .shown
+                .rows
+                .iter()
+                .zip(rows)
+                .any(|(a, b)| a.0 != b.line || a.1 != b.start_col || a.2 != b.text)
+        {
+            self.refinements = 0;
+            self.requested = None;
+        }
         let tables = self.tables(face);
         if !self.shown.holds(face, &tables, settings, rows) {
             let empty;
@@ -285,7 +306,10 @@ impl LaceService {
             if styles.grow {
                 self.note_growth(rows, &selection.placed, clock, text_changed && same_setup);
             }
-            self.request(face, glyphs, &selection.missing);
+            if self.refinements < 4 {
+                self.request(face, glyphs, &selection.missing);
+                self.refinements += 1;
+            }
             self.shown = Shown {
                 made_from: Some((face, tables, settings)),
                 rows: rows
@@ -295,12 +319,14 @@ impl LaceService {
                 placed: selection.placed,
                 looks: Vec::new(),
                 extras: Vec::new(),
+                spots: Vec::new(),
                 styles: None,
                 next_motion: None,
             };
         }
         let moved = self.shown.next_motion.is_some_and(|at| clock >= at);
-        if self.shown.styles.as_ref() != Some(styles) || moved {
+        if self.shown.styles.as_ref() != Some(styles) || moved || self.shown.spots != spots {
+            self.shown.spots = spots.to_vec();
             self.dress(face, metrics, rows, settings.seed, styles, clock);
         }
         Lace {
@@ -378,7 +404,7 @@ impl LaceService {
         clock: f64,
     ) {
         let shapes = LaceStyle::ALL.map(|s| styles.get(s).shape());
-        if self.dressed_as != Some((face, shapes)) || self.dressed.len() > MAX_DRESSED {
+        if self.dressed_as != Some((face, shapes)) {
             self.dressed.clear();
             self.spot_sprites.clear();
             self.dressed_as = Some((face, shapes));
@@ -447,7 +473,9 @@ impl LaceService {
                     // A growing look's key keeps its stage apart from the full look.
                     let key = look | stage.map_or(0, |s| (s as u8 + 1) << 4);
                     let at = (Arc::as_ptr(&p.entry) as usize, style, key);
-                    let (_, sprite) = dressed.entry(at).or_insert_with(|| {
+                    let sprite = if let Some((_, sprite)) = dressed.get(&at) {
+                        sprite.clone()
+                    } else {
                         // The path in font pixels: x right, y down from the cell's top.
                         let px: Vec<[f32; 2]> = p
                             .entry
@@ -460,12 +488,12 @@ impl LaceService {
                             None => px,
                         };
                         let shape = styles.get(style).shape();
-                        (p.entry.clone(), Arc::new(styled(&px, style, look, shape)))
-                    });
-                    Look {
-                        style,
-                        sprite: sprite.clone(),
-                    }
+                        let sprite = Arc::new(styled(&px, style, look, shape));
+                        let bytes = p.entry.retained_bytes() + sprite.retained_bytes();
+                        dressed.insert(at, (p.entry.clone(), sprite.clone()), bytes);
+                        sprite
+                    };
+                    Look { style, sprite }
                 })
                 .collect()
         };
@@ -475,32 +503,34 @@ impl LaceService {
         let found = if weights.is_empty() {
             Vec::new()
         } else {
-            spots(rows, styles.dividers, styles.flourishes)
+            self.shown.spots.clone()
         };
         let sprites = &mut self.spot_sprites;
         self.shown.extras = found
             .into_iter()
             .map(|spot| {
                 let row = &rows[spot.row];
-                let doc_col = row.start_col + spot.col;
+                let doc_col = spot.col;
                 let style = pick_spot(row.line, doc_col, spot.kind, seed, &weights)
                     .unwrap_or(LaceStyle::Lines);
                 let look = spot_variant(row.line, doc_col, spot.kind, seed);
                 let shape = styles.get(style).shape();
-                let sprite = sprites
-                    .entry((spot.kind, style, look))
-                    .or_insert_with(|| {
-                        Arc::new(match spot.kind {
-                            SpotKind::Divider { cells } => {
-                                divider(f32::from(cells) * cell[0], cell[1], style, look, shape)
-                            }
-                            SpotKind::Flourish => flourish(cell, x_top, style, look, shape),
-                        })
-                    })
-                    .clone();
+                let key = (spot.kind, style, look);
+                let sprite = if let Some(sprite) = sprites.get(&key) {
+                    sprite.clone()
+                } else {
+                    let sprite = Arc::new(match spot.kind {
+                        SpotKind::Divider { cells } => {
+                            divider(f32::from(cells) * cell[0], cell[1], style, look, shape)
+                        }
+                        SpotKind::Flourish => flourish(cell, x_top, style, look, shape),
+                    });
+                    sprites.insert(key, sprite.clone(), sprite.retained_bytes());
+                    sprite
+                };
                 Extra {
                     row: spot.row,
-                    col: spot.col,
+                    col: spot.col as isize - row.start_col as isize,
                     look: Look { style, sprite },
                 }
             })
@@ -602,6 +632,58 @@ impl Drop for LaceService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_views_have_a_bounded_refinement_allowance() {
+        let (mut service, _) = service();
+        let font = face(FontFamily::Vga);
+        let face = key(font);
+        let metrics = FaceMetrics::measure(
+            |c| font.glyph(c).map(<[u8]>::to_vec),
+            font.width,
+            font.height,
+        )
+        .unwrap();
+        let settings = Settings {
+            density: 1.0,
+            spacing: 1,
+            seed: 1,
+        };
+        let rows = [Row {
+            line: 0,
+            start_col: 0,
+            text: "fifth office",
+        }];
+        for _ in 0..8 {
+            // Simulate a cache too small to retain this view's pairs across publications.
+            service.shared.slots.lock().unwrap().published =
+                Some((face, Tables::new(metrics, false, face.cell).snapshot()));
+            service.place(
+                face,
+                font,
+                metrics,
+                DOCUMENT,
+                &rows,
+                &[],
+                settings,
+                &LaceStyles::default(),
+                0.0,
+            );
+        }
+        assert_eq!(service.refinements, 4);
+        let changed = [Row { line: 1, ..rows[0] }];
+        service.place(
+            face,
+            font,
+            metrics,
+            DOCUMENT,
+            &changed,
+            &[],
+            settings,
+            &LaceStyles::default(),
+            0.0,
+        );
+        assert_eq!(service.refinements, 1);
+    }
     use crate::appearance::FontFamily;
     use crate::bitmap_fonts::face;
     use crate::lace::ligatures::Mech;
@@ -728,6 +810,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &[row("fifth office")],
+                &[],
                 settings,
                 lines,
                 0.0,
@@ -743,6 +826,7 @@ mod tests {
                     metrics,
                     DOCUMENT,
                     &[row("fifth office")],
+                    &[],
                     settings,
                     lines,
                     0.0,
@@ -758,6 +842,7 @@ mod tests {
             metrics,
             DOCUMENT,
             &[row("fifth office")],
+            &[],
             settings,
             lines,
             0.0,
@@ -769,6 +854,7 @@ mod tests {
             metrics,
             DOCUMENT,
             &[row("fifth offices")],
+            &[],
             settings,
             lines,
             0.0,
@@ -807,6 +893,7 @@ mod tests {
                     metrics,
                     DOCUMENT,
                     &rows,
+                    &[],
                     settings,
                     &styles,
                     0.0,
@@ -819,6 +906,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &rows,
+                &[],
                 settings,
                 &styles,
                 0.0,
@@ -878,6 +966,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 &styles,
                 0.0,
@@ -892,6 +981,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 &styles,
                 0.0
@@ -907,11 +997,23 @@ mod tests {
             metrics,
             DOCUMENT,
             &text,
+            &[
+                Spot {
+                    row: 1,
+                    col: 5,
+                    kind: SpotKind::Divider { cells: 9 },
+                },
+                Spot {
+                    row: 2,
+                    col: 0,
+                    kind: SpotKind::Flourish,
+                },
+            ],
             settings,
             &styles,
             0.0,
         );
-        let kinds: Vec<(usize, usize)> = l.extras.iter().map(|e| (e.row, e.col)).collect();
+        let kinds: Vec<(usize, isize)> = l.extras.iter().map(|e| (e.row, e.col)).collect();
         assert_eq!(kinds.len(), 2, "{kinds:?}");
         assert_eq!(kinds[0].0, 1, "the divider is on the blank row");
         assert_eq!(kinds[1], (2, 0), "the flourish starts the second paragraph");
@@ -927,6 +1029,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 &styles,
                 0.0
@@ -970,6 +1073,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 &styles,
                 0.0,
@@ -984,6 +1088,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 styles,
                 clock,
@@ -1047,6 +1152,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &before,
+                &[],
                 settings,
                 &styles,
                 0.0,
@@ -1061,6 +1167,7 @@ mod tests {
             metrics,
             DOCUMENT,
             &before,
+            &[],
             settings,
             &styles,
             0.5
@@ -1079,6 +1186,7 @@ mod tests {
                 metrics,
                 edited_document,
                 &edited,
+                &[],
                 settings,
                 &styles,
                 1.0,
@@ -1094,6 +1202,7 @@ mod tests {
             metrics,
             edited_document,
             &edited,
+            &[],
             settings,
             &styles,
             1.6
@@ -1108,6 +1217,7 @@ mod tests {
                 metrics,
                 edited_document,
                 &scrolled,
+                &[],
                 settings,
                 &styles,
                 3.0,
@@ -1122,6 +1232,7 @@ mod tests {
             metrics,
             edited_document,
             &scrolled,
+            &[],
             settings,
             &styles,
             3.0
@@ -1165,6 +1276,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 styles,
                 0.0,
@@ -1179,6 +1291,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &text,
+                &[],
                 settings,
                 &LaceStyles::default(),
                 0.0,
@@ -1254,6 +1367,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &before,
+                &[],
                 settings,
                 &styles,
                 0.0,
@@ -1279,6 +1393,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &rows,
+                &[],
                 settings,
                 &styles,
                 clock,
@@ -1321,6 +1436,7 @@ mod tests {
                 metrics,
                 DOCUMENT,
                 &before,
+                &[],
                 settings,
                 &styles,
                 0.0,
@@ -1340,6 +1456,7 @@ mod tests {
                 metrics,
                 edited_document,
                 &edited,
+                &[],
                 settings,
                 &styles,
                 1.0,
@@ -1358,6 +1475,7 @@ mod tests {
             metrics,
             edited_document,
             &scrolled,
+            &[],
             settings,
             &styles,
             1.1,
@@ -1376,6 +1494,7 @@ mod tests {
             metrics,
             other,
             &edited,
+            &[],
             settings,
             &styles,
             1.2,
