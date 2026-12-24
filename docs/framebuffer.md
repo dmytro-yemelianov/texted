@@ -25,7 +25,7 @@ Style and search use shared compact paint/hit geometry in framebuffer mode; ever
 
 ## Settings
 
-Appearance version 1 remains readable. Missing new fields use Auto and an independent Pixel 8x8 / 8 px font. `typography` retains the native-mode font; `pixel_typography` stores the font used inside limited framebuffers. Style edits the currently active font settings. Cmd+0 resets to 8 px in framebuffer mode and 18 px in Native mode.
+Appearance version 1 remains readable. Missing new fields use Auto and an independent Pixel 8x8 / 8 px font. `typography` retains the native-mode font; `pixel_typography` stores the font used inside limited framebuffers. Editor → Text edits the currently active font settings. Cmd+0 resets to 8 px in framebuffer mode and 18 px in Native mode.
 
 ```json
 {

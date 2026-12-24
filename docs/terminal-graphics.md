@@ -1,12 +1,12 @@
 # Bitmap fonts through terminal graphics
 
-The terminal can render Texted's own bitmap fonts, scale and fixed-resolution profiles without changing its configured font. `--render=auto` selects Kitty graphics after a successful protocol query and valid pixel dimensions; otherwise it uses the existing ANSI scene. `--render=kitty` requires confirmation and reports an error if unavailable. `--render=ansi` skips graphics negotiation.
+The terminal can render Suviy's own bitmap fonts, scale and fixed-resolution profiles without changing its configured font. `--render=auto` selects Kitty graphics after a successful protocol query and valid pixel dimensions; otherwise it uses the existing ANSI scene. `--render=kitty` requires confirmation and reports an error if unavailable. `--render=ansi` skips graphics negotiation.
 
 ```sh
-/Applications/Texted.app/Contents/MacOS/texted-tui --render=auto file.txt
-/Applications/Texted.app/Contents/MacOS/texted-tui --render=kitty file.txt
+/Applications/Suviy.app/Contents/MacOS/suviy-tui --render=auto file.txt
+/Applications/Suviy.app/Contents/MacOS/suviy-tui --render=kitty file.txt
 # Equivalent entry point:
-/Applications/Texted.app/Contents/MacOS/texted --terminal --render=kitty file.txt
+/Applications/Suviy.app/Contents/MacOS/suviy --terminal --render=kitty file.txt
 ```
 
 F9 opens the same Appearance panel as the window backend. Editor font exposes the full local Verba catalog with bitmap previews and disabled entries. Arrow navigation previews; Enter commits; Escape restores an uncommitted choice. Ctrl+= / Ctrl+- change text scale by 10%, Ctrl+0 resets it. Resolution, theme and line-height choices work too. The mouse pointer remains terminal-managed. Font changes affect the editor's own column/row geometry, independently of terminal character-cell dimensions.
@@ -35,7 +35,7 @@ Terminal graphics preferences use `terminal-graphics.json`; ANSI uses `terminal-
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo build --locked --release --bin texted --bin texted-tui
+cargo build --locked --release --bin suviy --bin suviy-tui
 python3 scripts/smoke_terminal.py --binary target/release/texted-tui
 python3 scripts/smoke_terminal_graphics.py --binary target/release/texted-tui
 cargo test --locked --release -p texted-app --lib metal_ -- --ignored
@@ -51,4 +51,4 @@ On Apple M5, the opt-in release profile measured CPU raster/comparison/compressi
 | 800×480 | ~0.63 ms | 84,688 bytes | ~1,180 bytes |
 | 1920×1072 | ~1.19 ms | 220,008 bytes | ~1,180 bytes |
 
-Payload sizes count base64 data, excluding escape headers. Measurements exclude editor layout/input, terminal decoding/GPU work, network transfer and input-to-display latency. The CPU compositor processes the visible frame; it does not imply a full-frame transfer per keystroke. Graphics output is an image: terminal-native text selection/accessibility cannot recover document characters from its pixels. Use Texted's selection, copy and search. The editor's existing scalar-cell/grapheme limitations remain unchanged.
+Payload sizes count base64 data, excluding escape headers. Measurements exclude editor layout/input, terminal decoding/GPU work, network transfer and input-to-display latency. The CPU compositor processes the visible frame; it does not imply a full-frame transfer per keystroke. Graphics output is an image: terminal-native text selection/accessibility cannot recover document characters from its pixels. Use Suviy's selection, copy and search. The editor's existing scalar-cell/grapheme limitations remain unchanged.

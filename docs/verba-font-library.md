@@ -1,6 +1,6 @@
-# Verba bitmap library in Texted
+# Verba bitmap library in Suviy
 
-Texted reads the complete local Verba catalog and the project's saved edits. It does not automatically apply unselected generator candidates. The corpus and private drafts stay outside this repository.
+Suviy reads the complete local Verba catalog and the project's saved edits. It does not automatically apply unselected generator candidates. The corpus and private drafts stay outside this repository.
 
 ## Sync
 
@@ -8,15 +8,15 @@ Texted reads the complete local Verba catalog and the project's saved edits. It 
 node scripts/import_verba_fonts.mjs --verba /path/to/verbacorpus-para-fonts
 ```
 
-The default project is the current corpus snapshot under `~/Library/Application Support/VerbaGlyphEditor/Projects/<snapshot>`. Override with `--project PATH`. The default destination is `~/Library/Application Support/Texted/fonts`; override with `--output PATH`. `--fonts id,id` updates a subset without dropping other imported entries. Restart Texted after syncing: the catalog is validated once before the window event loop. `TEXTED_FONT_LIBRARY` selects a different directory for previews. `texted --list-fonts` prints bundled and local entries, coverage and disabled reasons.
+The default project is the current corpus snapshot under `~/Library/Application Support/VerbaGlyphEditor/Projects/<snapshot>`. Override with `--project PATH`. The default destination is `~/Library/Application Support/Texted/fonts`; override with `--output PATH`. `--fonts id,id` updates a subset without dropping other imported entries. Restart Suviy after syncing: the catalog is validated once before the window event loop. `TEXTED_FONT_LIBRARY` selects a different directory for previews. `texted --list-fonts` prints bundled and local entries, coverage and disabled reasons.
 
-The 2026-11-08 sync contains **2,266 catalog entries: 1,993 ready, 273 disabled**, plus Texted's five embedded faces. Native cells range up to 770×159 in this snapshot. Binary records total 36,390,164 bytes; the manifest is 9,545,844 bytes. The limit is 4,096 faces, a 16 MiB manifest, 2 MiB per binary face and 64 MiB total resident face data.
+The 2026-11-08 sync contains **2,266 catalog entries: 1,993 ready, 273 disabled**, plus Suviy's five embedded faces. Native cells range up to 770×159 in this snapshot. Binary records total 36,390,164 bytes; the manifest is 9,545,844 bytes. The limit is 4,096 faces, a 16 MiB manifest, 2 MiB per binary face and 64 MiB total resident face data.
 
 ## Import and validation
 
 The importer calls Verba's own `exportRecord` to reproduce its shared monospace frame and merge saved edits with source glyphs. It checks source checksums, snapshot identity and draft base identity. Every explicit Unicode scalar is eligible; duplicate scalars with conflicting masks are excluded and recorded in `ambiguousUnicode`. Fonts with no unambiguous Unicode glyphs remain visible with a disabled reason. Symbol fonts with explicit Unicode mappings remain usable even without Latin letters.
 
-The common bitmap record is `u32le codepoint` followed by `height × ceil(width/8)` bytes, MSB-left, zero padding. Records are sorted and unique. Each face has space and an explicit visible U+FFFD marker. Texted validates cell bounds, record length, Unicode scalars, sort order, padding, marker ink, filename confinement and CRC32. Corruption disables the affected face and reports the reason. The manifest retains source/snapshot/draft revisions and hashes, license metadata, original dimensions and coverage derived from actual visible glyphs.
+The common bitmap record is `u32le codepoint` followed by `height × ceil(width/8)` bytes, MSB-left, zero padding. Records are sorted and unique. Each face has space and an explicit visible U+FFFD marker. Suviy validates cell bounds, record length, Unicode scalars, sort order, padding, marker ink, filename confinement and CRC32. Corruption disables the affected face and reports the reason. The manifest retains source/snapshot/draft revisions and hashes, license metadata, original dimensions and coverage derived from actual visible glyphs.
 
 Settings store `verba:<stable-source-id>`, not a transient catalog index. If the local face disappears, its typography falls back to embedded VGA without rejecting all appearance settings. Local data is not bundled or uploaded by this change; license records remain attached to the local catalog.
 

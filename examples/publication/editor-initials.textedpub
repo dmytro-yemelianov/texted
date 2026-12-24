@@ -1,0 +1,37 @@
+{
+  "format": "texted-publication",
+  "version": 1,
+  "text": "Літери щоденника\n\nЇжак прокидається, коли ранкове світло торкається сторінки. Лоза переплітається з контуром, а дві крапки над літерою лишаються вільними. Текст огинає буквицю й повертається до повної ширини рядка.\n\nЄдність.\n\nҐанок і книга — місце для щоденних записів. Орнаменти мають свій ритм, але не заважають читанню. Точне положення курсора дозволяє писати звичайний текст, шукати слова й редагувати кожну літеру.\n\n«Україна». Контури, переплетення та діакритика залишаються чіткими у векторі й отримують піксельну фактуру в іншому режимі.\n",
+  "settings": {
+    "typography": {
+      "kerning": true,
+      "ligatures": true,
+      "leading_percent": 160,
+      "paragraph_gap_percent": 35,
+      "indent_em": 1
+    },
+    "opening": "illuminated",
+    "closing_ornament": true,
+    "render_mode": "vector",
+    "version": 1,
+    "margin_mm": 22,
+    "font_points": 12,
+    "initial_lines": 3,
+    "initial_every_paragraph": true,
+    "initial_art": {
+      "pattern": "geometric",
+      "palette": "forest",
+      "seed": 17,
+      "pixels": {
+        "version": 1,
+        "grid": "medium",
+        "detail": "automatic",
+        "dither": 25
+      }
+    },
+    "border": true,
+    "opening_divider": false,
+    "frame_style": "botanical",
+    "font": "spleen_8x16"
+  }
+}
