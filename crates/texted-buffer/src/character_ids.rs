@@ -1,16 +1,27 @@
 //! Compact persistent identities for Unicode scalars. Consecutive allocations
-//! occupy one span; snapshots and undo share the spans without copying text.
+//! occupy one span. Spans live in shared chunks, so an edit copies one chunk and
+//! the chunk list, and snapshots and undo steps share everything else.
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 use std::{ops::Range, sync::Arc};
+/// Chunks are split above the maximum and joined to a neighbour below the minimum.
+const MAX_CHUNK: usize = 256;
+const MIN_CHUNK: usize = 64;
+/// `end` is relative to the start of the span's chunk.
 #[derive(Clone, Debug)]
 struct Span {
     end: usize,
     first: u64,
 }
+/// `end` is the chunk's end in the whole text.
+#[derive(Clone, Debug)]
+struct Chunk {
+    end: usize,
+    spans: Arc<[Span]>,
+}
 #[derive(Clone, Debug)]
 pub struct CharacterIds {
-    spans: Arc<Vec<Span>>,
+    chunks: Arc<[Chunk]>,
     next: u64,
     len: usize,
 }
@@ -49,7 +60,7 @@ impl SavedCharacterIds {
         }
         let mut start = 0;
         let mut ranges = Vec::with_capacity(self.spans.len());
-        let mut spans = Vec::with_capacity(self.spans.len());
+        let mut runs = Runs::default();
         for &(end, first) in &self.spans {
             if end <= start || end > self.chars {
                 return Err(invalid());
@@ -61,7 +72,7 @@ impl SavedCharacterIds {
                 return Err(invalid());
             }
             ranges.push((first, last));
-            spans.push(Span { end, first });
+            runs.push(first, end - start);
             start = end;
         }
         if start != self.chars {
@@ -72,54 +83,159 @@ impl SavedCharacterIds {
             return Err(invalid());
         }
         Ok(CharacterIds {
-            spans: Arc::new(spans),
+            chunks: runs.chunks(0).into(),
             next: self.next,
             len: self.chars,
         })
     }
 }
+/// Consecutive (first identity, length) runs, joined where identities continue.
+#[derive(Default)]
+struct Runs(Vec<(u64, usize)>);
+impl Runs {
+    fn push(&mut self, first: u64, len: usize) {
+        if len == 0 {
+            return;
+        }
+        match self.0.last_mut() {
+            Some((start, count)) if *start + *count as u64 == first => *count += len,
+            _ => self.0.push((first, len)),
+        }
+    }
+    /// Splits the runs into chunks for text beginning at `start`.
+    fn chunks(&self, start: usize) -> Vec<Chunk> {
+        let size = if self.0.len() <= MAX_CHUNK {
+            MAX_CHUNK
+        } else {
+            MAX_CHUNK / 2
+        };
+        let mut at = start;
+        self.0
+            .chunks(size)
+            .map(|runs| {
+                let mut end = 0;
+                let spans = runs
+                    .iter()
+                    .map(|&(first, len)| {
+                        end += len;
+                        Span { end, first }
+                    })
+                    .collect();
+                at += end;
+                Chunk { end: at, spans }
+            })
+            .collect()
+    }
+}
 impl CharacterIds {
     /// Hashing runs on persistence workers, never in the input callback.
     pub fn archive(&self, text: &Rope) -> SavedCharacterIds {
+        let mut end = 0;
         SavedCharacterIds {
             version: 1,
             chars: self.len,
             next: self.next,
-            spans: self.spans.iter().map(|s| (s.end, s.first)).collect(),
+            spans: self
+                .runs()
+                .0
+                .into_iter()
+                .map(|(first, len)| {
+                    end += len;
+                    (end, first)
+                })
+                .collect(),
             fingerprint: fingerprint(text.bytes()),
         }
     }
 
     pub fn new(len: usize) -> Self {
+        let mut runs = Runs::default();
+        runs.push(0, len);
         Self {
-            spans: Arc::new(if len == 0 {
-                vec![]
-            } else {
-                vec![Span { end: len, first: 0 }]
-            }),
+            chunks: runs.chunks(0).into(),
             next: len as u64,
             len,
+        }
+    }
+    fn runs(&self) -> Runs {
+        let mut runs = Runs::default();
+        self.copy(0..self.len, &mut runs);
+        runs
+    }
+    fn chunk_start(&self, index: usize) -> usize {
+        index.checked_sub(1).map_or(0, |i| self.chunks[i].end)
+    }
+    fn copy(&self, range: Range<usize>, runs: &mut Runs) {
+        let mut at = range.start;
+        let mut index = self.chunks.partition_point(|c| c.end <= at);
+        while at < range.end {
+            let base = self.chunk_start(index);
+            let spans = &self.chunks[index].spans;
+            let mut i = spans.partition_point(|s| base + s.end <= at);
+            while at < range.end && i < spans.len() {
+                let start = base + if i == 0 { 0 } else { spans[i - 1].end };
+                let end = (base + spans[i].end).min(range.end);
+                runs.push(spans[i].first + (at - start) as u64, end - at);
+                at = end;
+                i += 1;
+            }
+            index += 1;
         }
     }
     pub fn get(&self, at: usize) -> Option<u64> {
         if at >= self.len {
             return None;
         }
-        let i = self.spans.partition_point(|s| s.end <= at);
-        let start = if i == 0 { 0 } else { self.spans[i - 1].end };
-        Some(self.spans[i].first + (at - start) as u64)
+        let index = self.chunks.partition_point(|c| c.end <= at);
+        let at = at - self.chunk_start(index);
+        let spans = &self.chunks[index].spans;
+        let i = spans.partition_point(|s| s.end <= at);
+        let start = if i == 0 { 0 } else { spans[i - 1].end };
+        Some(spans[i].first + (at - start) as u64)
     }
     pub fn replace(&self, removed: Range<usize>, inserted: usize) -> Self {
-        let mut b = self.builder();
-        b.keep(0..removed.start);
-        b.insert(inserted);
-        b.keep(removed.end..self.len);
-        b.finish()
+        assert!(removed.start <= removed.end && removed.end <= self.len);
+        // Rebuild only the chunks that touch the edit. The one ending where it starts is
+        // included, so that typing extends the previous run.
+        let mut low = self.chunks.partition_point(|c| c.end < removed.start);
+        let mut high =
+            (self.chunks.partition_point(|c| c.end <= removed.end) + 1).min(self.chunks.len());
+        let build = |low: usize, high: usize| {
+            let mut runs = Runs::default();
+            self.copy(self.chunk_start(low)..removed.start, &mut runs);
+            runs.push(self.next, inserted);
+            self.copy(removed.end..self.chunk_start(high), &mut runs);
+            runs
+        };
+        let mut runs = build(low, high);
+        if runs.0.len() < MIN_CHUNK && high - low < self.chunks.len() {
+            if high < self.chunks.len() {
+                high += 1;
+            } else {
+                low -= 1;
+            }
+            runs = build(low, high);
+        }
+        let middle = runs.chunks(self.chunk_start(low));
+        let chunks = self.chunks[..low]
+            .iter()
+            .cloned()
+            .chain(middle)
+            .chain(self.chunks[high..].iter().map(|chunk| Chunk {
+                end: chunk.end - removed.len() + inserted,
+                spans: chunk.spans.clone(),
+            }))
+            .collect::<Vec<_>>();
+        Self {
+            chunks: chunks.into(),
+            next: self.next + inserted as u64,
+            len: self.len - removed.len() + inserted,
+        }
     }
     pub fn builder(&self) -> Builder<'_> {
         Builder {
             source: self,
-            spans: Vec::new(),
+            runs: Runs::default(),
             next: self.next,
             len: 0,
         }
@@ -127,58 +243,24 @@ impl CharacterIds {
 }
 pub struct Builder<'a> {
     source: &'a CharacterIds,
-    spans: Vec<Span>,
+    runs: Runs,
     next: u64,
     len: usize,
 }
 impl Builder<'_> {
-    fn push(&mut self, first: u64, len: usize) {
-        if len == 0 {
-            return;
-        }
-        let previous_start = if self.spans.len() < 2 {
-            0
-        } else {
-            self.spans[self.spans.len() - 2].end
-        };
-        if let Some(last) = self.spans.last_mut() {
-            if last.first + (last.end - previous_start) as u64 == first {
-                last.end += len;
-                self.len += len;
-                return;
-            }
-        }
-        self.len += len;
-        self.spans.push(Span {
-            end: self.len,
-            first,
-        });
-    }
     pub fn keep(&mut self, range: Range<usize>) {
         assert!(range.start <= range.end && range.end <= self.source.len);
-        let mut i = self.source.spans.partition_point(|s| s.end <= range.start);
-        let mut at = range.start;
-        while at < range.end {
-            let span = &self.source.spans[i];
-            let start = if i == 0 {
-                0
-            } else {
-                self.source.spans[i - 1].end
-            };
-            let end = span.end.min(range.end);
-            self.push(span.first + (at - start) as u64, end - at);
-            at = end;
-            i += 1;
-        }
+        self.len += range.len();
+        self.source.copy(range, &mut self.runs);
     }
     pub fn insert(&mut self, len: usize) {
-        let first = self.next;
+        self.runs.push(self.next, len);
         self.next += len as u64;
-        self.push(first, len);
+        self.len += len;
     }
     pub fn finish(self) -> CharacterIds {
         CharacterIds {
-            spans: Arc::new(self.spans),
+            chunks: self.runs.chunks(0).into(),
             next: self.next,
             len: self.len,
         }
@@ -193,10 +275,76 @@ mod tests {
         for i in 0..100 {
             ids = ids.replace(50 + i..50 + i, 1);
         }
-        assert_eq!(ids.spans.len(), 3);
+        assert_eq!(ids.runs().0.len(), 3);
         assert_eq!(ids.get(49), Some(49));
         assert_eq!(ids.get(150), Some(50));
         assert_eq!(ids.get(50), Some(10_000_000));
+    }
+    /// Checks chunk bounds and sizes, and returns every identity by two routes.
+    fn checked(ids: &CharacterIds) -> Vec<u64> {
+        let mut start = 0;
+        for chunk in ids.chunks.iter() {
+            assert!((1..=MAX_CHUNK).contains(&chunk.spans.len()));
+            assert_eq!(chunk.end - start, chunk.spans.last().unwrap().end);
+            start = chunk.end;
+        }
+        assert_eq!(start, ids.len);
+        let all: Vec<u64> = (0..ids.len).map(|i| ids.get(i).unwrap()).collect();
+        let runs = ids.runs().0;
+        assert!(runs
+            .iter()
+            .flat_map(|&(first, len)| first..first + len as u64)
+            .eq(all.iter().copied()));
+        all
+    }
+    #[test]
+    fn chunked_edits_match_a_plain_list_of_identities() {
+        let mut ids = CharacterIds::new(3000);
+        let mut plain: Vec<u64> = (0..3000).collect();
+        let mut state = 73u64;
+        for step in 0..3000 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let pick = (state >> 33) as usize;
+            let at = pick % (plain.len() + 1);
+            // Mostly scattered insertions, with a few removals that cross many chunks.
+            let removed = match step % 100 {
+                99 => 1500,
+                n if n % 3 == 0 => 1,
+                _ => 0,
+            }
+            .min(plain.len() - at);
+            let inserted = pick % 4;
+            let next = ids.next;
+            ids = ids.replace(at..at + removed, inserted);
+            plain.splice(at..at + removed, next..next + inserted as u64);
+            if step % 50 == 49 {
+                assert_eq!(checked(&ids), plain);
+            }
+        }
+        ids = ids.replace(0..ids.len, 0);
+        assert!(checked(&ids).is_empty() && ids.chunks.is_empty());
+        assert_eq!(checked(&ids.replace(0..0, 2)).len(), 2);
+    }
+    #[test]
+    fn an_edit_shares_almost_all_of_a_fragmented_document() {
+        let mut ids = CharacterIds::new(20_000);
+        for at in (0..20_000).rev().step_by(2) {
+            ids = ids.replace(at..at, 1);
+        }
+        assert!(ids.chunks.len() > 50 && ids.chunks.len() < 20_000 / MIN_CHUNK);
+        let edited = ids.replace(9_001..9_001, 1);
+        let shared = edited
+            .chunks
+            .iter()
+            .filter(|c| {
+                ids.chunks
+                    .iter()
+                    .any(|old| Arc::ptr_eq(&c.spans, &old.spans))
+            })
+            .count();
+        assert!(shared + 3 >= edited.chunks.len());
     }
 }
 
