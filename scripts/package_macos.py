@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a universal Texted.app and verified ZIP/DMG delivery artifacts using macOS tools."""
+"""Build a universal Suviy.app and verified ZIP/DMG delivery artifacts using macOS tools."""
 import argparse
 import hashlib
 import json
@@ -41,12 +41,12 @@ def bundle_metadata(version):
         raise ValueError(f"Invalid application version: {version}")
     with (ROOT / "packaging/macos/Info.plist").open("rb") as source:
         info = plistlib.load(source)
-    info.update(CFBundleShortVersionString=match[1], CFBundleVersion=match[1], TextedVersion=version)
+    info.update(CFBundleShortVersionString=match[1], CFBundleVersion=match[1], SuviyVersion=version)
     return info
 
 
 def build_icon(destination, work):
-    iconset = work / "Texted.iconset"
+    iconset = work / "Suviy.iconset"
     iconset.mkdir()
     for size in (16, 32, 128, 256, 512):
         for scale in (1, 2):
@@ -80,10 +80,10 @@ def verify_bundle(app):
     verify_font_resources(app / "Contents/Resources")
     run("plutil", "-lint", app / "Contents/Info.plist")
     run("codesign", "--verify", "--deep", "--strict", app)
-    expected = "Texted " + info["TextedVersion"]
+    expected = "Suviy " + info["SuviyVersion"]
     if capture(binary, "--version") != expected:
         raise ValueError("Packaged binary version does not match Info.plist")
-    terminal_executable = binary.with_name("texted-tui")
+    terminal_executable = binary.with_name("suviy-tui")
     if not os.access(terminal_executable, os.X_OK):
         raise ValueError("Terminal executable is missing or not executable")
     if set(capture("lipo", "-archs", terminal_executable).split()) != {"arm64", "x86_64"}:
@@ -93,6 +93,12 @@ def verify_bundle(app):
     frame = json.loads(capture(terminal_executable, "--dump-grid", "80x24"))
     if frame["version"] != 1 or len(frame["cells"]) != 80 * 24:
         raise ValueError("Terminal executable did not produce the shared cell grid")
+    for alias, target in (("texted", binary), ("texted-tui", terminal_executable)):
+        delivered = binary.with_name(alias)
+        if not delivered.is_symlink() or delivered.resolve() != target.resolve():
+            raise ValueError(f"Missing compatibility executable: {alias}")
+        if capture(delivered, "--version") != capture(target, "--version"):
+            raise ValueError(f"Compatibility executable version differs: {alias}")
     # Fail packaging if a local/Homebrew library accidentally enters the bundle's load commands.
     for executable in (binary, terminal_executable):
         dependencies = capture("otool", "-L", executable)
@@ -112,35 +118,38 @@ def package(output, tag=None):
     validate_tag(version, tag)
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    stem = f"Texted-{version}-macOS-universal"
+    stem = f"Suviy-{version}-macOS-universal"
     paths = [output / f"{stem}{suffix}" for suffix in (".zip", ".dmg", ".json", ".sha256")]
     if any(path.exists() for path in paths):
         raise FileExistsError("Delivery files already exist; use a new output directory")
     env = dict(os.environ, MACOSX_DEPLOYMENT_TARGET=MINIMUM_MACOS)
     for target in TARGETS:
-        run("cargo", "build", "--locked", "--release", "--bin", "texted", "--bin", "texted-tui", "--target", target, env=env)
+        run("cargo", "build", "--locked", "--release", "--bin", "suviy", "--bin", "suviy-tui", "--target", target, env=env)
     with tempfile.TemporaryDirectory(prefix="texted-package-") as directory:
         work = Path(directory)
         staging = work / "delivery"
-        app = staging / "Texted.app"
+        app = staging / "Suviy.app"
         resources = app / "Contents/Resources"
-        executable = app / "Contents/MacOS/texted"
+        executable = app / "Contents/MacOS/suviy"
         resources.mkdir(parents=True)
         executable.parent.mkdir(parents=True)
         # Honor Cargo's target-directory configuration rather than guessing where binaries landed.
         metadata = json.loads(capture("cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"))
         target_dir = Path(metadata["target_directory"])
-        run("lipo", "-create", *(target_dir / target / "release/texted" for target in TARGETS), "-output", executable)
+        run("lipo", "-create", *(target_dir / target / "release/suviy" for target in TARGETS), "-output", executable)
         executable.chmod(0o755)
-        terminal_executable = executable.with_name("texted-tui")
-        run("lipo", "-create", *(target_dir / target / "release/texted-tui" for target in TARGETS), "-output", terminal_executable)
+        terminal_executable = executable.with_name("suviy-tui")
+        run("lipo", "-create", *(target_dir / target / "release/suviy-tui" for target in TARGETS), "-output", terminal_executable)
         terminal_executable.chmod(0o755)
+        executable.with_name("texted").symlink_to("suviy")
+        executable.with_name("texted-tui").symlink_to("suviy-tui")
         with (app / "Contents/Info.plist").open("wb") as target:
             plistlib.dump(bundle_metadata(version), target)
-        build_icon(resources / "Texted.icns", work)
+        build_icon(resources / "Suviy.icns", work)
         manifest = {
-            "name": "Texted", "version": version, "architectures": ["arm64", "x86_64"],
-            "executables": ["texted", "texted-tui"],
+            "name": "Suviy", "version": version, "architectures": ["arm64", "x86_64"],
+            "executables": ["suviy", "suviy-tui"],
+            "compatibility_executables": ["texted", "texted-tui"],
             "minimum_macos": MINIMUM_MACOS, "commit": capture("git", "rev-parse", "HEAD"),
             "working_tree_dirty": bool(capture("git", "status", "--porcelain")),
             "rustc": capture("rustc", "--version"), "signature": "ad-hoc",
@@ -156,13 +165,13 @@ def package(output, tag=None):
         verify_bundle(app)
         run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, paths[0])
         (staging / "Applications").symlink_to("/Applications", target_is_directory=True)
-        run("hdiutil", "create", "-volname", "Texted " + version, "-srcfolder", staging,
+        run("hdiutil", "create", "-volname", "Suviy " + version, "-srcfolder", staging,
             "-format", "UDZO", "-ov", paths[1])
         run("hdiutil", "verify", paths[1])
         # Check the ZIP actually delivers the bundle, permissions and icon that were verified above.
         restored = work / "restored"
         run("ditto", "-x", "-k", paths[0], restored)
-        verify_bundle(restored / "Texted.app")
+        verify_bundle(restored / "Suviy.app")
         paths[2].write_text(manifest_text)
     checksums = []
     for path in paths[:3]:

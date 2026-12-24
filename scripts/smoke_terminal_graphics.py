@@ -99,7 +99,7 @@ def smoke(binary, pixel_mouse=True):
             os.write(master, data)
             drain()
         try:
-            wait(lambda: b"]0;source.txt - Texted" in output and uploaded > 0, "graphics startup")
+            wait(lambda: b"]0;source.txt - Suviy" in output and uploaded > 0, "graphics startup")
             assert query_seen and images
             drain()
             count = uploaded
@@ -113,7 +113,7 @@ def smoke(binary, pixel_mouse=True):
             send(b"\x1bOQ")  # F2: Keep
             wait(lambda: settings.exists() and json.loads(settings.read_text())["typography"]["family"] == "ega_8x14", "bitmap font preference")
             assert uploaded > count
-            send(b"\x1b[61;5u")  # Ctrl+= : Texted zoom, terminal cell dimensions unchanged
+            send(b"\x1b[61;5u")  # Ctrl+= : Suviy zoom, terminal cell dimensions unchanged
             wait(lambda: json.loads(settings.read_text())["typography"]["zoom_percent"] == 110, "independent 10% zoom")
             send("\x1b[200~Україна\n\x1b[201~".encode())
             send(b"\x1bOQ")

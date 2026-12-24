@@ -284,11 +284,11 @@ fn resize_notice() -> Result<(), String> {
 }
 pub(crate) fn run(mut arguments: Vec<String>) -> Result<(), String> {
     if arguments.iter().any(|a| a == "--help" || a == "-h") {
-        println!("Texted {}\nUsage: texted-tui [--render=auto|kitty|ansi] [FILE ...]\n       texted --terminal [FILE ...]\n       texted-tui --dump-grid COLSxROWS [FILE ...]\n\nF2 Save · F3 Find · F5 Open · F6 New tab · F7/F8 Tabs · F9 Appearance\nF10 Close tab · Ctrl+Q Quit · Shift+F10 Context menu\nCtrl/Alt/Shift change F-key actions. Mouse and bracketed paste are supported.\n--render=auto|kitty|ansi selects pixel graphics or plain text.\nGraphics mode uses Texted bitmap fonts and scaling; ANSI uses the terminal font.",env!("CARGO_PKG_VERSION"));
+        println!("Suviy {}\nUsage: suviy-tui [--render=auto|kitty|ansi] [FILE ...]\n       suviy --terminal [FILE ...]\n       suviy-tui --dump-grid COLSxROWS [FILE ...]\n\nF2 Save · F3 Find · F5 Open · F6 New tab · F7/F8 Tabs · F9 Appearance\nF10 Close tab · Ctrl+Q Quit · Shift+F10 Context menu\nCtrl/Alt/Shift change F-key actions. Mouse and bracketed paste are supported.\n--render=auto|kitty|ansi selects pixel graphics or plain text.\nGraphics mode uses Suviy bitmap fonts and scaling; ANSI uses the terminal font.",env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if arguments.iter().any(|a| a == "--version" || a == "-V") {
-        println!("Texted {} (terminal)", env!("CARGO_PKG_VERSION"));
+        println!("Suviy {} (terminal)", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let mut mode = Mode::Auto;
@@ -597,6 +597,17 @@ mod tests {
             modifiers: ModifiersState::empty(),
         });
     }
+    fn show_details(app: &mut App) {
+        app.set_modifiers(ModifiersState::CONTROL);
+        let details = Key::Named(NamedKey::F12);
+        app.key(&KeyInput {
+            physical: PhysicalKey::Code(KeyCode::F12),
+            logical: &details,
+            text: None,
+            modifiers: ModifiersState::CONTROL,
+        });
+        app.set_modifiers(ModifiersState::empty());
+    }
     fn settle(app: &mut App) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !app.settled() {
@@ -640,13 +651,13 @@ mod tests {
         });
         app.paste_text("кіт".into());
         let text = wait_for_text(&mut app, "/2");
-        assert!(text.contains("Case") && text.contains("Part"), "{text}");
+        assert!(text.contains("Рег.") && text.contains("Част."), "{text}");
         press(&mut app, NamedKey::F5);
         let text = wait_for_text(&mut app, "/4");
-        assert!(text.contains("NoCs"), "{text}");
+        assert!(text.contains("Б/рег"), "{text}");
         press(&mut app, NamedKey::F6);
         let text = wait_for_text(&mut app, "/3");
-        assert!(text.contains("Word"), "{text}");
+        assert!(text.contains("Слово"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -666,11 +677,11 @@ mod tests {
             modifiers: ModifiersState::SUPER,
         });
         app.paste_text("12".into());
-        wait_for_text(&mut app, "Enter: line 12");
+        wait_for_text(&mut app, "Enter: рядок 12");
         press(&mut app, NamedKey::Enter);
         settle(&mut app);
-        press(&mut app, NamedKey::F12);
-        wait_for_text(&mut app, "Line 12");
+        show_details(&mut app);
+        wait_for_text(&mut app, "Рядок 12");
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -713,16 +724,16 @@ mod tests {
         app.redraw();
         let text = app.rendered_grid().unwrap().text();
         assert!(text.contains("notes.txt *"), "{text}");
-        assert!(text.contains("Untitled *"), "{text}");
+        assert!(text.contains("Без назви *"), "{text}");
         assert!(text.contains("draft"), "{text}");
         press(&mut app, NamedKey::F7);
         settle(&mut app);
-        press(&mut app, NamedKey::F12);
+        show_details(&mut app);
         app.tick();
         app.redraw();
         let text = app.rendered_grid().unwrap().text();
         assert!(text.contains("mine two"), "{text}");
-        assert!(text.contains("Line 2"), "{text}");
+        assert!(text.contains("Рядок 2"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -740,12 +751,12 @@ mod tests {
         std::fs::write(&path, "one\ntwo\nthree, edited elsewhere\nfour\n").unwrap();
         app.focus_gained();
         settle(&mut app);
-        press(&mut app, NamedKey::F12);
+        show_details(&mut app);
         app.tick();
         app.redraw();
         let text = app.rendered_grid().unwrap().text();
         assert!(text.contains("three, edited elsewhere"), "{text}");
-        assert!(text.contains("Line 3"), "{text}");
+        assert!(text.contains("Рядок 3"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -761,19 +772,13 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
-        let details = Key::Named(NamedKey::F12);
-        app.key(&KeyInput {
-            physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
-            logical: &details,
-            text: None,
-            modifiers: ModifiersState::empty(),
-        });
+        show_details(&mut app);
         app.tick();
         app.redraw();
         let text = app.rendered_grid().unwrap().text();
         assert!(text.contains("їжак"), "{text}");
-        assert!(text.contains("Encoding: Windows-1251"), "{text}");
-        assert!(text.contains("Reread as KOI8-U"), "{text}");
+        assert!(text.contains("Кодування: Windows-1251"), "{text}");
+        assert!(text.contains("Перечитати як KOI8-U"), "{text}");
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -845,8 +850,8 @@ mod tests {
         app.redraw();
         let text = app.rendered_grid().unwrap().text();
         assert!(text.contains("Привіт, Ґава!"), "{text}");
-        assert!(text.contains("Untitled"));
-        assert!(text.contains("Save"));
+        assert!(text.contains("Без назви"));
+        assert!(text.contains("Збер."));
         let logical = Key::Named(NamedKey::F2);
         app.key(&KeyInput {
             physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
@@ -859,7 +864,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         app.redraw();
-        assert!(app.rendered_grid().unwrap().text().contains("Save file"));
+        assert!(app
+            .rendered_grid()
+            .unwrap()
+            .text()
+            .contains("Зберегти файл"));
         let escape = Key::Named(NamedKey::Escape);
         app.key(&KeyInput {
             physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
@@ -869,6 +878,10 @@ mod tests {
         });
         app.tick();
         app.redraw();
-        assert!(!app.rendered_grid().unwrap().text().contains("Save file"));
+        assert!(!app
+            .rendered_grid()
+            .unwrap()
+            .text()
+            .contains("Зберегти файл"));
     }
 }

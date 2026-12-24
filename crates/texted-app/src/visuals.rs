@@ -29,13 +29,13 @@ impl Separation {
     /// ditherGL's PIXEL_SEPARATION_MODES.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Off => "Off",
-            Self::LcdGrid => "LCD Grid",
-            Self::CrtDots => "CRT Dots",
-            Self::RetroSquare => "Retro Square",
-            Self::TetrisMatrix => "Tetris Matrix",
-            Self::LedMatrix => "LED Matrix",
-            Self::GameboyMatrix => "Gameboy Matrix",
+            Self::Off => "Вимк.",
+            Self::LcdGrid => "Сітка LCD",
+            Self::CrtDots => "Точки ЕПТ",
+            Self::RetroSquare => "Ретроквадрат",
+            Self::TetrisMatrix => "Матриця Tetris",
+            Self::LedMatrix => "Матриця LED",
+            Self::GameboyMatrix => "Матриця Game Boy",
         }
     }
     /// The shader's mode number, ditherGL's `u_pixel_separation_mode`.
@@ -55,8 +55,8 @@ impl MatrixBackground {
     pub const ALL: [Self; 2] = [Self::Black, Self::Theme];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Black => "Black",
-            Self::Theme => "Theme",
+            Self::Black => "Чорний",
+            Self::Theme => "Тема",
         }
     }
 }
@@ -380,45 +380,45 @@ impl Effect {
     ];
     pub fn title(self) -> &'static str {
         match self {
-            Self::Brightness => "Brightness",
-            Self::Curvature => "Curvature",
-            Self::ChromaticAberration => "Aberration",
-            Self::Afterglow => "Afterglow",
-            Self::Scanlines => "Scanlines",
-            Self::PixelGrid => "Pixel grid",
-            Self::Jitter => "Signal jitter",
-            Self::AntennaHum => "Antenna hum",
-            Self::Noise => "Noise snow",
-            Self::Flicker => "Flicker",
-            Self::Vignette => "Vignette",
-            Self::Bloom => "Bloom",
-            Self::Separation => "Separation",
-            Self::SeparationStrength => "Sep. strength",
-            Self::MatrixSpacing => "Matrix spacing",
-            Self::InnerSquare => "Inner square",
-            Self::MatrixBackground => "Matrix gap",
+            Self::Brightness => "Яскравість",
+            Self::Curvature => "Кривина",
+            Self::ChromaticAberration => "Аберація",
+            Self::Afterglow => "Післясвітіння",
+            Self::Scanlines => "Розгортка",
+            Self::PixelGrid => "Пікс. сітка",
+            Self::Jitter => "Тремт. сигналу",
+            Self::AntennaHum => "Гул антени",
+            Self::Noise => "Сніговий шум",
+            Self::Flicker => "Мерехт.",
+            Self::Vignette => "Віньєтка",
+            Self::Bloom => "Сяйво",
+            Self::Separation => "Розділення",
+            Self::SeparationStrength => "Сила поділу",
+            Self::MatrixSpacing => "Крок матриці",
+            Self::InnerSquare => "Внутр. квадрат",
+            Self::MatrixBackground => "Крок матриці",
         }
     }
     /// Titles for compact screens, seven cells at most.
     pub fn short(self) -> &'static str {
         match self {
-            Self::Brightness => "Bright",
-            Self::Curvature => "Curve",
-            Self::ChromaticAberration => "Aberr",
-            Self::Afterglow => "Glow",
-            Self::Scanlines => "Scan",
-            Self::PixelGrid => "Grid",
-            Self::Jitter => "Jitter",
-            Self::AntennaHum => "Hum",
-            Self::Noise => "Snow",
-            Self::Flicker => "Flicker",
-            Self::Vignette => "Vignet",
-            Self::Bloom => "Bloom",
-            Self::Separation => "Sep",
-            Self::SeparationStrength => "Sep str",
-            Self::MatrixSpacing => "Spacing",
-            Self::InnerSquare => "Inner",
-            Self::MatrixBackground => "Gap",
+            Self::Brightness => "Яскрав.",
+            Self::Curvature => "Кривина",
+            Self::ChromaticAberration => "Аберац.",
+            Self::Afterglow => "Світін.",
+            Self::Scanlines => "Розгор.",
+            Self::PixelGrid => "Сітка",
+            Self::Jitter => "Тремт.",
+            Self::AntennaHum => "Гул",
+            Self::Noise => "Сніг",
+            Self::Flicker => "Мерехт.",
+            Self::Vignette => "Віньєт.",
+            Self::Bloom => "Сяйво",
+            Self::Separation => "Поділ",
+            Self::SeparationStrength => "Сила",
+            Self::MatrixSpacing => "Інтерв.",
+            Self::InnerSquare => "Всеред.",
+            Self::MatrixBackground => "Проміж.",
         }
     }
     /// Low, high and step: Pixel SSH's 0..1 in twentieths, ditherGL's ranges, the wallpaper's
@@ -513,7 +513,7 @@ impl Effect {
                 self.set(&mut e, value);
                 e.matrix_background.name().into()
             }
-            Self::InnerSquare if value <= 0.0 => "Off".into(),
+            Self::InnerSquare if value <= 0.0 => "Вимк.".into(),
             Self::MatrixSpacing => format!("{value:.3}"),
             _ => format!("{value:.2}"),
         }
@@ -664,9 +664,9 @@ impl Look {
         match self {
             Self::PixelSsh => "Pixel SSH",
             Self::Crt => "CRT",
-            Self::Arcade => "Arcade",
-            Self::Bloom => "Bloom",
-            Self::Glitch => "Glitch",
+            Self::Arcade => "Аркада",
+            Self::Bloom => "Сяйво",
+            Self::Glitch => "Збій",
         }
     }
     /// Scanlines, grid, aberration, afterglow, curvature and jitter from pixel-ssh's view crate.
@@ -704,7 +704,7 @@ impl Preset {
         }
     }
 }
-/// How panels are framed: Texted's thin lines, or ShaderWallpaper's single or double tiles.
+/// How panels are framed: Suviy's thin lines, or ShaderWallpaper's single or double tiles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Border {
@@ -717,9 +717,9 @@ impl Border {
     pub const ALL: [Self; 3] = [Self::Lines, Self::Single, Self::Double];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Lines => "Lines",
-            Self::Single => "Single ─│",
-            Self::Double => "Double ═║",
+            Self::Lines => "Лінії",
+            Self::Single => "Одинарна ─│",
+            Self::Double => "Подвійна ═║",
         }
     }
 }
@@ -758,9 +758,11 @@ pub enum LaceStyle {
     Sparks,
     /// Flame tongues rising from the stroke.
     Flame,
+    /// Slowly evolving branched high-voltage arcs.
+    Tesla,
 }
 impl LaceStyle {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Lines,
         Self::Vine,
         Self::Leaves,
@@ -774,22 +776,24 @@ impl LaceStyle {
         Self::Roots,
         Self::Sparks,
         Self::Flame,
+        Self::Tesla,
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Lines => "Lines",
-            Self::Vine => "Vine",
-            Self::Leaves => "Leaves",
-            Self::Thorns => "Thorns",
-            Self::Lightning => "Lightning",
-            Self::Stitch => "Stitch",
-            Self::Circuit => "Circuit",
-            Self::Beads => "Beads",
-            Self::Rope => "Rope",
-            Self::Barbed => "Barbed",
-            Self::Roots => "Roots",
-            Self::Sparks => "Sparks",
-            Self::Flame => "Flame",
+            Self::Lines => "Лінії",
+            Self::Vine => "Лоза",
+            Self::Leaves => "Листя",
+            Self::Thorns => "Шипи",
+            Self::Lightning => "Блискавка",
+            Self::Stitch => "Стібок",
+            Self::Circuit => "Схема",
+            Self::Beads => "Намисто",
+            Self::Rope => "Мотузка",
+            Self::Barbed => "Колючки",
+            Self::Roots => "Коріння",
+            Self::Sparks => "Іскри",
+            Self::Flame => "Полум’я",
+            Self::Tesla => "Дуги Тесли",
         }
     }
     /// What the style's size, spacing and detail settings mean, in that order; Lines
@@ -808,64 +812,69 @@ impl LaceStyle {
         match self {
             Self::Lines => [None, None, None],
             Self::Vine => [
-                p("Wave", "Wave", 0.0, 2.0, 0.25, 1.0),
-                p("Wavelength", "Wavelen", 3.0, 10.0, 0.5, 6.0),
-                p("Curls", "Curls", 0.0, 1.0, 0.1, 1.0),
+                p("Хвиля", "Хвиля", 0.0, 2.0, 0.25, 1.0),
+                p("Довжина хвилі", "Хвиля", 3.0, 10.0, 0.5, 6.0),
+                p("Завитки", "Завитки", 0.0, 1.0, 0.1, 1.0),
             ],
             Self::Leaves => [
-                p("Leaf size", "Leaf", 1.5, 4.0, 0.25, 2.75),
-                p("Leaf gap", "Gap", 3.0, 8.0, 0.5, 4.0),
-                p("Stem wave", "Wave", 0.0, 2.0, 0.25, 1.0),
+                p("Розмір листка", "Листок", 1.5, 4.0, 0.25, 2.75),
+                p("Крок листя", "Проміж.", 3.0, 8.0, 0.5, 4.0),
+                p("Хвиля стебла", "Хвиля", 0.0, 2.0, 0.25, 1.0),
             ],
             Self::Thorns => [
-                p("Length", "Length", 1.0, 3.5, 0.25, 2.0),
-                p("Thorn gap", "Gap", 2.0, 6.0, 0.5, 3.0),
-                p("Slant", "Slant", 0.0, 1.0, 0.1, 0.5),
+                p("Довжина", "Довжина", 1.0, 3.5, 0.25, 2.0),
+                p("Крок шипів", "Проміж.", 2.0, 6.0, 0.5, 3.0),
+                p("Нахил", "Нахил", 0.0, 1.0, 0.1, 0.5),
+            ],
+            Self::Tesla => [
+                p("Розмах дуги", "Розмах", 0.5, 3.0, 0.25, 1.5),
+                p("Цикл, сек", "Цикл", 2.0, 8.0, 0.5, 4.0),
+                p("Розгалуження", "Гілки", 0.0, 1.0, 0.1, 0.7),
             ],
             Self::Lightning => [
-                p("Jag", "Jag", 0.5, 2.5, 0.25, 1.25),
-                p("Kink gap", "Kinks", 2.0, 5.0, 0.5, 3.0),
-                p("Forks", "Forks", 0.0, 1.0, 0.1, 1.0),
+                p("Злам", "Злам", 0.5, 2.5, 0.25, 1.25),
+                p("Крок зламів", "Злами", 2.0, 5.0, 0.5, 3.0),
+                p("Розгал.", "Розгал.", 0.0, 1.0, 0.1, 1.0),
             ],
             Self::Stitch => [
-                p("Cross", "Cross", 1.0, 3.0, 0.5, 1.5),
-                p("Stitch gap", "Gap", 2.0, 6.0, 0.5, 3.0),
-                p("Thread", "Thread", 0.0, 1.0, 0.1, 0.5),
+                p("Хрест", "Хрест", 1.0, 3.0, 0.5, 1.5),
+                p("Крок стібків", "Проміж.", 2.0, 6.0, 0.5, 3.0),
+                p("Нитка", "Нитка", 0.0, 1.0, 0.1, 0.5),
             ],
             Self::Circuit => [
-                p("Via", "Via", 0.0, 2.0, 0.5, 1.0),
-                p("Turn", "Turn", 0.2, 0.8, 0.1, 0.5),
-                p("Chamfer", "Chamfer", 0.0, 1.0, 0.1, 0.5),
+                p("Вузол", "Вузол", 0.0, 2.0, 0.5, 1.0),
+                p("Поворот", "Поворот", 0.2, 0.8, 0.1, 0.5),
+                p("Фаска", "Фаска", 0.0, 1.0, 0.1, 0.5),
             ],
             Self::Beads => [
-                p("Bead", "Bead", 0.5, 2.0, 0.25, 1.0),
-                p("Bead gap", "Gap", 2.0, 6.0, 0.5, 3.0),
-                p("Thread", "Thread", 0.0, 1.0, 0.1, 1.0),
+                p("Намист.", "Намист.", 0.5, 2.0, 0.25, 1.0),
+                p("Крок намиста", "Проміж.", 2.0, 6.0, 0.5, 3.0),
+                p("Нитка", "Нитка", 0.0, 1.0, 0.1, 1.0),
             ],
             Self::Rope => [
-                p("Twist", "Twist", 0.5, 2.0, 0.25, 1.0),
-                p("Lay", "Lay", 2.0, 8.0, 0.5, 4.0),
-                p("Braid", "Braid", 0.0, 1.0, 0.1, 0.0),
+                p("Скрутка", "Скрутка", 0.5, 2.0, 0.25, 1.0),
+                p("Виток", "Виток", 2.0, 8.0, 0.5, 4.0),
+                p("Коса", "Коса", 0.0, 1.0, 0.1, 0.0),
             ],
             Self::Barbed => [
-                p("Barb", "Barb", 1.0, 3.0, 0.25, 1.5),
-                p("Barb gap", "Gap", 3.0, 8.0, 0.5, 5.0),
-                p("Twist", "Twist", 0.0, 1.0, 0.25, 0.5),
+                p("Колючка", "Колючка", 1.0, 3.0, 0.25, 1.5),
+                p("Крок колючок", "Проміж.", 3.0, 8.0, 0.5, 5.0),
+                p("Скрутка", "Скрутка", 0.0, 1.0, 0.25, 0.5),
             ],
             Self::Roots => [
-                p("Branch", "Branch", 1.0, 4.0, 0.25, 2.5),
-                p("Branch gap", "Gap", 2.0, 6.0, 0.5, 3.5),
-                p("Forks", "Forks", 0.0, 1.0, 0.1, 0.5),
+                p("Гілки", "Гілки", 1.0, 4.0, 0.25, 2.5),
+                p("Крок гілок", "Проміж.", 2.0, 6.0, 0.5, 3.5),
+                p("Розгал.", "Розгал.", 0.0, 1.0, 0.1, 0.5),
             ],
             Self::Sparks => [
-                p("Star", "Star", 0.5, 2.0, 0.5, 1.0),
-                p("Star gap", "Gap", 3.0, 8.0, 0.5, 4.0),
-                p("Dashes", "Dashes", 0.0, 1.0, 0.1, 0.5),
+                p("Зірка", "Зірка", 0.5, 2.0, 0.5, 1.0),
+                p("Крок зірок", "Проміж.", 3.0, 8.0, 0.5, 4.0),
+                p("Риски", "Риски", 0.0, 1.0, 0.1, 0.5),
             ],
             Self::Flame => [
-                p("Height", "Height", 1.0, 4.0, 0.25, 2.5),
-                p("Tongue gap", "Gap", 1.5, 4.0, 0.5, 2.5),
-                p("Flicker", "Flicker", 0.0, 1.0, 0.1, 0.5),
+                p("Висота", "Висота", 1.0, 4.0, 0.25, 2.5),
+                p("Крок язиків", "Проміж.", 1.5, 4.0, 0.5, 2.5),
+                p("Мерехт.", "Мерехт.", 0.0, 1.0, 0.1, 0.5),
             ],
         }
     }
@@ -940,19 +949,19 @@ impl LaceColour {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Ink => "Ink",
-            Self::Accent => "Accent",
-            Self::Muted => "Muted",
-            Self::Highlight => "Highlight",
-            Self::Leaf => "Leaf",
-            Self::Moss => "Moss",
-            Self::Gold => "Gold",
-            Self::Ember => "Ember",
-            Self::Rose => "Rose",
-            Self::Sky => "Sky",
-            Self::Violet => "Violet",
-            Self::Frost => "Frost",
-            Self::Bark => "Bark",
+            Self::Ink => "Чорнило",
+            Self::Accent => "Акцент",
+            Self::Muted => "Тьмяний",
+            Self::Highlight => "Світлий",
+            Self::Leaf => "Листок",
+            Self::Moss => "Мох",
+            Self::Gold => "Золото",
+            Self::Ember => "Жар",
+            Self::Rose => "Троянда",
+            Self::Sky => "Небо",
+            Self::Violet => "Фіалка",
+            Self::Frost => "Іній",
+            Self::Bark => "Кора",
         }
     }
     pub fn resolve(self, palette: &crate::appearance::Palette) -> u32 {
@@ -1029,6 +1038,121 @@ impl StyleLook {
         }
     }
 }
+/// Continuous traits of a paragraph flourish. The seed samples around these
+/// values; zero variation fixes the complete recipe across document positions.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FlourishSettings {
+    pub reach: f32,
+    pub height: f32,
+    pub bend: f32,
+    pub curl: f32,
+    pub branching: f32,
+    pub spread: f32,
+    pub variation: f32,
+}
+impl Default for FlourishSettings {
+    fn default() -> Self {
+        Self {
+            reach: 2.6,
+            height: 0.7,
+            bend: 0.0,
+            curl: 0.0,
+            branching: 0.4,
+            spread: 0.6,
+            variation: 1.0,
+        }
+    }
+}
+impl FlourishSettings {
+    pub const PARAMS: [StyleParam; 7] = [
+        StyleParam {
+            title: "Довжина (комірки)",
+            short: "Довжина",
+            low: 1.0,
+            high: 3.5,
+            step: 0.1,
+            default: 2.6,
+        },
+        StyleParam {
+            title: "Висота (рядки)",
+            short: "Висота",
+            low: 0.3,
+            high: 0.9,
+            step: 0.05,
+            default: 0.7,
+        },
+        StyleParam {
+            title: "Вигин",
+            short: "Вигин",
+            low: -1.0,
+            high: 1.0,
+            step: 0.1,
+            default: 0.0,
+        },
+        StyleParam {
+            title: "Поворот кінця",
+            short: "Поворот",
+            low: -1.0,
+            high: 1.0,
+            step: 0.1,
+            default: 0.0,
+        },
+        StyleParam {
+            title: "Галуження",
+            short: "Гілки",
+            low: 0.0,
+            high: 1.0,
+            step: 0.1,
+            default: 0.4,
+        },
+        StyleParam {
+            title: "Розліт",
+            short: "Розліт",
+            low: 0.0,
+            high: 1.0,
+            step: 0.1,
+            default: 0.6,
+        },
+        StyleParam {
+            title: "Варіація",
+            short: "Варіац.",
+            low: 0.0,
+            high: 1.0,
+            step: 0.1,
+            default: 1.0,
+        },
+    ];
+    pub fn values(self) -> [f32; 7] {
+        [
+            self.reach,
+            self.height,
+            self.bend,
+            self.curl,
+            self.branching,
+            self.spread,
+            self.variation,
+        ]
+    }
+    pub fn set(&mut self, index: usize, value: f32) {
+        match index {
+            0 => self.reach = value,
+            1 => self.height = value,
+            2 => self.bend = value,
+            3 => self.curl = value,
+            4 => self.branching = value,
+            5 => self.spread = value,
+            6 => self.variation = value,
+            _ => {}
+        }
+    }
+    pub fn normalized(mut self) -> Self {
+        for (i, p) in Self::PARAMS.into_iter().enumerate() {
+            self.set(i, p.clamp(self.values()[i]));
+        }
+        self
+    }
+}
 /// Every lace style's settings; several can be on at once.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1038,6 +1162,7 @@ pub struct LaceStyles {
     pub leaves: StyleLook,
     pub thorns: StyleLook,
     pub lightning: StyleLook,
+    pub tesla: StyleLook,
     pub stitch: StyleLook,
     pub circuit: StyleLook,
     pub beads: StyleLook,
@@ -1054,11 +1179,13 @@ pub struct LaceStyles {
     /// Optional source-bound archive design for paragraph dividers.
     pub archive: crate::lace::archive::Settings,
     pub flourishes: bool,
+    pub flourish: FlourishSettings,
     /// Motion: lightning, sparks and flames change their look four times a second; new
     /// connections on an edited line grow in; typed characters throw sparks.
     pub flicker: bool,
     pub grow: bool,
     pub caret_sparks: bool,
+    pub typing_particles: crate::lace::sparks::Settings,
 }
 impl Default for LaceStyles {
     fn default() -> Self {
@@ -1067,6 +1194,7 @@ impl Default for LaceStyles {
             vine: StyleLook::defaults(LaceStyle::Vine, false, LaceColour::Leaf),
             leaves: StyleLook::defaults(LaceStyle::Leaves, false, LaceColour::Moss),
             thorns: StyleLook::defaults(LaceStyle::Thorns, false, LaceColour::Rose),
+            tesla: StyleLook::defaults(LaceStyle::Tesla, false, LaceColour::Sky),
             lightning: StyleLook::defaults(LaceStyle::Lightning, false, LaceColour::Gold),
             stitch: StyleLook::defaults(LaceStyle::Stitch, false, LaceColour::Ember),
             circuit: StyleLook::defaults(LaceStyle::Circuit, false, LaceColour::Leaf),
@@ -1080,9 +1208,11 @@ impl Default for LaceStyles {
             dividers: false,
             archive: Default::default(),
             flourishes: false,
+            flourish: FlourishSettings::default(),
             flicker: false,
             grow: false,
             caret_sparks: false,
+            typing_particles: Default::default(),
         }
     }
 }
@@ -1094,6 +1224,7 @@ impl LaceStyles {
             LaceStyle::Leaves => &self.leaves,
             LaceStyle::Thorns => &self.thorns,
             LaceStyle::Lightning => &self.lightning,
+            LaceStyle::Tesla => &self.tesla,
             LaceStyle::Stitch => &self.stitch,
             LaceStyle::Circuit => &self.circuit,
             LaceStyle::Beads => &self.beads,
@@ -1111,6 +1242,7 @@ impl LaceStyles {
             LaceStyle::Leaves => &mut self.leaves,
             LaceStyle::Thorns => &mut self.thorns,
             LaceStyle::Lightning => &mut self.lightning,
+            LaceStyle::Tesla => &mut self.tesla,
             LaceStyle::Stitch => &mut self.stitch,
             LaceStyle::Circuit => &mut self.circuit,
             LaceStyle::Beads => &mut self.beads,
@@ -1126,7 +1258,9 @@ impl LaceStyles {
         *Self::default().get(style)
     }
     fn normalized(mut self) -> Self {
+        self.typing_particles = self.typing_particles.normalized();
         self.archive = self.archive.normalized();
+        self.flourish = self.flourish.normalized();
         for style in LaceStyle::ALL {
             let look = self.get_mut(style);
             *look = look.normalized(style);
@@ -1196,6 +1330,55 @@ impl LaceSettings {
         }
     }
 }
+/// Slow procedural backgrounds; independent of the CRT signal and document artwork.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundMode {
+    #[default]
+    Off,
+    Aurora,
+    Water,
+    Mist,
+}
+impl BackgroundMode {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Aurora, Self::Water, Self::Mist];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Вимкнено",
+            Self::Aurora => "Північне сяйво",
+            Self::Water => "Водяні відблиски",
+            Self::Mist => "Туман",
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Background {
+    pub mode: BackgroundMode,
+    pub strength: u8,
+    pub speed: u8,
+}
+impl Default for Background {
+    fn default() -> Self {
+        Self {
+            mode: BackgroundMode::Off,
+            strength: 25,
+            speed: 35,
+        }
+    }
+}
+impl Background {
+    pub fn normalized(self) -> Self {
+        Self {
+            strength: self.strength.min(100),
+            speed: self.speed.min(100),
+            ..self
+        }
+    }
+    pub fn enabled(self) -> bool {
+        self.mode != BackgroundMode::Off && self.strength > 0
+    }
+}
 /// Everything the Visuals page sets; saved in appearance.json.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -1208,6 +1391,7 @@ pub struct Visuals {
     /// A fixed time of day in seconds for every moving effect; `None` follows the clock.
     pub time: Option<u32>,
     pub effects: VisualEffects,
+    pub background: Background,
     /// Chrome shadow: text drawn again behind itself, offset in font pixels (0 to 4).
     pub shadow: bool,
     pub shadow_x: u8,
@@ -1228,6 +1412,7 @@ impl Default for Visuals {
             fps: 12,
             time: None,
             effects: VisualEffects::NEUTRAL,
+            background: Background::default(),
             shadow: false,
             shadow_x: 1,
             shadow_y: 1,
@@ -1267,6 +1452,7 @@ impl Visuals {
             fps: v.fps.clamp(4, 30),
             time: v.time.map(|t| t.min(86_399)),
             effects: v.effects.normalized(),
+            background: v.background.normalized(),
             shadow_x: v.shadow_x.min(4),
             shadow_y: v.shadow_y.min(4),
             corner_inset: v.corner_inset.min(32),
@@ -1293,7 +1479,8 @@ impl Visuals {
     }
     /// Moving effects with a live clock need a new frame at `fps`; a fixed time is still.
     pub fn animated(&self) -> bool {
-        self.time.is_none() && self.effects.animated()
+        self.time.is_none()
+            && (self.effects.animated() || (self.background.enabled() && self.background.speed > 0))
     }
     /// The shader's time: seconds since midnight held at whole frames, or the fixed time.
     pub fn effect_time(&self, seconds_since_midnight: f64) -> f32 {
@@ -1376,19 +1563,19 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Ink",
-                "Accent",
-                "Muted",
-                "Highlight",
-                "Leaf",
-                "Moss",
-                "Gold",
-                "Ember",
-                "Rose",
-                "Sky",
-                "Violet",
-                "Frost",
-                "Bark"
+                "Чорнило",
+                "Акцент",
+                "Тьмяний",
+                "Світлий",
+                "Листок",
+                "Мох",
+                "Золото",
+                "Жар",
+                "Троянда",
+                "Небо",
+                "Фіалка",
+                "Іній",
+                "Кора"
             ]
         );
         assert_eq!(
@@ -1417,7 +1604,8 @@ mod tests {
                 "\"barbed\"",
                 "\"roots\"",
                 "\"sparks\"",
-                "\"flame\""
+                "\"flame\"",
+                "\"tesla\""
             ]
         );
         let vine: LaceSettings =
@@ -1444,23 +1632,23 @@ mod tests {
     #[test]
     fn effect_rows_use_pixel_ssh_dithergl_and_wallpaper_ranges() {
         let rows = [
-            (Effect::Brightness, "Brightness", 0.5, 1.6, 22),
-            (Effect::Curvature, "Curvature", 0.0, 1.0, 20),
-            (Effect::ChromaticAberration, "Aberration", 0.0, 1.0, 20),
-            (Effect::Afterglow, "Afterglow", 0.0, 1.0, 20),
-            (Effect::Scanlines, "Scanlines", 0.0, 1.0, 20),
-            (Effect::PixelGrid, "Pixel grid", 0.0, 1.0, 20),
-            (Effect::Jitter, "Signal jitter", 0.0, 1.0, 20),
-            (Effect::AntennaHum, "Antenna hum", 0.0, 1.0, 20),
-            (Effect::Noise, "Noise snow", 0.0, 1.0, 20),
-            (Effect::Flicker, "Flicker", 0.0, 2.0, 40),
-            (Effect::Vignette, "Vignette", 0.0, 3.0, 60),
-            (Effect::Bloom, "Bloom", 0.0, 2.0, 40),
-            (Effect::Separation, "Separation", 0.0, 6.0, 6),
-            (Effect::SeparationStrength, "Sep. strength", 0.0, 1.0, 20),
-            (Effect::MatrixSpacing, "Matrix spacing", 0.0, 0.5, 20),
-            (Effect::InnerSquare, "Inner square", 0.0, 1.0, 20),
-            (Effect::MatrixBackground, "Matrix gap", 0.0, 1.0, 1),
+            (Effect::Brightness, "Яскравість", 0.5, 1.6, 22),
+            (Effect::Curvature, "Кривина", 0.0, 1.0, 20),
+            (Effect::ChromaticAberration, "Аберація", 0.0, 1.0, 20),
+            (Effect::Afterglow, "Післясвітіння", 0.0, 1.0, 20),
+            (Effect::Scanlines, "Розгортка", 0.0, 1.0, 20),
+            (Effect::PixelGrid, "Пікс. сітка", 0.0, 1.0, 20),
+            (Effect::Jitter, "Тремт. сигналу", 0.0, 1.0, 20),
+            (Effect::AntennaHum, "Гул антени", 0.0, 1.0, 20),
+            (Effect::Noise, "Сніговий шум", 0.0, 1.0, 20),
+            (Effect::Flicker, "Мерехт.", 0.0, 2.0, 40),
+            (Effect::Vignette, "Віньєтка", 0.0, 3.0, 60),
+            (Effect::Bloom, "Сяйво", 0.0, 2.0, 40),
+            (Effect::Separation, "Розділення", 0.0, 6.0, 6),
+            (Effect::SeparationStrength, "Сила поділу", 0.0, 1.0, 20),
+            (Effect::MatrixSpacing, "Крок матриці", 0.0, 0.5, 20),
+            (Effect::InnerSquare, "Внутр. квадрат", 0.0, 1.0, 20),
+            (Effect::MatrixBackground, "Крок матриці", 0.0, 1.0, 1),
         ];
         assert_eq!(Effect::ALL.len(), rows.len());
         for ((effect, title, low, high, steps), listed) in rows.into_iter().zip(Effect::ALL) {
@@ -1481,7 +1669,7 @@ mod tests {
         }
         assert_eq!(Effect::Brightness.label(0.95), "0.95");
         assert_eq!(Effect::MatrixSpacing.label(0.125), "0.125");
-        assert_eq!(Effect::InnerSquare.label(0.0), "Off");
+        assert_eq!(Effect::InnerSquare.label(0.0), "Вимк.");
         assert_eq!(Effect::InnerSquare.label(0.7), "0.70");
         let names: Vec<String> = (0..=6)
             .map(|s| Effect::Separation.label(s as f32))
@@ -1489,16 +1677,16 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Off",
-                "LCD Grid",
-                "CRT Dots",
-                "Retro Square",
-                "Tetris Matrix",
-                "LED Matrix",
-                "Gameboy Matrix"
+                "Вимк.",
+                "Сітка LCD",
+                "Точки ЕПТ",
+                "Ретроквадрат",
+                "Матриця Tetris",
+                "Матриця LED",
+                "Матриця Game Boy"
             ]
         );
-        assert_eq!(Effect::MatrixBackground.label(1.0), "Theme");
+        assert_eq!(Effect::MatrixBackground.label(1.0), "Тема");
         let mut e = VisualEffects::NEUTRAL;
         Effect::Separation.set(&mut e, 6.0);
         Effect::MatrixBackground.set(&mut e, 1.0);
@@ -1531,9 +1719,9 @@ mod tests {
                 [0.25, 0.16, 0.0, 0.15, 0.0, 0.0],
             ),
             (Look::Crt, "CRT", [0.35, 0.20, 0.15, 0.25, 0.20, 0.0]),
-            (Look::Arcade, "Arcade", [0.55, 0.35, 0.45, 0.30, 0.35, 0.15]),
-            (Look::Bloom, "Bloom", [0.65, 0.40, 0.0, 0.75, 0.20, 0.05]),
-            (Look::Glitch, "Glitch", [0.75, 0.50, 0.90, 0.40, 0.40, 0.50]),
+            (Look::Arcade, "Аркада", [0.55, 0.35, 0.45, 0.30, 0.35, 0.15]),
+            (Look::Bloom, "Сяйво", [0.65, 0.40, 0.0, 0.75, 0.20, 0.05]),
+            (Look::Glitch, "Збій", [0.75, 0.50, 0.90, 0.40, 0.40, 0.50]),
         ];
         assert_eq!(Look::ALL.len(), table.len());
         for (look, name, [scan, grid, aberration, glow, curve, jitter]) in table {
@@ -1830,5 +2018,27 @@ mod tests {
             ..VisualEffects::NEUTRAL
         };
         assert_eq!(CrtEffect::Custom.visuals(custom).effects.noise, 0.15);
+    }
+    #[test]
+    fn background_settings_migrate_clamp_and_respect_stopped_clocks() {
+        let mut v: Visuals = serde_json::from_str("{}").unwrap();
+        assert!(!v.background.enabled());
+        v.background = Background {
+            mode: BackgroundMode::Water,
+            strength: 255,
+            speed: 255,
+        };
+        v = v.normalized();
+        assert_eq!((v.background.strength, v.background.speed), (100, 100));
+        assert!(v.animated());
+        assert_eq!(
+            serde_json::from_str::<Visuals>(&serde_json::to_string(&v).unwrap()).unwrap(),
+            v
+        );
+        v.background.speed = 0;
+        assert!(!v.animated());
+        v.background.speed = 50;
+        v.time = Some(123);
+        assert!(!v.animated());
     }
 }

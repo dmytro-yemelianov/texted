@@ -39,10 +39,10 @@ impl SearchUi {
             .stamp()
             .is_none_or(|now| now.field != stamp.field || now.serial != stamp.serial)
         {
-            return Err("Paste skipped: search field changed".into());
+            return Err("Вставлення пропущено: поле пошуку змінилося".into());
         }
         if text.contains(['\n', '\r']) {
-            return Err("Search fields accept a single line".into());
+            return Err("Поле пошуку приймає один рядок".into());
         }
         self.append(&text, snap)
     }
@@ -58,10 +58,7 @@ impl SearchUi {
             texted_app::clipboard::CLIPBOARD_LIMIT
         };
         if field.len().saturating_add(text.len()) > limit {
-            return Err(format!(
-                "Search field exceeds its {} KiB capacity",
-                limit / 1024
-            ));
+            return Err(format!("Поле пошуку перевищує ліміт {} КіБ", limit / 1024));
         }
         field.push_str(text);
         self.serial += 1;

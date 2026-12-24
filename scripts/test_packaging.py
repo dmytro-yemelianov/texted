@@ -27,8 +27,10 @@ class PackagingTests(unittest.TestCase):
     def test_bundle_versions_are_valid_for_prereleases(self):
         info = package_macos.bundle_metadata("0.1.0-preview.1")
         self.assertEqual(info["CFBundleShortVersionString"], "0.1.0")
-        self.assertEqual(info["TextedVersion"], "0.1.0-preview.1")
-        self.assertEqual(info["CFBundleExecutable"], "texted")
+        self.assertEqual(info["SuviyVersion"], "0.1.0-preview.1")
+        self.assertEqual(info["CFBundleExecutable"], "suviy")
+        self.assertEqual(info["CFBundleName"], "Suviy")
+        self.assertEqual(info["CFBundleIdentifier"], "dev.texted.editor")
         self.assertEqual(info["CFBundleDocumentTypes"][0]["LSHandlerRank"], "Alternate")
         self.assertEqual(info["LSMinimumSystemVersion"], package_macos.MINIMUM_MACOS)
         self.assertEqual(plistlib.loads(plistlib.dumps(info)), info)

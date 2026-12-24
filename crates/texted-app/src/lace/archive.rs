@@ -30,8 +30,8 @@ fn mix(a: u32, b: u32, amount: f32) -> u32 {
 impl Colours {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Theme => "Theme",
-            Self::Classic => "Classic",
+            Self::Theme => "Тема",
+            Self::Classic => "Класичні",
         }
     }
     pub fn resolve(self, ink: usize, palette: &Palette) -> u32 {
@@ -68,8 +68,8 @@ pub enum Size {
 impl Size {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Small => "Small",
-            Self::FitRow => "Fit row",
+            Self::Small => "Малий",
+            Self::FitRow => "За рядком",
         }
     }
 }
@@ -86,9 +86,9 @@ impl Arrangement {
     pub const ALL: [Self; 3] = [Self::Repeat, Self::Spaced, Self::Balanced];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Repeat => "Original",
-            Self::Spaced => "Spaced",
-            Self::Balanced => "Balanced",
+            Self::Repeat => "Оригінал",
+            Self::Spaced => "Інтервали",
+            Self::Balanced => "Баланс",
         }
     }
 }
@@ -103,6 +103,8 @@ pub struct Settings {
     pub strength: f32,
     pub arrangement: Arrangement,
     pub variation: u8,
+    /// Select a stable source motif per editor divider, instead of one global motif.
+    pub varied: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -114,10 +116,33 @@ impl Default for Settings {
             strength: 0.65,
             arrangement: Arrangement::Repeat,
             variation: 1,
+            varied: true,
         }
     }
 }
 impl Settings {
+    /// Only document position and the explicit pattern seed choose the motif.
+    /// Text length, viewport clipping, revisions and animation time cannot change it.
+    pub fn for_divider(self, line: usize, seed: u32) -> Self {
+        if !self.varied {
+            return self;
+        }
+        let pack = patterns();
+        let base = pack
+            .iter()
+            .position(|p| p.number == pattern(self.pattern).number)
+            .unwrap();
+        let variant = super::layer::spot_variant(
+            line,
+            0,
+            super::layer::SpotKind::Divider { cells: 40 },
+            seed,
+        ) as usize;
+        Self {
+            pattern: pack[(base + variant % pack.len()) % pack.len()].number,
+            ..self
+        }
+    }
     pub fn normalized(self) -> Self {
         Self {
             pattern: pattern(self.pattern).number,
@@ -150,7 +175,7 @@ impl Pattern {
         self.rows.len()
     }
     pub fn name(&self) -> String {
-        format!("Pattern {:03}", self.number)
+        format!("Візерунок {:03}", self.number)
     }
 }
 pub fn patterns() -> &'static [Pattern] {
@@ -291,6 +316,33 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn divider_motifs_are_varied_repeatable_and_can_be_locked_to_one_pattern() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.varied);
+        let choices: Vec<_> = (1..40)
+            .step_by(2)
+            .map(|line| settings.for_divider(line, 1))
+            .collect();
+        let unique: std::collections::HashSet<_> = choices.iter().map(|s| s.pattern).collect();
+        assert!(
+            unique.len() >= 6,
+            "different dividers should use the source pack"
+        );
+        for (line, chosen) in (1..40).step_by(2).zip(choices) {
+            assert_eq!(chosen, settings.for_divider(line, 1));
+            let fixed = Settings {
+                varied: false,
+                ..settings
+            };
+            assert_eq!(fixed.for_divider(line, 1), fixed);
+            assert!(Cache::default().get(chosen, 240, 16).is_some());
+        }
+        assert_eq!(
+            serde_json::from_str::<Settings>(&serde_json::to_string(&settings).unwrap()).unwrap(),
+            settings
+        );
+    }
     #[test]
     fn pack_is_small_unique_and_retains_its_source_identity() {
         let value: serde_json::Value = serde_json::from_str(DATA).unwrap();

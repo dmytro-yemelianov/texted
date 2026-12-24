@@ -11,6 +11,14 @@ pub enum FileIntent {
 }
 #[derive(Debug, Clone)]
 pub enum Intent {
+    ToggleTypewriter,
+    DiaryStep {
+        forward: bool,
+    },
+    ToggleEditorRender,
+    Diary {
+        browse: bool,
+    },
     Edit(EditorCommand),
     /// Opens the find field as `:line[:column]`; Enter jumps there.
     GoToLine,
@@ -36,6 +44,12 @@ pub enum Intent {
     SearchClose,
     ContextMenu,
     ToggleAppearance,
+    TogglePagePreview,
+    PublicationProject {
+        save_as: bool,
+    },
+    ExportPdf,
+    Print,
     DocumentInfo,
     Zoom(i32),
     ResetFontSize,
@@ -78,6 +92,12 @@ fn is(input: &KeyInput<'_>, code: KeyCode, letter: char) -> bool {
 }
 fn shortcut(input: &KeyInput<'_>) -> Option<Intent> {
     let shift = input.modifiers.shift_key();
+    if shift && is(input, KeyCode::KeyP, 'p') {
+        return Some(Intent::TogglePagePreview);
+    }
+    if is(input, KeyCode::KeyP, 'p') {
+        return Some(Intent::Print);
+    }
     match input.physical {
         PhysicalKey::Code(KeyCode::Comma) => return Some(Intent::ToggleAppearance),
         PhysicalKey::Code(KeyCode::Equal | KeyCode::NumpadAdd) => return Some(Intent::Zoom(1)),
@@ -134,11 +154,11 @@ pub fn function_key(index: usize) -> Option<Intent> {
         4 => Intent::File(FileIntent::Open),
         5 => Intent::File(FileIntent::New),
         6 => Intent::NextTab { forward: false },
-        7 => Intent::NextTab { forward: true },
+        7 => Intent::TogglePagePreview,
         8 => Intent::ToggleAppearance,
         9 => Intent::File(FileIntent::Close),
-        10 => Intent::ToggleWrap,
-        11 => Intent::DocumentInfo,
+        10 => return None, // F11 is Show Desktop on macOS.
+        11 => Intent::Diary { browse: false },
         _ => return None,
     })
 }
@@ -166,6 +186,11 @@ pub fn function_key_for(
     search: SearchContext,
 ) -> Option<Intent> {
     let shift = modifiers.shift_key();
+    if modifiers.control_key() && !modifiers.super_key() && shift && matches!(index, 6 | 7) {
+        return Some(Intent::DiaryStep {
+            forward: index == 7,
+        });
+    }
     if index == 9 && shift {
         return Some(Intent::ContextMenu);
     }
@@ -204,6 +229,10 @@ pub fn function_key_for(
         }
     }
     Some(match index {
+        7 if shift => Intent::NextTab { forward: true },
+        5 if shift => Intent::ToggleTypewriter,
+        6 if shift => Intent::ToggleEditorRender,
+        11 if shift => Intent::Diary { browse: true },
         1 => Intent::File(FileIntent::Save { as_new: shift }),
         2 if search.open || shift => Intent::NextMatch { forward: !shift },
         3 if search.replace => Intent::ReplaceMatch { all: shift },
@@ -271,6 +300,12 @@ pub fn decode(input: &KeyInput<'_>, search: SearchContext) -> Option<Intent> {
         || (shift && *input.logical == Key::Named(NamedKey::F10))
     {
         return Some(Intent::ContextMenu);
+    }
+    if meta && shift && is(input, KeyCode::KeyT, 't') {
+        return Some(Intent::ToggleTypewriter);
+    }
+    if meta && shift && is(input, KeyCode::KeyE, 'e') {
+        return Some(Intent::Diary { browse: false });
     }
     if meta && shift && is(input, KeyCode::KeyI, 'i') {
         return Some(Intent::DocumentInfo);
@@ -374,6 +409,62 @@ pub fn decode(input: &KeyInput<'_>, search: SearchContext) -> Option<Intent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn print_and_preview_keep_separate_shortcuts() {
+        let logical = Key::Character("з".into());
+        let mut input = KeyInput {
+            physical: PhysicalKey::Code(KeyCode::KeyP),
+            logical: &logical,
+            text: None,
+            modifiers: ModifiersState::SUPER,
+        };
+        assert!(matches!(
+            decode(&input, SearchContext::default()),
+            Some(Intent::Print)
+        ));
+        input.modifiers = ModifiersState::SUPER | ModifiersState::SHIFT;
+        assert!(matches!(
+            decode(&input, SearchContext::default()),
+            Some(Intent::TogglePagePreview)
+        ));
+        assert!(matches!(
+            function_key_for(7, ModifiersState::empty(), SearchContext::default()),
+            Some(Intent::TogglePagePreview)
+        ));
+    }
+    #[test]
+    fn writing_function_keys_preserve_preview_and_modifier_layers() {
+        let context = SearchContext::default();
+        assert!(matches!(
+            function_key_for(5, ModifiersState::SHIFT, context),
+            Some(Intent::ToggleTypewriter)
+        ));
+        assert!(matches!(
+            function_key_for(11, ModifiersState::empty(), context),
+            Some(Intent::Diary { browse: false })
+        ));
+        assert!(function_key_for(10, ModifiersState::empty(), context).is_none());
+        assert!(matches!(
+            function_key_for(11, ModifiersState::SHIFT, context),
+            Some(Intent::Diary { browse: true })
+        ));
+        assert!(matches!(
+            function_key_for(11, ModifiersState::CONTROL, context),
+            Some(Intent::DocumentInfo)
+        ));
+        assert!(matches!(
+            function_key_for(11, ModifiersState::SUPER, context),
+            Some(Intent::ToggleDiagnostics)
+        ));
+        assert!(matches!(
+            function_key_for(11, ModifiersState::ALT, context),
+            Some(Intent::ToggleLineNumbers)
+        ));
+        assert!(matches!(
+            function_key_for(7, ModifiersState::empty(), context),
+            Some(Intent::TogglePagePreview)
+        ));
+    }
     #[test]
     fn function_panel_keys_and_tab_navigation_share_their_intents() {
         for (i, key) in [
@@ -558,5 +649,29 @@ mod tests {
         assert!(
             matches!(decode(&input,SearchContext{open:true,..Default::default()}),Some(Intent::SearchText(s)) if s=="ї")
         );
+    }
+}
+
+#[cfg(test)]
+mod vector_shortcut_tests {
+    use super::*;
+    #[test]
+    fn shift_f7_switches_editor_rendering_without_using_the_system_f11() {
+        let key = Key::Named(NamedKey::F7);
+        let input = KeyInput {
+            physical: PhysicalKey::Code(KeyCode::F7),
+            logical: &key,
+            text: None,
+            modifiers: ModifiersState::SHIFT,
+        };
+        assert!(matches!(
+            decode(&input, SearchContext::default()),
+            Some(Intent::ToggleEditorRender)
+        ));
+        assert!(function_key(10).is_none());
+        assert!(matches!(
+            function_key_for(6, ModifiersState::empty(), SearchContext::default()),
+            Some(Intent::NextTab { forward: false })
+        ));
     }
 }

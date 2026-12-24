@@ -159,6 +159,9 @@ mod tests {
         let snapshot = |text: &str| {
             let content = Rope::from_str(text);
             BufferSnapshot {
+                paragraphs: Default::default(),
+                next_paragraph_id: 1,
+                character_ids: texted_buffer::character_ids::CharacterIds::new(content.len_chars()),
                 total_bytes: content.len_bytes(),
                 total_lines: content.len_lines(),
                 content,

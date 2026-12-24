@@ -1,10 +1,10 @@
 //! A cached fixed-size GPU target and a nearest-texel presentation pass. No CPU framebuffer copies.
 use texted_app::framebuffer::ScreenMapping;
 use texted_app::visuals::MatrixBackground;
-/// Seven vec4s of effect parameters, in presentation.wgsl's `Effects` order.
-const UNIFORM_BYTES: u64 = 112;
+/// Eleven vec4s of effect parameters, in presentation.wgsl's `Effects` order.
+const UNIFORM_BYTES: u64 = 176;
 /// The effect pass parameters for a mapping, as presentation.wgsl reads them.
-fn uniforms(mapping: &ScreenMapping) -> [f32; 28] {
+fn uniforms(mapping: &ScreenMapping) -> [f32; 44] {
     let e = mapping.effects;
     let gap = match e.matrix_background {
         MatrixBackground::Black => [0.0; 3],
@@ -42,6 +42,22 @@ fn uniforms(mapping: &ScreenMapping) -> [f32; 28] {
         mapping.destination.3 as f32,
         0.0,
         0.0,
+        mapping.backdrop.mode as u8 as f32,
+        mapping.backdrop.strength as f32 / 100.0,
+        mapping.backdrop.speed as f32 / 100.0,
+        0.0,
+        ((mapping.background >> 16) & 255) as f32 / 255.0,
+        ((mapping.background >> 8) & 255) as f32 / 255.0,
+        (mapping.background & 255) as f32 / 255.0,
+        0.0,
+        mapping.backdrop_rect[0],
+        mapping.backdrop_rect[1],
+        mapping.backdrop_rect[2],
+        mapping.backdrop_rect[3],
+        mapping.backdrop_exclusion[0],
+        mapping.backdrop_exclusion[1],
+        mapping.backdrop_exclusion[2],
+        mapping.backdrop_exclusion[3],
     ]
 }
 pub(crate) struct PixelPresenter {
@@ -176,7 +192,17 @@ impl PixelPresenter {
     }
     /// Effect amounts, time and pixel size for the next presentation, in presentation.wgsl order.
     pub fn set_effects(&self, queue: &wgpu::Queue, mapping: &ScreenMapping) {
-        queue.write_buffer(&self.effects, 0, bytemuck::cast_slice(&uniforms(mapping)));
+        let mut values = uniforms(mapping);
+        if self.format.is_srgb() {
+            for value in &mut values[32..35] {
+                *value = if *value <= 0.04045 {
+                    *value / 12.92
+                } else {
+                    ((*value + 0.055) / 1.055).powf(2.4)
+                };
+            }
+        }
+        queue.write_buffer(&self.effects, 0, bytemuck::cast_slice(&values));
     }
     pub fn release(&mut self) {
         self.target = None;

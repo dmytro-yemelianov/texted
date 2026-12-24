@@ -61,7 +61,7 @@ def smoke(binary):
             send(b"\x1b[200~" + text.encode() + b"\x1b[201~")
 
         try:
-            wait(lambda: b"]0;first.txt - Texted" in output, "initial file operation completed")
+            wait(lambda: b"]0;first.txt - Suviy" in output, "initial file operation completed")
             drain()
             paste("Ґава їжак\n")
             send(b"\x1bOQ")  # F2: save existing path
@@ -69,17 +69,17 @@ def smoke(binary):
             send(b"\x1b[17~")  # F6: new tab
             paste("Український текст: Її Єє Ґґ")
             send(b"\x1b[21~")  # F10: dirty close
-            wait(lambda: b"Save changes?" in output, "shared save confirmation")
+            wait(lambda: "Зберегти зміни?".encode() in output, "shared save confirmation")
             send(b"\x1b")  # Cancel close, keep the tab
             send(b"\x1bOQ")
-            wait(lambda: b"Save file" in output, "shared Save As dialog")
+            wait(lambda: "Зберегти файл".encode() in output, "shared Save As dialog")
             send(b"\x01")  # Ctrl+A in the shared path editor
             paste(str(saved))
             send(b"\r")
             wait(lambda: saved.exists(), "new file saved")
             assert saved.read_text() == "Український текст: Її Єє Ґґ"
             send(b"\x1b[21;2~")  # Shift+F10: shared context menu
-            wait(lambda: b"Document details" in output, "shared context menu")
+            wait(lambda: "Відомості про документ".encode() in output, "shared context menu")
             send(b"\x1b")
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 35, 120, 0, 0))
             os.kill(child.pid, signal.SIGWINCH)

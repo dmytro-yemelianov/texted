@@ -15,6 +15,7 @@ enum DragAnchor {
     Line(usize),
 }
 pub struct EditorModel {
+    visual_navigation: Option<crate::editor_typography::VisualNavigation>,
     pub buffer: TextBuffer,
     pub selection: SelectionState,
     drag: DragAnchor,
@@ -22,6 +23,7 @@ pub struct EditorModel {
 impl EditorModel {
     pub fn new(content: ropey::Rope) -> Self {
         Self {
+            visual_navigation: None,
             buffer: TextBuffer::from_rope(content),
             selection: SelectionState::default(),
             drag: DragAnchor::Character,
@@ -29,7 +31,7 @@ impl EditorModel {
     }
     pub fn from_snapshot(snapshot: &BufferSnapshot, selection: SelectionState) -> Self {
         let mut result = Self::new(snapshot.content.clone());
-        result.buffer.set_cursor_offset(snapshot.cursor_offset);
+        result.buffer = TextBuffer::from_snapshot(snapshot);
         result.selection = selection;
         result
     }
@@ -76,6 +78,11 @@ impl EditorModel {
         if cancelled() {
             return Err("Operation cancelled".into());
         }
+        if !matches!(command, EditorCommand::MoveVisual { .. }) {
+            if let Some(nav) = &mut self.visual_navigation {
+                nav.reset_goal();
+            }
+        }
         match command {
             EditorCommand::Insert(text) => self.insert(&text, cancelled, progress)?,
             EditorCommand::Delete { backward, unit } => {
@@ -86,6 +93,52 @@ impl EditorModel {
                 extend,
                 block,
             } => self.move_cursor(motion, extend, block),
+            EditorCommand::MoveVisual {
+                motion,
+                extend,
+                config,
+                typography,
+            } => {
+                let nav = self.visual_navigation.get_or_insert_with(|| {
+                    crate::editor_typography::VisualNavigation::new(typography)
+                });
+                let snap = self.buffer.create_snapshot();
+                let (line, col) = nav.target(&snap, config, typography, motion);
+                if extend {
+                    if self.selection.mode != SelectionMode::Stream {
+                        self.selection = self.current_caret();
+                        self.selection.mode = SelectionMode::Stream;
+                    }
+                } else {
+                    self.selection.mode = SelectionMode::None;
+                }
+                self.buffer
+                    .set_cursor_offset(snap.line_col_to_offset(line, col));
+                if extend {
+                    self.selection.extend(line, col);
+                }
+            }
+            EditorCommand::SelectLiteral { query } => {
+                if query.is_empty() || query.chars().count() > 256 {
+                    return Err("Invalid diary search query".into());
+                }
+                let snap = self.buffer.create_snapshot();
+                let (a, b) = crate::journal::find_range(&snap.content.to_string(), &query)
+                    .ok_or("The diary match is no longer in this document")?;
+                if cancelled() {
+                    return Err("Operation cancelled".into());
+                }
+                let (sl, sc) = snap.offset_to_line_col(a);
+                let (el, ec) = snap.offset_to_line_col(b);
+                self.selection = SelectionState {
+                    mode: SelectionMode::Stream,
+                    anchor_line: sl,
+                    anchor_col: sc,
+                    active_line: el,
+                    active_col: ec,
+                };
+                self.buffer.set_cursor_offset(b);
+            }
             EditorCommand::SelectAll => {
                 let snap = self.buffer.create_snapshot();
                 let (l, c) = snap.offset_to_line_col(snap.total_bytes);
@@ -827,5 +880,26 @@ two",
         })
         .unwrap();
         assert_eq!(e.buffer.cursor_offset(), 0);
+    }
+    #[test]
+    fn diary_search_resolves_against_unsaved_text_without_editing_it() {
+        let text = "Нова незбережена передмова.\nİ ҐАНОК і обрій";
+        let mut model = EditorModel::new(ropey::Rope::from_str(text));
+        model
+            .apply(EditorCommand::SelectLiteral {
+                query: "ґанок".into(),
+            })
+            .unwrap();
+        let snap = model.buffer.create_snapshot();
+        let (a, b) = model.selection.offsets(&snap);
+        assert_eq!(&text[a..b], "ҐАНОК");
+        assert_eq!(snap.content.to_string(), text);
+        let selected = model.selection;
+        assert!(model
+            .apply(EditorCommand::SelectLiteral {
+                query: "немає".into()
+            })
+            .is_err());
+        assert_eq!(model.selection, selected);
     }
 }

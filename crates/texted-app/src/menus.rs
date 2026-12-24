@@ -6,6 +6,12 @@ use texted_app::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     New,
+    Typewriter,
+    EditorRender,
+    DiaryToday,
+    DiaryBrowse,
+    DiaryPrevious,
+    DiaryNext,
     Open,
     Save,
     SaveAs,
@@ -30,6 +36,11 @@ pub enum MenuCommand {
     Previous,
     Style,
     DocumentInfo,
+    PagePreview,
+    OpenPublicationProject,
+    SavePublicationProjectAs,
+    ExportPdf,
+    Print,
     ZoomIn,
     ZoomOut,
     ResetSize,
@@ -45,6 +56,14 @@ impl MenuCommand {
         use MenuCommand::*;
         match self {
             New => Intent::File(FileIntent::New),
+            Typewriter => Intent::ToggleTypewriter,
+            EditorRender => Intent::ToggleEditorRender,
+            DiaryToday | DiaryBrowse => Intent::Diary {
+                browse: self == DiaryBrowse,
+            },
+            DiaryPrevious | DiaryNext => Intent::DiaryStep {
+                forward: self == DiaryNext,
+            },
             Open => Intent::File(FileIntent::Open),
             Save | SaveAs => Intent::File(FileIntent::Save {
                 as_new: self == SaveAs,
@@ -74,6 +93,11 @@ impl MenuCommand {
             },
             Style => Intent::ToggleAppearance,
             DocumentInfo => Intent::DocumentInfo,
+            PagePreview => Intent::TogglePagePreview,
+            OpenPublicationProject => Intent::PublicationProject { save_as: false },
+            SavePublicationProjectAs => Intent::PublicationProject { save_as: true },
+            ExportPdf => Intent::ExportPdf,
+            Print => Intent::Print,
             ZoomIn | ZoomOut => Intent::Zoom(if self == ZoomIn { 1 } else { -1 }),
             ResetSize => Intent::ResetFontSize,
             Wrap => Intent::ToggleWrap,
@@ -88,8 +112,13 @@ impl MenuCommand {
 }
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct MenuState {
+    pub editor_vector: bool,
     pub editable: bool,
+    pub typewriter: bool,
     pub style_available: bool,
+    pub page_available: bool,
+    pub page_preview: bool,
+    pub publication_busy: bool,
     pub clipboard_available: bool,
     pub selected: bool,
     pub can_undo: bool,
@@ -105,8 +134,23 @@ impl MenuState {
     pub fn enabled(self, command: MenuCommand) -> bool {
         use MenuCommand::*;
         match command {
-            New | Open | Save | SaveAs | Close | Quit | DocumentInfo => true, // FileFlow owns lifecycle barriers.
-            Style | ZoomIn | ZoomOut | ResetSize => self.style_available,
+            New | Open | Save | SaveAs | Close | Quit | DocumentInfo | DiaryToday | DiaryBrowse
+            | DiaryPrevious | DiaryNext | Typewriter => true, // FileFlow owns lifecycle barriers.
+            OpenPublicationProject => self.page_available,
+            SavePublicationProjectAs => self.page_available && self.editable,
+            ExportPdf => {
+                self.page_available
+                    && !self.publication_busy
+                    && (self.editable || self.page_preview)
+            }
+            Print => {
+                self.page_available
+                    && !self.publication_busy
+                    && (self.editable || self.page_preview)
+                    && cfg!(target_os = "macos")
+            }
+            Style | ZoomIn | ZoomOut | ResetSize | EditorRender => self.style_available,
+            PagePreview => self.page_available,
             Undo => self.editable && self.can_undo,
             Redo => self.editable && self.can_redo,
             Cut | Copy => self.editable && self.clipboard_available && self.selected,
@@ -118,6 +162,9 @@ impl MenuState {
     }
     fn checked(self, command: MenuCommand) -> Option<bool> {
         match command {
+            MenuCommand::EditorRender => Some(self.editor_vector),
+            MenuCommand::Typewriter => Some(self.typewriter),
+            MenuCommand::PagePreview => Some(self.page_preview),
             MenuCommand::Wrap => Some(self.wrap),
             MenuCommand::Lines => Some(self.lines),
             MenuCommand::Diagnostics => Some(self.diagnostics),
@@ -153,17 +200,17 @@ mod mac {
         pub fn new(proxy: EventLoopProxy<AppEvent>) -> Result<Self, String> {
             let bar = Menu::new();
             let mut items = Vec::new();
-            let app = Submenu::new("Texted", true);
-            let file = Submenu::new("File", true);
-            let edit = Submenu::new("Edit", true);
-            let search = Submenu::new("Search", true);
-            let view = Submenu::new("View", true);
-            let window = Submenu::new("Window", true);
+            let app = Submenu::new("Suviy", true);
+            let file = Submenu::new("Файл", true);
+            let edit = Submenu::new("Змінити", true);
+            let search = Submenu::new("Пошук", true);
+            let view = Submenu::new("Вигляд", true);
+            let window = Submenu::new("Вікно", true);
             let sep = PredefinedMenuItem::separator;
             app.append(&PredefinedMenuItem::about(
-                Some("About Texted"),
+                Some("Про Сувій"),
                 Some(AboutMetadata {
-                    name: Some("Texted".into()),
+                    name: Some("Suviy".into()),
                     version: Some(env!("CARGO_PKG_VERSION").into()),
                     ..Default::default()
                 }),
@@ -188,126 +235,187 @@ mod mac {
             use MenuCommand::*;
             let cmd = Modifiers::SUPER;
             let shift = cmd | Modifiers::SHIFT;
-            let style = add(&app, Style, "Style…", Some((cmd, Code::Comma)))?;
+            let style = add(&app, Style, "Оформлення…", Some((cmd, Code::Comma)))?;
             app.append_items(&[
                 &sep(),
-                &PredefinedMenuItem::services(None),
+                &PredefinedMenuItem::services(Some("Служби")),
                 &sep(),
-                &PredefinedMenuItem::hide(None),
-                &PredefinedMenuItem::hide_others(None),
-                &PredefinedMenuItem::show_all(None),
+                &PredefinedMenuItem::hide(Some("Сховати Сувій")),
+                &PredefinedMenuItem::hide_others(Some("Сховати інші")),
+                &PredefinedMenuItem::show_all(Some("Показати всі")),
                 &sep(),
             ])
             .map_err(|e| e.to_string())?;
-            add(&app, Quit, "Quit Texted", Some((cmd, Code::KeyQ)))?;
-            add(&file, New, "New", Some((cmd, Code::KeyN)))?;
-            add(&file, Open, "Open…", Some((cmd, Code::KeyO)))?;
+            add(&app, Quit, "Вийти зі Сувою", Some((cmd, Code::KeyQ)))?;
+            add(&file, New, "Новий", Some((cmd, Code::KeyN)))?;
+            add(&file, Open, "Відкрити…", Some((cmd, Code::KeyO)))?;
+            add(
+                &file,
+                DiaryToday,
+                "Сьогоднішній запис",
+                Some((Modifiers::empty(), Code::F12)),
+            )?;
+            add(
+                &file,
+                DiaryBrowse,
+                "Переглянути щоденник…",
+                Some((Modifiers::SHIFT, Code::F12)),
+            )?;
+            add(
+                &file,
+                DiaryPrevious,
+                "Попередній запис",
+                Some((Modifiers::CONTROL | Modifiers::SHIFT, Code::F7)),
+            )?;
+            add(
+                &file,
+                DiaryNext,
+                "Наступний запис",
+                Some((Modifiers::CONTROL | Modifiers::SHIFT, Code::F8)),
+            )?;
             file.append(&sep()).map_err(|e| e.to_string())?;
-            add(&file, Save, "Save", Some((cmd, Code::KeyS)))?;
-            add(&file, SaveAs, "Save As…", Some((shift, Code::KeyS)))?;
+            add(&file, Save, "Зберегти", Some((cmd, Code::KeyS)))?;
+            add(&file, SaveAs, "Зберегти як…", Some((shift, Code::KeyS)))?;
+            add(
+                &file,
+                OpenPublicationProject,
+                "Відкрити проєкт видання…",
+                None,
+            )?;
+            add(
+                &file,
+                SavePublicationProjectAs,
+                "Зберегти проєкт видання як…",
+                None,
+            )?;
+            add(&file, ExportPdf, "Експортувати PDF…", None)?;
+            add(&file, Print, "Друкувати…", Some((cmd, Code::KeyP)))?;
             file.append(&sep()).map_err(|e| e.to_string())?;
-            add(&file, Close, "Close", Some((cmd, Code::KeyW)))?;
-            add(&edit, Undo, "Undo", Some((cmd, Code::KeyZ)))?;
-            add(&edit, Redo, "Redo", Some((shift, Code::KeyZ)))?;
+            add(&file, Close, "Закрити", Some((cmd, Code::KeyW)))?;
+            add(&edit, Undo, "Скасувати", Some((cmd, Code::KeyZ)))?;
+            add(&edit, Redo, "Повторити", Some((shift, Code::KeyZ)))?;
             edit.append(&sep()).map_err(|e| e.to_string())?;
             for (command, label, code) in [
-                (Cut, "Cut", Code::KeyX),
-                (Copy, "Copy", Code::KeyC),
-                (Paste, "Paste", Code::KeyV),
+                (Cut, "Вирізати", Code::KeyX),
+                (Copy, "Копіювати", Code::KeyC),
+                (Paste, "Вставити", Code::KeyV),
             ] {
                 add(&edit, command, label, Some((cmd, code)))?;
             }
-            add(&edit, Delete, "Delete Selection", None)?;
+            add(&edit, Delete, "Видалити виділене", None)?;
             edit.append(&sep()).map_err(|e| e.to_string())?;
-            add(&edit, SelectAll, "Select All", Some((cmd, Code::KeyA)))?;
-            add(&edit, Block, "Column Selection", Some((cmd, Code::KeyB)))?;
+            add(&edit, SelectAll, "Виділити все", Some((cmd, Code::KeyA)))?;
+            add(
+                &edit,
+                Block,
+                "Прямокутне виділення",
+                Some((cmd, Code::KeyB)),
+            )?;
             edit.append(&sep()).map_err(|e| e.to_string())?;
             add(
                 &edit,
                 DuplicateLines,
-                "Duplicate Line",
+                "Дублювати рядок",
                 Some((shift, Code::KeyD)),
             )?;
             let option = cmd | Modifiers::ALT;
             add(
                 &edit,
                 MoveLineUp,
-                "Move Line Up",
+                "Перемістити рядок угору",
                 Some((option, Code::ArrowUp)),
             )?;
             add(
                 &edit,
                 MoveLineDown,
-                "Move Line Down",
+                "Перемістити рядок униз",
                 Some((option, Code::ArrowDown)),
             )?;
-            add(&edit, TrimTrailingSpaces, "Trim Trailing Spaces", None)?;
-            add(&search, Find, "Find…", Some((cmd, Code::KeyF)))?;
-            add(&search, Replace, "Replace…", Some((cmd, Code::KeyR)))?;
-            add(&search, GoToLine, "Go to Line…", Some((cmd, Code::KeyJ)))?;
+            add(&edit, TrimTrailingSpaces, "Прибрати кінцеві пробіли", None)?;
+            add(&search, Find, "Знайти…", Some((cmd, Code::KeyF)))?;
+            add(&search, Replace, "Замінити…", Some((cmd, Code::KeyR)))?;
+            add(
+                &search,
+                GoToLine,
+                "Перейти до рядка…",
+                Some((cmd, Code::KeyJ)),
+            )?;
             search.append(&sep()).map_err(|e| e.to_string())?;
-            add(&search, Next, "Find Next", Some((cmd, Code::KeyG)))?;
+            add(&search, Next, "Знайти наступне", Some((cmd, Code::KeyG)))?;
             add(
                 &search,
                 Previous,
-                "Find Previous",
+                "Знайти попереднє",
                 Some((shift, Code::KeyG)),
             )?;
             // Style also appears in View and at the end of the editor context menu.
             view.append(native(&style)).map_err(|e| e.to_string())?;
             add(
                 &view,
+                EditorRender,
+                "Піксельний / векторний текст",
+                Some((Modifiers::SHIFT, Code::F7)),
+            )?;
+            add(
+                &view,
+                Typewriter,
+                "Друкарська машинка",
+                Some((Modifiers::SHIFT, Code::F6)),
+            )?;
+            add(
+                &view,
+                PagePreview,
+                "Перегляд друку A4",
+                Some((Modifiers::empty(), Code::F8)),
+            )?;
+            add(
+                &view,
                 DocumentInfo,
-                "Document Details…",
+                "Відомості про документ…",
                 Some((shift, Code::KeyI)),
             )?;
-            add(
-                &view,
-                ZoomIn,
-                "Increase Font Size",
-                Some((cmd, Code::Equal)),
-            )?;
-            add(
-                &view,
-                ZoomOut,
-                "Decrease Font Size",
-                Some((cmd, Code::Minus)),
-            )?;
+            add(&view, ZoomIn, "Збільшити шрифт", Some((cmd, Code::Equal)))?;
+            add(&view, ZoomOut, "Зменшити шрифт", Some((cmd, Code::Minus)))?;
             add(
                 &view,
                 ResetSize,
-                "Reset Font Size",
+                "Скинути розмір шрифту",
                 Some((cmd, Code::Digit0)),
             )?;
             view.append(&sep()).map_err(|e| e.to_string())?;
-            add(&view, Wrap, "Word Wrap", Some((Modifiers::ALT, Code::KeyZ)))?;
-            add(&view, Lines, "Line Numbers", Some((cmd, Code::KeyL)))?;
-            add(&view, Diagnostics, "Diagnostics", None)?;
+            add(
+                &view,
+                Wrap,
+                "Перенесення рядків",
+                Some((Modifiers::ALT, Code::KeyZ)),
+            )?;
+            add(&view, Lines, "Номери рядків", Some((cmd, Code::KeyL)))?;
+            add(&view, Diagnostics, "Діагностика", None)?;
             add(
                 &view,
                 Commands,
-                "Function Key Commands",
+                "Панель команд",
                 Some((Modifiers::empty(), Code::F1)),
             )?;
             add(
                 &window,
                 PreviousTab,
-                "Previous Tab",
+                "Попередня вкладка",
                 Some((shift, Code::BracketLeft)),
             )?;
             add(
                 &window,
                 NextTab,
-                "Next Tab",
+                "Наступна вкладка",
                 Some((shift, Code::BracketRight)),
             )?;
             window
                 .append_items(&[
-                    &PredefinedMenuItem::minimize(None),
-                    &PredefinedMenuItem::maximize(Some("Zoom")),
-                    &PredefinedMenuItem::fullscreen(None),
+                    &PredefinedMenuItem::minimize(Some("Згорнути")),
+                    &PredefinedMenuItem::maximize(Some("Масштаб")),
+                    &PredefinedMenuItem::fullscreen(Some("На весь екран")),
                     &sep(),
-                    &PredefinedMenuItem::bring_all_to_front(None),
+                    &PredefinedMenuItem::bring_all_to_front(Some("Усі вікна наперед")),
                 ])
                 .map_err(|e| e.to_string())?;
             bar.append_items(&[&app, &file, &edit, &search, &view, &window])
@@ -371,6 +479,19 @@ impl NativeMenus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn publication_actions_work_in_preview_and_disable_during_export() {
+        let mut state = MenuState {
+            page_available: true,
+            page_preview: true,
+            ..Default::default()
+        };
+        assert!(state.enabled(MenuCommand::ExportPdf));
+        assert_eq!(state.enabled(MenuCommand::Print), cfg!(target_os = "macos"));
+        state.publication_busy = true;
+        assert!(!state.enabled(MenuCommand::ExportPdf));
+        assert!(!state.enabled(MenuCommand::Print));
+    }
     #[test]
     fn unavailable_actions_cannot_mutate_documents_but_lifecycle_keeps_its_barriers() {
         let locked = MenuState::default();

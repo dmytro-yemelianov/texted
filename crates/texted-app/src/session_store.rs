@@ -26,6 +26,12 @@ struct SavedTab {
     line: usize,
     column: usize,
     disk: Option<SavedStamp>,
+    #[serde(default)]
+    publication: crate::publication::Settings,
+    #[serde(default)]
+    paragraphs: Vec<texted_buffer::paragraphs::ParagraphMark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handwriting: Option<texted_buffer::character_ids::SavedCharacterIds>,
 }
 #[derive(Serialize, Deserialize)]
 struct SavedStamp {
@@ -50,6 +56,9 @@ pub(crate) struct TabState {
     pub line: usize,
     pub column: usize,
     pub disk: Option<DiskStamp>,
+    pub publication: crate::publication::Settings,
+    pub paragraphs: Vec<texted_buffer::paragraphs::ParagraphMark>,
+    pub handwriting: Option<(Rope, texted_buffer::character_ids::CharacterIds)>,
 }
 /// A tab read back at start; `draft` names the file that holds its unsaved text.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +71,9 @@ pub(crate) struct RestoredTab {
     pub line: usize,
     pub column: usize,
     pub disk: Option<DiskStamp>,
+    pub publication: crate::publication::Settings,
+    pub paragraphs: Vec<texted_buffer::paragraphs::ParagraphMark>,
+    pub handwriting: Option<Box<texted_buffer::character_ids::SavedCharacterIds>>,
 }
 #[derive(Debug, Default)]
 pub(crate) struct Restored {
@@ -100,7 +112,7 @@ impl SessionStore {
             use std::os::fd::AsRawFd;
             // The lock lasts as long as this file stays open, and ends with the process.
             if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                return Err("another Texted is already keeping the session".into());
+                return Err("another Suviy is already keeping the session".into());
             }
         }
         Ok(Self {
@@ -132,6 +144,9 @@ impl SessionStore {
                     .find(|e| e.name() == tab.encoding)
                     .ok_or_else(|| format!("unknown encoding {}", tab.encoding))?;
                 Ok(RestoredTab {
+                    publication: tab.publication.validated()?,
+                    paragraphs: tab.paragraphs,
+                    handwriting: tab.handwriting.map(Box::new),
                     path: tab.path,
                     draft,
                     encoding,
@@ -190,6 +205,12 @@ impl SessionStore {
                 None => None,
             };
             saved.push(SavedTab {
+                publication: tab.publication,
+                paragraphs: tab.paragraphs.clone(),
+                handwriting: tab
+                    .handwriting
+                    .as_ref()
+                    .map(|(text, ids)| ids.archive(text)),
                 path: tab.path.clone(),
                 draft,
                 encoding: tab.encoding.name().into(),
@@ -229,6 +250,70 @@ mod tests {
     use super::*;
     use std::fs;
     #[test]
+    fn publication_settings_round_trip_migrate_and_validate_before_restoring() {
+        let dir = folder("publication");
+        let store = SessionStore::open(dir.clone()).unwrap();
+        let mut first = tab("first.txt", Some("Їжак"));
+        first.publication.opening = crate::publication::Opening::Illuminated;
+        first.publication.closing_ornament = true;
+        first.publication.margin_mm = 30;
+        first.publication.font_points = 16;
+        first.publication.initial_lines = 4;
+        first.publication.opening_divider = false;
+        first.publication.frame_style = crate::publication::FrameStyle::Botanical;
+        first.publication.initial_art = crate::publication::InitialArt {
+            pattern: crate::publication::InitialPattern::Geometric,
+            palette: crate::publication::InitialPalette::Indigo,
+            seed: 76543,
+            ..Default::default()
+        };
+        first.publication.font = Some(crate::appearance::FontFamily::Spleen);
+        store.save(&[first, tab("second.txt", None)], 0).unwrap();
+        let restored = store.load().unwrap();
+        assert_eq!(
+            restored.tabs[0].publication.opening,
+            crate::publication::Opening::Illuminated
+        );
+        assert!(restored.tabs[0].publication.closing_ornament);
+        assert_eq!(restored.tabs[0].publication.margin_mm, 30);
+        assert_eq!(restored.tabs[0].publication.font_points, 16);
+        assert_eq!(restored.tabs[0].publication.initial_lines, 4);
+        assert!(!restored.tabs[0].publication.opening_divider);
+        assert_eq!(
+            restored.tabs[0].publication.frame_style,
+            crate::publication::FrameStyle::Botanical
+        );
+        assert_eq!(restored.tabs[0].publication.initial_art.seed, 76543);
+        assert_eq!(
+            restored.tabs[0].publication.initial_art.pattern,
+            crate::publication::InitialPattern::Geometric
+        );
+        assert_eq!(
+            restored.tabs[0].publication.font,
+            Some(crate::appearance::FontFamily::Spleen)
+        );
+        assert_eq!(restored.tabs[1].publication, Default::default());
+        let path = dir.join(SESSION);
+        let mut json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        json["tabs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("publication");
+        json["tabs"][1]["publication"]["margin_mm"] = 65535.into();
+        fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let old = store.load().unwrap();
+        assert_eq!(old.tabs[0].publication, Default::default());
+        assert_eq!(old.tabs[1].publication.margin_mm, 36);
+        json["tabs"][1]["publication"]["version"] = 999.into();
+        fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        assert!(store
+            .load()
+            .unwrap_err()
+            .contains("publication settings version 999"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     #[cfg(unix)]
     fn a_duplicate_descriptor_does_not_prolong_session_ownership() {
         let dir = folder("duplicate-lock");
@@ -257,6 +342,35 @@ mod tests {
         names.sort();
         names
     }
+    #[test]
+    fn handwriting_survives_committed_draft_session_and_legacy_manifest() {
+        let dir = folder("handwriting");
+        let store = SessionStore::open(dir.clone()).unwrap();
+        let mut buffer = texted_buffer::TextBuffer::from_string("мама їй".into());
+        buffer.insert(0, "Щ\n");
+        let snapshot = buffer.create_snapshot();
+        let mut state = tab("word.txt", Some(&snapshot.content.to_string()));
+        state.handwriting = Some((snapshot.content.clone(), snapshot.character_ids.clone()));
+        store.save(&[state], 0).unwrap();
+        let restored = store.load().unwrap();
+        let draft =
+            Rope::from_str(&fs::read_to_string(restored.tabs[0].draft.as_ref().unwrap()).unwrap());
+        let saved = restored.tabs[0].handwriting.as_ref().unwrap();
+        assert_eq!(
+            saved.restore(&draft).unwrap().archive(&draft),
+            snapshot.character_ids.archive(&snapshot.content)
+        );
+        let path = dir.join(SESSION);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        json["tabs"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("handwriting");
+        fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        assert!(store.load().unwrap().tabs[0].handwriting.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
     fn tab(path: &str, draft: Option<&str>) -> TabState {
         TabState {
             path: Some(path.into()),
@@ -267,6 +381,9 @@ mod tests {
             line: 0,
             column: 0,
             disk: None,
+            publication: Default::default(),
+            paragraphs: Vec::new(),
+            handwriting: None,
         }
     }
     #[test]

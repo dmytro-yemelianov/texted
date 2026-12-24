@@ -19,7 +19,7 @@ use super::layer::{
     pick, pick_spot, second_cell, spot_variant, variant, Placed, Row, Selector, Settings, Spot,
     SpotKind,
 };
-use super::style::{affinity, divider, flourish, styled, truncate, VARIANTS};
+use super::style::{affinity, divider, flourish, styled, truncate};
 use super::table::{Entry, Need, Relation, Tables};
 use super::vectorize::FaceMetrics;
 use super::{archive, sprite::Sprite};
@@ -91,17 +91,19 @@ pub struct LaceService {
     /// alive so the address stays its own.
     dressed: BoundedCache<DressedKey, (Arc<Entry>, Arc<Sprite>)>,
     /// Empty-space ornaments' sprites by kind, style and look, for `dressed_as` too.
-    spot_sprites: BoundedCache<(SpotKind, LaceStyle, u8), Arc<Sprite>>,
+    spot_sprites: BoundedCache<(SpotKind, LaceStyle, u32), Arc<Sprite>>,
     archive_sprites: archive::Cache,
     /// When each growing connection appeared, and when each recently edited line changed.
     born: HashMap<Place, f64>,
     edited: HashMap<usize, f64>,
+    /// The flourish recipe used by the paragraph sprite cache.
+    flourish_as: Option<crate::visuals::FlourishSettings>,
     /// The face and every style's shape the dressed sprites were made for.
     dressed_as: Option<(FaceKey, [[f32; 3]; LaceStyle::ALL.len()])>,
 }
 
 /// A dressed sprite's entry address, style and look.
-type DressedKey = (usize, LaceStyle, u8);
+type DressedKey = (usize, LaceStyle, u32, Option<usize>);
 
 /// One connection's style and its sprite in that style.
 #[derive(Clone, Debug)]
@@ -251,6 +253,7 @@ impl LaceService {
             born: HashMap::new(),
             edited: HashMap::new(),
             dressed_as: None,
+            flourish_as: None,
         }
     }
 
@@ -420,6 +423,10 @@ impl LaceService {
             self.spot_sprites.clear();
             self.dressed_as = Some((face, shapes));
         }
+        if self.flourish_as != Some(styles.flourish) {
+            self.spot_sprites.clear();
+            self.flourish_as = Some(styles.flourish);
+        }
         let weights: Vec<(LaceStyle, f32)> = LaceStyle::ALL
             .into_iter()
             .filter(|&s| styles.get(s).on)
@@ -434,7 +441,8 @@ impl LaceService {
         };
         let letter = |row: usize, col: usize| cells.get(row)?.get(col).copied();
         let mut here: Vec<(LaceStyle, f32)> = Vec::with_capacity(weights.len());
-        let tick = (clock * FLICKER_HZ).floor().max(0.0) as u64;
+        let hz = if styles.tesla.on { 16. } else { FLICKER_HZ };
+        let tick = (clock * hz).floor().max(0.0) as u64;
         let born = &self.born;
         let grow_len = GROW_STAGE * GROW_SHARES.len() as f64;
         let mut flickering = false;
@@ -476,14 +484,18 @@ impl LaceService {
                         let sprite = p.entry.sprite.clone();
                         return Look { style, sprite };
                     }
-                    let mut look = variant(row.line, doc_col, p.rel, seed);
+                    let stable_look = variant(row.line, doc_col, p.rel, seed);
+                    let mut look = stable_look;
+                    if style == LaceStyle::Tesla {
+                        flickering = true;
+                        look = look.wrapping_add(tick as u32);
+                    }
                     if styles.flicker && flickers(style) {
                         flickering = true;
-                        look = ((u64::from(look) + tick) % u64::from(VARIANTS)) as u8;
+                        look = look.wrapping_add(tick as u32);
                     }
                     // A growing look's key keeps its stage apart from the full look.
-                    let key = look | stage.map_or(0, |s| (s as u8 + 1) << 4);
-                    let at = (Arc::as_ptr(&p.entry) as usize, style, key);
+                    let at = (Arc::as_ptr(&p.entry) as usize, style, look, stage);
                     let sprite = if let Some((_, sprite)) = dressed.get(&at) {
                         sprite.clone()
                     } else {
@@ -499,7 +511,12 @@ impl LaceService {
                             None => px,
                         };
                         let shape = styles.get(style).shape();
-                        let sprite = Arc::new(styled(&px, style, look, shape));
+                        let sprite = Arc::new(if style == LaceStyle::Tesla {
+                            super::style::animated_paths(&px, style, stable_look, shape, clock)
+                                .paint_smooth()
+                        } else {
+                            styled(&px, style, look, shape)
+                        });
                         let bytes = p.entry.retained_bytes() + sprite.retained_bytes();
                         dressed.insert(at, (p.entry.clone(), sprite.clone()), bytes);
                         sprite
@@ -526,7 +543,7 @@ impl LaceService {
                 if let SpotKind::Divider { cells } = spot.kind {
                     if styles.archive.enabled && styles.dividers {
                         let tile = archive_sprites.get(
-                            styles.archive,
+                            styles.archive.for_divider(row.line, seed),
                             cells.saturating_mul(face.cell[0]),
                             face.cell[1],
                         )?;
@@ -556,7 +573,9 @@ impl LaceService {
                         SpotKind::Divider { cells } => {
                             divider(f32::from(cells) * cell[0], cell[1], style, look, shape)
                         }
-                        SpotKind::Flourish => flourish(cell, x_top, style, look, shape),
+                        SpotKind::Flourish => {
+                            flourish(cell, x_top, style, look, shape, styles.flourish)
+                        }
                     });
                     sprites.insert(key, sprite.clone(), sprite.retained_bytes());
                     sprite
@@ -569,7 +588,7 @@ impl LaceService {
             })
             .collect();
         self.shown.styles = Some(*styles);
-        let next_tick = flickering.then(|| (tick + 1) as f64 / FLICKER_HZ);
+        let next_tick = flickering.then(|| (tick + 1) as f64 / hz);
         let next_stage = growing.then_some(clock + GROW_STAGE);
         self.shown.next_motion = match (next_tick, next_stage) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -741,6 +760,181 @@ mod tests {
             let _ = send.send(());
         });
         (service, recv)
+    }
+
+    /// Opt-in CPU profile, not a timing assertion or a hardware input-latency test.
+    /// Includes buffer edits/snapshots, viewport layout, ornament selection and
+    /// editor drawing commands. Pair discovery remains on its normal worker.
+    #[test]
+    #[ignore = "release CPU profile: long document typing, scroll and idle frames"]
+    fn profile_botanical_editor() {
+        use crate::{
+            editor_view::{self, LaceLayer, ViewModel},
+            graphics::{DrawList, FontEngine},
+            search::SearchState,
+            selection::SelectionState,
+        };
+        use texted_buffer::TextBuffer;
+        use texted_layout::{LayoutEngine, ViewportConfig};
+        let paragraph = "Тихий сад. Листя тягнеться до світла, а стежка веде поміж дерев. A quiet page gives each word room to breathe.\n\n";
+        let mut buffer = TextBuffer::from_string(paragraph.repeat(20_000));
+        let snap = buffer.create_snapshot();
+        eprintln!(
+            "document: {} lines, {} bytes; viewport 1280x800; Spleen 8x16, line height 150%",
+            snap.total_lines,
+            snap.content.len_bytes()
+        );
+        let mut font = FontEngine::with_typography(crate::appearance::Typography {
+            family: FontFamily::Spleen,
+            line_spacing: 150,
+            ..Default::default()
+        });
+        let mut ui_font = FontEngine::new(16.0);
+        let glyphs = font.face();
+        let metrics = FaceMetrics::measure(
+            |c| glyphs.glyph(c).map(<[u8]>::to_vec),
+            glyphs.width,
+            glyphs.height,
+        )
+        .unwrap();
+        let face = FaceKey {
+            id: glyphs.id(),
+            cell: [glyphs.width, font.line_height_px as u16],
+            serifs: false,
+        };
+        let (mut service, recv) = service();
+        let mut config = ViewportConfig {
+            width_px: 1280.0,
+            height_px: 800.0,
+            line_height_px: font.line_height_px,
+            char_width_px: font.char_width_px,
+            word_wrap: true,
+            show_line_numbers: false,
+            line_number_gutter_width_px: 0.0,
+            ..Default::default()
+        };
+        let mut styles = LaceStyles {
+            dividers: true,
+            flourishes: true,
+            ..Default::default()
+        };
+        for style in LaceStyle::ALL {
+            styles.get_mut(style).on = matches!(
+                style,
+                LaceStyle::Vine | LaceStyle::Leaves | LaceStyle::Roots
+            );
+        }
+        let selection = SelectionState::default();
+        let search = SearchState::default();
+        let palette = crate::appearance::Palette::default();
+        let mut draws = DrawList::default();
+        let mut connections = 0;
+        for phase in ["warm", "idle", "typing", "scroll"] {
+            let mut times = Vec::new();
+            for frame in 0..if phase == "warm" { 12 } else { 300 } {
+                let started = Instant::now();
+                if phase == "typing" {
+                    // One Unicode character followed by a wrapped reflow near the caret.
+                    buffer.insert(0, "ї");
+                }
+                if phase == "scroll" {
+                    config.top_line = frame * 38;
+                }
+                let snap = buffer.create_snapshot();
+                let layout = LayoutEngine::compute_layout(&snap, &config, None);
+                let rows: Vec<Row<'_>> = layout
+                    .visible_lines
+                    .iter()
+                    .map(|r| Row {
+                        line: r.line_index,
+                        start_col: r.start_col,
+                        text: &r.text,
+                    })
+                    .collect();
+                // This fixture has exactly one blank line between its paragraphs.
+                let spots: Vec<Spot> = rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(row, r)| {
+                        (r.line % 2 == 1).then_some(Spot {
+                            row,
+                            col: 20,
+                            kind: SpotKind::Divider { cells: 24 },
+                        })
+                    })
+                    .collect();
+                let shown = service.place(
+                    face,
+                    glyphs,
+                    metrics,
+                    DocumentKey {
+                        id: 1,
+                        revision: snap.revision,
+                    },
+                    &rows,
+                    &spots,
+                    Settings {
+                        density: 0.6,
+                        spacing: 1,
+                        seed: 1,
+                    },
+                    &styles,
+                    0.0,
+                );
+                connections = connections.max(shown.looks.len());
+                editor_view::paint(
+                    &mut draws,
+                    &mut font,
+                    &mut ui_font,
+                    &ViewModel {
+                        palette: &palette,
+                        snap: &snap,
+                        layout: &layout,
+                        config: &config,
+                        selection: &selection,
+                        search_state: &search,
+                        compact: false,
+                        width: 1280,
+                        height: 800,
+                        text_height: 800,
+                        line_digits: 0,
+                        caret_visible: false,
+                        current_scrollbar: None,
+                        show_perf_hud: false,
+                        gpu_name: "",
+                        frame_start: started,
+                        layout_time: Duration::ZERO,
+                        lace: Some(LaceLayer {
+                            placed: shown.placed,
+                            looks: shown.looks,
+                            extras: shown.extras,
+                            colours: LaceStyle::ALL.map(|s| styles.get(s).colour.resolve(&palette)),
+                            first_row: 0,
+                            strength: 0.75,
+                        }),
+                    },
+                );
+                std::hint::black_box(&draws);
+                times.push(started.elapsed().as_secs_f64() * 1000.0);
+                if phase == "warm" {
+                    let _ = recv.recv_timeout(Duration::from_millis(100));
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "{phase}: p50 {:.3}ms p95 {:.3}ms max {:.3}ms",
+                times[times.len() / 2],
+                times[times.len() * 95 / 100],
+                times[times.len() - 1]
+            );
+        }
+        assert!(
+            connections > 0,
+            "profile must include rendered letter connections"
+        );
+        eprintln!("max visible connections {connections}; retained dressed sprites {} / {} bytes; ornament sprites {} / {} bytes",service.dressed.len(),service.dressed.bytes(),service.spot_sprites.len(),service.spot_sprites.bytes());
+        assert!(service.dressed.bytes() <= 8 * 1024 * 1024);
+        assert!(service.spot_sprites.bytes() <= 4 * 1024 * 1024);
     }
 
     /// Waits for wakes until `done` holds, failing after `limit`.
@@ -1152,6 +1346,60 @@ mod tests {
             .is_empty());
     }
 
+    #[test]
+    fn changing_flourish_traits_rebuilds_cached_paragraph_art() {
+        let (mut s, _) = service();
+        let face = face(FontFamily::Vga);
+        let metrics = FaceMetrics::measure(
+            |ch| face.glyph(ch).map(<[u8]>::to_vec),
+            face.width,
+            face.height,
+        )
+        .unwrap();
+        let rows = [Row {
+            line: 0,
+            start_col: 0,
+            text: "Garden",
+        }];
+        let spots = [Spot {
+            row: 0,
+            col: 0,
+            kind: SpotKind::Flourish,
+        }];
+        let mut styles = LaceStyles {
+            flourishes: true,
+            ..Default::default()
+        };
+        let paint = |s: &mut LaceService, styles: &LaceStyles| {
+            let view = s.place(
+                key(face),
+                face,
+                metrics,
+                DOCUMENT,
+                &rows,
+                &spots,
+                Settings {
+                    density: 0.0,
+                    spacing: 1,
+                    seed: 1,
+                },
+                styles,
+                0.0,
+            );
+            match &view.extras[0].look {
+                ExtraLook::Procedural(look) => look.sprite.clone(),
+                _ => panic!("procedural flourish"),
+            }
+        };
+        let original = paint(&mut s, &styles);
+        assert!(Arc::ptr_eq(&original, &paint(&mut s, &styles)));
+        styles.flourish.reach = 1.0;
+        let changed = paint(&mut s, &styles);
+        assert_ne!(original, changed);
+        assert!(Arc::ptr_eq(&changed, &paint(&mut s, &styles)));
+        styles.flourish = Default::default();
+        assert_eq!(original, paint(&mut s, &styles));
+    }
     #[test]
     fn flicker_changes_lightning_four_times_a_second_and_leaves_vines_alone() {
         let (mut s, recv) = service();

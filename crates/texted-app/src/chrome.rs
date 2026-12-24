@@ -12,6 +12,7 @@ pub(crate) struct Geometry {
     pub compact: bool,
     /// Room above and below the document text, in pixels.
     pub inset: usize,
+    pub toolbar: usize,
 }
 #[derive(Debug, PartialEq)]
 pub(crate) enum Hit {
@@ -71,7 +72,9 @@ pub(crate) fn command(
         });
     }
     let intent = texted_app::input::function_key_for(index, modifiers, context.search)?;
-    if !context.scalable && matches!(intent, I::Zoom(_) | I::ResetFontSize) {
+    if !context.scalable && matches!(intent, I::TogglePagePreview) {
+        Some(I::NextTab { forward: true })
+    } else if !context.scalable && matches!(intent, I::Zoom(_) | I::ResetFontSize) {
         None
     } else {
         Some(intent)
@@ -122,112 +125,148 @@ impl Commands {
                     context.statistics_short.clone()
                 }),
                 I::ToggleWrap if data_layer => {
-                    Some(if context.wrap { "W:on" } else { "W:off" }.into())
+                    Some(if context.wrap { "П:так" } else { "П:ні" }.into())
                 }
                 _ => None,
             };
             let description = match &intent {
-                I::ResetFontSize => format!(
-                    "Reset text scale to 100% (currently {}%)",
-                    context.zoom_percent
-                ),
+                I::ResetFontSize => {
+                    format!("Скинути масштаб до 100% (зараз {}%)", context.zoom_percent)
+                }
                 I::Zoom(delta) => format!(
-                    "{} text scale by 10% (currently {}%)",
-                    if *delta > 0 { "Increase" } else { "Decrease" },
+                    "{} масштаб на 10% (зараз {}%)",
+                    if *delta > 0 {
+                        "Збільшити"
+                    } else {
+                        "Зменшити"
+                    },
                     context.zoom_percent
                 ),
                 I::DocumentInfo => format!(
-                    "{}; line {}, column {}. Open document details",
+                    "{}; рядок {}, стовпець {}. Відомості про документ",
                     context.statistics, context.cursor.0, context.cursor.1
                 ),
-                I::ToggleAppearance => "Fonts, themes, screen and mouse cursors (Cmd+,)".into(),
+                I::ToggleAppearance => "Шрифти, теми, екран і курсори (Cmd+,)".into(),
+                I::TogglePagePreview => "Відкрити або закрити перегляд друку A4 (F8)".into(),
+                I::ToggleEditorRender => {
+                    "Перемкнути піксельний / векторний текст (Shift+F7)".into()
+                }
+                I::ToggleTypewriter => {
+                    "Друкарська машинка: активний рядок по центру (Shift+F6)".into()
+                }
+                I::Diary { browse: false } => "Відкрити сьогоднішній запис у кінці (F12)".into(),
+                I::Diary { browse: true } => "Переглянути записи щоденника (Shift+F12)".into(),
                 I::ToggleWrap => format!(
-                    "Line wrapping is {}. Click to toggle",
-                    if context.wrap { "on" } else { "off" }
+                    "Перенесення рядків: {}. Натисніть, щоб змінити",
+                    if context.wrap {
+                        "увімк."
+                    } else {
+                        "вимк."
+                    }
                 ),
-                I::Find => "Find text (Cmd+F)".into(),
+                I::Find => "Знайти текст (Cmd+F)".into(),
                 I::ToggleIgnoreCase => if context.search.ignore_case {
-                    "Capital letters are ignored. Click to match case"
+                    "Регістр ігнорується. Натисніть, щоб враховувати"
                 } else {
-                    "Capital letters must match. Click to ignore case"
+                    "Регістр враховується. Натисніть, щоб ігнорувати"
                 }
                 .into(),
                 I::ToggleWholeWord => if context.search.whole_word {
-                    "Only whole words match. Click to match inside words too"
+                    "Лише цілі слова. Натисніть для пошуку частин слів"
                 } else {
-                    "Matches inside words count. Click to match whole words only"
+                    "Пошук частин слів. Натисніть для цілих слів"
                 }
                 .into(),
-                I::Replace => "Find and replace text (Cmd+R)".into(),
-                I::File(F::Close) => "Close this tab; ask to save changed text (Cmd+W)".into(),
-                I::File(F::Quit) => "Quit; check all changed tabs (Cmd+Q)".into(),
+                I::Replace => "Знайти й замінити текст (Cmd+R)".into(),
+                I::File(F::Close) => "Закрити вкладку із запитом збереження (Cmd+W)".into(),
+                I::File(F::Quit) => "Вийти з перевіркою змінених вкладок (Cmd+Q)".into(),
                 I::File(F::Save { as_new }) => if *as_new {
-                    "Save this tab as a new file"
+                    "Зберегти вкладку в новий файл"
                 } else {
-                    "Save this tab (Cmd+S)"
+                    "Зберегти вкладку (Cmd+S)"
                 }
                 .into(),
                 I::ToggleCommands => {
-                    "Show or hide the command panel (F1). Hold Ctrl for scale and statistics".into()
+                    "Показати або сховати команди (F1). Ctrl — масштаб і статистика".into()
                 }
                 _ => String::new(),
             };
             let (label, available) = match intent {
-                I::ToggleCommands => ("Keys", true),
-                I::File(F::Save { as_new }) => (if as_new { "As" } else { "Save" }, true),
-                I::File(F::New) => ("New", true),
-                I::File(F::Open) => ("Open", true),
-                I::File(F::Close) => ("Cls", true),
-                I::File(F::Quit) => ("Quit", true),
-                I::Find => ("Find", context.editable),
-                I::Replace => ("Repl", context.editable),
+                I::ToggleCommands => ("Клав.", true),
+                I::File(F::Save { as_new }) => (if as_new { "Як…" } else { "Збер." }, true),
+                I::File(F::New) => ("Новий", true),
+                I::File(F::Open) => ("Відкр", true),
+                I::File(F::Close) => ("Закр.", true),
+                I::File(F::Quit) => ("Вийти", true),
+                I::Find => ("Пошук", context.editable),
+                I::Replace => ("Заміна", context.editable),
                 I::NextMatch { forward } => {
-                    (if forward { "Next" } else { "Prev" }, context.has_query)
+                    (if forward { "Далі" } else { "Назад" }, context.has_query)
                 }
-                I::ReplaceMatch { all } => (if all { "All" } else { "Repl" }, context.has_query),
-                I::NextTab { forward } => {
-                    (if forward { "Next" } else { "Prev" }, context.multiple_tabs)
-                }
-                I::ToggleAppearance => (if context.appearance { "Back" } else { "Look" }, true),
-                I::ToggleWrap => ("Wrp", context.editable),
-                I::DocumentInfo => ("Info", true),
-                I::ToggleLineNumbers => ("Ln", context.editable),
-                I::ToggleDiagnostics => ("Perf", context.editable),
+                I::ReplaceMatch { all } => (if all { "Усе" } else { "Заміна" }, context.has_query),
+                I::NextTab { forward } => (
+                    if forward { "Далі" } else { "Назад" },
+                    context.multiple_tabs,
+                ),
+                I::ToggleAppearance => (
+                    if context.appearance {
+                        "Назад"
+                    } else {
+                        "Вигляд"
+                    },
+                    true,
+                ),
+                I::TogglePagePreview => ("Друк", true),
+                I::ToggleTypewriter => ("Друк.", context.editable),
+                I::ToggleEditorRender => ("Рендер", context.editable),
+                I::DiaryStep { forward } => (
+                    if forward {
+                        "Наст. день"
+                    } else {
+                        "Попер. день"
+                    },
+                    true,
+                ),
+                I::Diary { browse } => (if browse { "Дні" } else { "Щод." }, true),
+                I::ToggleWrap => ("Перен", context.editable),
+                I::DocumentInfo => ("Дані", true),
+                I::ToggleLineNumbers => ("Рядки", context.editable),
+                I::ToggleDiagnostics => ("Швидк.", context.editable),
                 I::Copy { cut } => (
-                    if cut { "Cut" } else { "Copy" },
+                    if cut { "Виріз" } else { "Копія" },
                     context.editable && context.selected,
                 ),
-                I::Paste => ("Paste", context.editable),
-                I::Edit(E::Undo) => ("Undo", context.editable && context.can_undo),
-                I::Edit(E::Redo) => ("Redo", context.editable && context.can_redo),
-                I::Edit(E::SelectAll) => ("All", context.editable),
-                I::Edit(E::ToggleBlock) => ("Block", context.editable),
+                I::Paste => ("Встав", context.editable),
+                I::Edit(E::Undo) => ("Скас.", context.editable && context.can_undo),
+                I::Edit(E::Redo) => ("Повт.", context.editable && context.can_redo),
+                I::Edit(E::SelectAll) => ("Усе", context.editable),
+                I::Edit(E::ToggleBlock) => ("Блок", context.editable),
                 I::Zoom(delta) => (if delta > 0 { "+10%" } else { "-10%" }, true),
                 I::ResetFontSize => ("100%", true),
-                I::SearchClose | I::Cancel => ("Back", true),
+                I::SearchClose | I::Cancel => ("Назад", true),
                 I::ToggleIgnoreCase => (
                     if context.search.ignore_case {
-                        "NoCs"
+                        "Б/рег"
                     } else {
-                        "Case"
+                        "Рег."
                     },
                     true,
                 ),
                 I::ToggleWholeWord => (
                     if context.search.whole_word {
-                        "Word"
+                        "Слово"
                     } else {
-                        "Part"
+                        "Част."
                     },
                     true,
                 ),
-                I::ContextMenu => ("Menu", context.editable),
+                I::ContextMenu => ("Меню", context.editable),
                 I::AcceptDialog => (context.dialog_accept, true),
-                I::CancelDialog => ("Back", true),
-                I::NavigateDialog { forward } => (if forward { "Next" } else { "Prev" }, true),
-                I::AcceptAppearance => ("Keep", true),
-                I::ResetAppearance => ("Rst", true),
-                I::BrowseAppearance { forward } => (if forward { "Next" } else { "Prev" }, true),
+                I::CancelDialog => ("Назад", true),
+                I::NavigateDialog { forward } => (if forward { "Далі" } else { "Назад" }, true),
+                I::AcceptAppearance => ("Прийн", true),
+                I::ResetAppearance => ("Скинути", true),
+                I::BrowseAppearance { forward } => (if forward { "Далі" } else { "Назад" }, true),
                 _ => continue,
             };
             if available {
@@ -281,6 +320,7 @@ impl Geometry {
             columns,
             compact,
             inset: 0,
+            toolbar: 0,
         }
     }
     pub fn command_slot(self, x: f32, y: f32) -> Option<usize> {
@@ -310,13 +350,21 @@ impl Geometry {
         self.inset = inset;
         self
     }
+    pub fn with_diary(mut self, enabled: bool) -> Self {
+        self.toolbar = if enabled {
+            crate::diary_ui::bar_height(self.compact)
+        } else {
+            0
+        };
+        self
+    }
     /// Where the first document row is drawn.
     pub fn document_top(self) -> usize {
-        self.top + self.inset
+        self.top + self.inset + self.toolbar
     }
     pub fn document_height(self) -> usize {
         self.height
-            .saturating_sub(self.top + self.bottom + 2 * self.inset)
+            .saturating_sub(self.top + self.bottom + 2 * self.inset + self.toolbar)
             .max(1)
     }
     pub fn document_point(self, (x, y): (f32, f32)) -> (f32, f32) {
@@ -534,13 +582,13 @@ mod tests {
             Some(I::ToggleWholeWord)
         ));
         let items = Commands::new(&c, M::empty()).items;
-        assert!(items.contains(&(4, "Case".into())), "{items:?}");
-        assert!(items.contains(&(5, "Part".into())), "{items:?}");
+        assert!(items.contains(&(4, "Рег.".into())), "{items:?}");
+        assert!(items.contains(&(5, "Част.".into())), "{items:?}");
         c.search.ignore_case = true;
         c.search.whole_word = true;
         let items = Commands::new(&c, M::empty()).items;
-        assert!(items.contains(&(4, "NoCs".into())), "{items:?}");
-        assert!(items.contains(&(5, "Word".into())), "{items:?}");
+        assert!(items.contains(&(4, "Б/рег".into())), "{items:?}");
+        assert!(items.contains(&(5, "Слово".into())), "{items:?}");
         c.search.open = false;
         assert!(matches!(
             command(4, &c, M::empty()),
@@ -563,21 +611,33 @@ mod tests {
         use winit::keyboard::ModifiersState as M;
         let mut c = context();
         let editor = Commands::new(&c, M::empty());
-        assert!(editor.items.contains(&(2, "Find".into())));
+        assert!(editor.items.contains(&(2, "Пошук".into())));
+        assert!(editor.items.contains(&(7, "Друк".into())));
+        assert!(!editor.items.iter().any(|(key, _)| *key == 10));
+        assert!(editor.items.contains(&(11, "Щод.".into())));
+        let shifted = Commands::new(&c, M::SHIFT);
+        assert!(shifted.items.contains(&(5, "Друк.".into())));
+        assert!(shifted.items.contains(&(11, "Дні".into())));
+        let mut cells = context();
+        cells.scalable = false;
+        assert!(matches!(
+            command(7, &cells, M::empty()),
+            Some(I::NextTab { forward: true })
+        ));
         let geometry = Geometry::new(980, 700, false, true);
         for (key, _) in &editor.items {
             assert_eq!(editor.key_at(geometry, *key), Some(*key));
         }
         c.search.open = true;
         let search = Commands::new(&c, M::empty());
-        assert_eq!(search.items[0], (2, "Next".into()));
+        assert_eq!(search.items[0], (2, "Далі".into()));
         assert!(matches!(
             command(2, &c, M::SHIFT),
             Some(I::NextMatch { forward: false })
         ));
         assert!(Commands::new(&c, M::SHIFT)
             .items
-            .contains(&(1, "As".into())));
+            .contains(&(1, "Як…".into())));
         assert!(matches!(
             command(9, &c, M::SUPER),
             Some(I::File(texted_app::input::FileIntent::Quit))
@@ -586,15 +646,15 @@ mod tests {
         assert!(Commands::new(&c, M::ALT)
             .items
             .iter()
-            .all(|(_, label)| *label != "Copy" && *label != "Cut"));
+            .all(|(_, label)| *label != "Копія" && *label != "Виріз"));
         c.selected = true;
         assert!(Commands::new(&c, M::ALT)
             .items
-            .contains(&(1, "Copy".into())));
+            .contains(&(1, "Копія".into())));
         c.appearance = true;
         let appearance = Commands::new(&c, M::empty());
-        assert!(appearance.items.contains(&(1, "Keep".into())));
-        assert!(!appearance.items.iter().any(|(_, label)| *label == "Save"));
+        assert!(appearance.items.contains(&(1, "Прийн".into())));
+        assert!(!appearance.items.iter().any(|(_, label)| *label == "Збер."));
         assert!(matches!(
             command(2, &c, M::empty()),
             Some(I::BrowseAppearance { forward: false })
@@ -608,7 +668,7 @@ mod tests {
         let commands = Commands::new(&c, M::CONTROL);
         assert!(commands.items.contains(&(8, "120%".into())));
         assert!(commands.items.contains(&(9, "3:9".into())));
-        assert!(commands.items.contains(&(10, "W:on".into())));
+        assert!(commands.items.contains(&(10, "П:так".into())));
         assert!(commands.items.contains(&(11, "42w".into())));
         let narrow = Geometry::new(256, 192, true, true);
         assert_eq!(

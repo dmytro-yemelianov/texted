@@ -21,6 +21,11 @@ struct Effects {
     f: vec4<f32>,
     // viewport width and height in window pixels, unused, unused
     g: vec4<f32>,
+    // Background mode, strength, speed; theme base; editor bounds; excluded settings panel.
+    backdrop: vec4<f32>,
+    paper: vec4<f32>,
+    paper_rect: vec4<f32>,
+    paper_exclusion: vec4<f32>,
 }
 @group(0) @binding(1) var<uniform> fx: Effects;
 struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
@@ -36,7 +41,8 @@ fn texel(size: vec2<u32>, uv: vec2<f32>) -> vec4<f32> {
     return textureLoad(framebuffer,vec2<i32>(at),0);
 }
 fn src(size: vec2<u32>, uv: vec2<f32>) -> vec3<f32> {
-    return texel(size,uv).rgb;
+    let color = texel(size,uv).rgb;
+    return background_color(color, uv);
 }
 // Shared with VisualEffects::signal_offsets; geometry must hash identically on CPU and GPU.
 fn signal_hash(a: u32, b: u32) -> f32 {
@@ -62,10 +68,54 @@ fn falloff(low: f32, high: f32, x: f32) -> f32 {
 fn on_edge(within: vec2<f32>, t: f32) -> f32 {
     return select(0.0,1.0,within.x<t||within.x>1.0-t||within.y<t||within.y>1.0-t);
 }
+fn inside(p: vec2<f32>, r: vec4<f32>) -> bool {
+    return all(p >= r.xy) && all(p < r.xy + r.zw);
+}
+fn soft_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f*f*(3.0-2.0*f);
+    return mix(mix(hash12(i),hash12(i+vec2(1.0,0.0)),u.x),
+        mix(hash12(i+vec2(0.0,1.0)),hash12(i+vec2(1.0)),u.x),u.y);
+}
+fn background_color(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    if fx.backdrop.x < 0.5 || fx.backdrop.y <= 0.0 || !inside(uv, fx.paper_rect)
+        || inside(uv, fx.paper_exclusion) {
+        return color;
+    }
+    // Only untouched paper receives light: text, ornaments, selections and chrome stay stable.
+    if distance(color, fx.paper.rgb) > 0.003 {
+        return color;
+    }
+    let p = uv * vec2(fx.g.x / max(fx.g.y, 1.0), 1.0);
+    let t = fx.f.x * fx.backdrop.z * 0.12;
+    var light = 0.0;
+    var tint = vec3(0.25,0.65,0.62);
+    if fx.backdrop.x < 1.5 {
+        let wave = 0.5 + 0.18*sin(p.x*4.0+t) + 0.07*sin(p.x*9.0-t*0.7);
+        let curtain = exp(-abs(p.y-wave)*8.0);
+        light = curtain*(0.45+0.55*soft_noise(vec2(p.x*7.0+t*0.4,p.y*3.0-t*0.2)));
+        tint = mix(vec3(0.12,0.72,0.56),vec3(0.55,0.30,0.8),0.5+0.5*sin(p.x*2.0+t*0.3));
+    } else if fx.backdrop.x < 2.5 {
+        let q = p*12.0;
+        let a = sin(q.x+sin(q.y+t)+t*0.6);
+        let b = sin(q.y*1.3+sin(q.x-t*0.7)-t*0.5);
+        light = pow(1.0-abs(a*b),8.0)*0.75;
+        tint = vec3(0.22,0.58,0.78);
+    } else {
+        let drift = vec2(t*0.18,-t*0.1);
+        light = soft_noise(p*3.0+drift)*0.6 + soft_noise(p*7.0-drift*0.6)*0.3;
+        tint = vec3(0.52,0.58,0.68);
+    }
+    let amount = light * fx.backdrop.y * 0.28;
+    // Dark paper gains coloured light; light paper takes a restrained ink wash.
+    let wash = select(tint, fx.paper.rgb * (vec3(0.65)+tint*0.2), luma(fx.paper.rgb)>0.5);
+    return mix(color,wash,amount);
+}
 @fragment fn fs_main(in: Vertex) -> @location(0) vec4<f32> {
     let size=textureDimensions(framebuffer);
     if fx.f.z==0.0 {
-        return texel(size,in.uv);
+        return vec4(src(size,in.uv),1.0);
     }
     let brightness=fx.a.x;
     let curvature=fx.a.y;

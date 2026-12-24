@@ -23,10 +23,7 @@ pub(crate) struct ViewModel<'a> {
     pub width: usize,
     pub height: usize,
     pub text_height: usize,
-    pub gutter_w: f32,
     pub line_digits: usize,
-    pub text_start_x: usize,
-    pub show_line_numbers: bool,
     pub caret_visible: bool,
     pub current_scrollbar: Option<Scrollbar>,
     pub show_perf_hud: bool,
@@ -58,12 +55,34 @@ pub(crate) fn paint(
     ui_font: &mut FontEngine,
     model: &ViewModel<'_>,
 ) {
+    paint_with_ornaments(buffer, font_engine, ui_font, model, &[]);
+}
+pub(crate) fn paint_with_ornaments(
+    buffer: &mut DrawList,
+    font_engine: &mut FontEngine,
+    ui_font: &mut FontEngine,
+    model: &ViewModel<'_>,
+    ornaments: &[crate::vector_lace::Paint],
+) -> std::ops::Range<usize> {
     buffer.reset(model.palette.bg);
     paint_gutter(buffer, model);
     paint_search(buffer, model);
     paint_selection(buffer, font_engine, model);
     paint_lace(buffer, font_engine, model);
-    paint_text(buffer, font_engine, model);
+    for item in ornaments {
+        item.draw(
+            buffer,
+            [
+                model.config.text_x(),
+                0.,
+                model.config.width_px - 8.,
+                model.text_height as f32,
+            ],
+        );
+    }
+    let text_start = buffer.draws.len();
+    paint_text(buffer, font_engine, ui_font, model);
+    let text_end = buffer.draws.len();
     paint_caret(buffer, font_engine, model);
     if model.search_state.mode != SearchBarMode::Closed {
         buffer
@@ -74,18 +93,13 @@ pub(crate) fn paint(
     if model.show_perf_hud {
         paint_hud(buffer, ui_font, model);
     }
+    text_start..text_end
 }
 fn paint_gutter(buffer: &mut DrawList, model: &ViewModel<'_>) {
-    let ViewModel {
-        width,
-        height,
-        gutter_w,
-        show_line_numbers,
-        ..
-    } = *model;
+    let ViewModel { width, height, .. } = *model;
     // 4. Render Gutter (Line numbers)
-    if show_line_numbers && gutter_w > 0.0 {
-        let gutter_width_int = gutter_w as usize;
+    if model.config.show_line_numbers && model.config.line_number_gutter_width_px > 0.0 {
+        let gutter_width_int = model.config.line_number_gutter_width_px as usize;
         draw_rect(
             buffer,
             width,
@@ -115,27 +129,97 @@ fn paint_search(buffer: &mut DrawList, model: &ViewModel<'_>) {
         layout,
         config,
         search_state,
-        width,
-        height,
         ..
     } = *model;
     for highlight in search_state.highlights(snap, layout, config).highlights {
         let rect = highlight.rect;
-        draw_rect(
-            buffer,
-            width,
-            height,
-            rect.x.round() as usize,
-            rect.y.round() as usize + 2,
-            rect.width.round() as usize,
-            rect.height as usize,
+        buffer.push_within(
+            [rect.x, rect.y + 2., rect.width, rect.height],
+            [
+                config.text_x(),
+                0.,
+                config.width_px - 8.,
+                model.text_height as f32,
+            ],
             if highlight.active {
                 model.palette.search_active
             } else {
                 model.palette.search_match
             },
+            None,
         );
     }
+}
+
+/// Quiet illuminated ribbon: soft paper wash, rounded ends, hairline rim and gold rail.
+/// Geometry is confined to the existing selection rectangles; hit-testing stays unchanged.
+fn selection_ribbon(buffer: &mut DrawList, rect: [f32; 4], model: &ViewModel<'_>, colour: u32) {
+    let [x, y, w, h] = rect;
+    if w <= 0. || h <= 0. {
+        return;
+    }
+    let clip = [
+        model.config.text_x(),
+        0.,
+        model.config.width_px - 8.,
+        model.text_height as f32,
+    ];
+    let radius = (h * 0.16).clamp(1., 5.).min(w * 0.5);
+    let fill = mix(model.palette.bg, mix(colour, 0xe6bd73, 0.35), 0.62);
+    let edge = mix(colour, model.palette.text, 0.18);
+    let gold = mix(0xe6bd73, model.palette.text, 0.15);
+    // Six horizontal bands approximate a rounded rectangle at both bitmap and vector scales.
+    for band in 0..6 {
+        let v = (band as f32 + 0.5) / 6.;
+        let inset = radius * (1. - (1. - (v * 2. - 1.).powi(2)).sqrt());
+        buffer.push_within(
+            [
+                x + inset,
+                y + band as f32 * h / 6.,
+                (w - 2. * inset).max(0.),
+                h / 6. + 0.1,
+            ],
+            clip,
+            fill,
+            None,
+        );
+    }
+    let stroke = (h / 32.).clamp(0.65, 1.5);
+    for r in [
+        [x + radius, y, w - 2. * radius, stroke],
+        [x, y + radius, stroke, h - 2. * radius],
+        [x + w - stroke, y + radius, stroke, h - 2. * radius],
+    ] {
+        buffer.push_within(r, clip, edge, None);
+    }
+    // A restrained hand-drawn underline: fixed spatial waves, with pressure
+    // easing in and out. No clock or frame randomness can make selection flicker.
+    let length = (w - 2. * radius).max(stroke);
+    let segments = (length / 2.).ceil().clamp(1., 256.) as usize;
+    for i in 0..segments {
+        let at = i as f32 / segments as f32;
+        let dx = at * length;
+        let pressure = 0.6 + 0.7 * (std::f32::consts::PI * at).sin();
+        let wave = ((dx / 19.).sin() * 0.23 + (dx / 7.).sin() * 0.09) * stroke;
+        buffer.push_within(
+            [
+                x + radius + dx,
+                y + h - stroke * 1.8 + wave,
+                length / segments as f32 + 0.15,
+                stroke * pressure,
+            ],
+            clip,
+            gold,
+            None,
+        );
+    }
+    // A bright leading nib makes tiny selections and active initials easy to see.
+    buffer.push_within(
+        [x, y + radius, stroke * 1.5, (h - 2. * radius).max(stroke)],
+        clip,
+        colour,
+        None,
+    );
 }
 
 fn paint_selection(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &ViewModel<'_>) {
@@ -144,10 +228,53 @@ fn paint_selection(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &
         layout,
         config,
         selection,
-        width,
-        height,
         ..
     } = *model;
+    let (sl, sc, el, ec) = if (selection.anchor_line, selection.anchor_col)
+        <= (selection.active_line, selection.active_col)
+    {
+        (
+            selection.anchor_line,
+            selection.anchor_col,
+            selection.active_line,
+            selection.active_col,
+        )
+    } else {
+        (
+            selection.active_line,
+            selection.active_col,
+            selection.anchor_line,
+            selection.anchor_col,
+        )
+    };
+    let mut previous = None;
+    for row in &layout.visible_lines {
+        if previous == Some(row.line_index) {
+            continue;
+        }
+        previous = Some(row.line_index);
+        let (from, to) = if selection.mode == SelectionMode::Block {
+            (
+                selection.anchor_col.min(selection.active_col),
+                selection.anchor_col.max(selection.active_col),
+            )
+        } else {
+            (
+                if row.line_index == sl { sc } else { 0 },
+                if row.line_index == el { ec } else { usize::MAX },
+            )
+        };
+        if row.line_index >= sl && row.line_index <= el {
+            if let Some(rect) = layout.initial_highlight(row.line_index, from, to) {
+                selection_ribbon(
+                    buffer,
+                    [rect.x, rect.y + 2., rect.width, rect.height],
+                    model,
+                    model.palette.selection,
+                );
+            }
+        }
+    }
     // 6. Render Selection Highlights
     if selection.mode == SelectionMode::Block {
         let min_l = selection.anchor_line.min(selection.active_line);
@@ -160,20 +287,29 @@ fn paint_selection(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &
             {
                 if l_idx >= min_l && l_idx <= max_l {
                     let row_y = v_line.y_px as usize;
-                    let Some(rect) = layout.highlight(config, v_line, min_c, max_c) else {
+                    let Some(mut rect) = layout.highlight(config, v_line, min_c, max_c) else {
                         continue;
                     };
+                    if let Some(cap) = v_line.initial.filter(|_| v_line.start_col == 0) {
+                        let left = v_line
+                            .x_for_col(config, cap.col + 1)
+                            .max(rect.x)
+                            .min(rect.x + rect.width);
+                        rect.width -= left - rect.x;
+                        rect.x = left;
+                    }
                     let sel_x = rect.x.round() as usize;
                     let sel_w = rect.width.round() as usize;
 
-                    draw_rect(
+                    selection_ribbon(
                         buffer,
-                        width,
-                        height,
-                        sel_x,
-                        row_y + 2,
-                        sel_w,
-                        font_engine.line_height_px as usize,
+                        [
+                            sel_x as f32,
+                            (row_y + 2) as f32,
+                            sel_w as f32,
+                            font_engine.line_height_px,
+                        ],
+                        model,
                         model.palette.block_selection,
                     );
                 }
@@ -212,20 +348,29 @@ fn paint_selection(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &
                             continue;
                         }
 
-                        let Some(rect) = layout.highlight(config, v_line, from_c, to_c) else {
+                        let Some(mut rect) = layout.highlight(config, v_line, from_c, to_c) else {
                             continue;
                         };
+                        if let Some(cap) = v_line.initial.filter(|_| v_line.start_col == 0) {
+                            let left = v_line
+                                .x_for_col(config, cap.col + 1)
+                                .max(rect.x)
+                                .min(rect.x + rect.width);
+                            rect.width -= left - rect.x;
+                            rect.x = left;
+                        }
                         let sel_x = rect.x.round() as usize;
                         let sel_w = rect.width.round() as usize;
 
-                        draw_rect(
+                        selection_ribbon(
                             buffer,
-                            width,
-                            height,
-                            sel_x,
-                            row_y + 2,
-                            sel_w,
-                            font_engine.line_height_px as usize,
+                            [
+                                sel_x as f32,
+                                (row_y + 2) as f32,
+                                sel_w as f32,
+                                font_engine.line_height_px,
+                            ],
+                            model,
                             model.palette.selection,
                         );
                     }
@@ -235,13 +380,15 @@ fn paint_selection(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &
     }
 }
 
-/// How many of `lines` `paint_text` draws: the leading rows whose whole line height
-/// fits in `text_height`. Lace selects around these rows and draws within them.
+/// Full visible rows, or one clipped row when zoom makes it taller than the viewport.
 pub(crate) fn drawn_rows(lines: &[VisibleLine], line_height: f32, text_height: usize) -> usize {
-    lines
+    let full = lines
         .iter()
-        .take_while(|l| l.y_px as usize + line_height as usize <= text_height)
-        .count()
+        .take_while(|l| l.y_px + line_height <= text_height as f32)
+        .count();
+    full.max(usize::from(
+        text_height > 0 && lines.first().is_some_and(|l| l.y_px < text_height as f32),
+    ))
 }
 
 /// The lace under the text: each placed sprite as a glyph quad on the text's pixel
@@ -281,7 +428,7 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
     // width lands on half pixels round the same way as the text.
     let columns = placed.iter().map(|p| p.col).max().unwrap_or(0) + 1;
     let mut xs = Vec::with_capacity(columns);
-    let mut x = model.text_start_x as f32;
+    let mut x = model.config.text_x();
     for _ in 0..columns {
         xs.push(x.round());
         x += font.char_width_px;
@@ -289,13 +436,13 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
     // Text glyphs sit two pixels below the row's top, as in `paint_text`.
     let top = first.y_px + 2.0;
     let area = [
-        model.text_start_x as f32,
+        model.config.text_x(),
         top,
-        model.width as f32,
+        model.config.width_px,
         top + drawn as f32 * step,
     ];
     for (p, look) in placed.iter().zip(lace.looks) {
-        let (sprite, color) = (&look.sprite, colours[look.style as usize]);
+        let (sprite, mut color) = (&look.sprite, colours[look.style as usize]);
         if sprite.width == 0 || sprite.height == 0 {
             continue;
         }
@@ -309,9 +456,41 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
             continue;
         }
         let glyph = font.sprite_glyph(sprite);
-        let x = xs[p.col] + sprite.origin[0] as f32 * pixel;
+        let row = usize::try_from(at(p.row)).ok().and_then(|i| lines.get(i));
+        if row.is_some_and(|r| r.initial.is_some() && r.start_col == 0) {
+            continue;
+        }
+        let base = row.map_or(model.config.text_x(), |r| {
+            r.x_for_col(model.config, r.start_col)
+        });
+        if !matches!(p.rel, Relation::H | Relation::S(_)) {
+            let below = usize::try_from(at(p.row) + 1)
+                .ok()
+                .and_then(|i| lines.get(i));
+            let below_base = below.map_or(model.config.text_x(), |r| {
+                r.x_for_col(model.config, r.start_col)
+            });
+            if (base - below_base).abs() > 0.5
+                || below.is_some_and(|r| r.initial.is_some() && r.start_col == 0)
+            {
+                continue;
+            }
+        }
+        let x = xs[p.col] + base - model.config.text_x() + sprite.origin[0] as f32 * pixel;
         let y = row_top(p.row) + 2.0 + sprite.origin[1] as f32 * pixel;
         let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
+        if look.style == crate::visuals::LaceStyle::Tesla {
+            let halo = mix(model.palette.bg, color, 0.3);
+            for [dx, dy] in [[-1., 0.], [1., 0.], [0., -1.], [0., 1.]] {
+                buffer.push_within(
+                    [x + dx, y + dy, size[0], size[1]],
+                    area,
+                    halo,
+                    Some(glyph.clone()),
+                );
+            }
+            color = mix(color, model.palette.text, 0.65 * lace.strength);
+        }
         buffer.push_within([x, y, size[0], size[1]], area, color, Some(glyph));
     }
     // Empty-space ornaments: a divider in its blank row, a flourish rising into the one
@@ -325,7 +504,7 @@ fn paint_lace(buffer: &mut DrawList, font: &mut FontEngine, model: &ViewModel<'_
                 return;
             }
             let glyph = font.sprite_glyph(sprite);
-            let x = (model.text_start_x as f32 + e.col as f32 * font.char_width_px).round()
+            let x = (model.config.text_x() + e.col as f32 * font.char_width_px).round()
                 + sprite.origin[0] as f32 * pixel;
             let y = row_top(e.row) + 2.0 + sprite.origin[1] as f32 * pixel;
             let size = [sprite.width as f32 * pixel, sprite.height as f32 * pixel];
@@ -363,15 +542,17 @@ pub(crate) fn mix(from: u32, to: u32, t: f32) -> u32 {
     })
 }
 
-fn paint_text(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &ViewModel<'_>) {
+fn paint_text(
+    buffer: &mut DrawList,
+    font_engine: &mut FontEngine,
+    ui_font: &mut FontEngine,
+    model: &ViewModel<'_>,
+) {
     let ViewModel {
         layout,
         width,
-        height,
         text_height,
         line_digits,
-        text_start_x,
-        show_line_numbers,
         ..
     } = *model;
     // 7. Render visible lines using the selected native bitmap strike.
@@ -380,16 +561,22 @@ fn paint_text(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &ViewM
         font_engine.line_height_px,
         text_height,
     );
+    let mut previous_initial = None;
     for line in &layout.visible_lines[..drawn] {
         let y_int = line.y_px as usize;
 
         // Gutter line number (only on non-continuation rows)
-        if show_line_numbers && !line.is_continuation {
+        if model.config.show_line_numbers && !line.is_continuation {
             let num_str = format!("{:>width$}", line.line_index + 1, width = line_digits);
-            font_engine.draw_string(
+            let number_font = if font_engine.is_vector() {
+                &mut *ui_font
+            } else {
+                &mut *font_engine
+            };
+            number_font.draw_string(
                 buffer,
                 width,
-                height,
+                text_height,
                 10,
                 y_int + 2,
                 &num_str,
@@ -397,20 +584,31 @@ fn paint_text(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &ViewM
             );
         }
 
-        // Text content
-        font_engine.draw_string(
-            buffer,
-            width,
-            height,
-            text_start_x,
-            y_int + 2,
-            &line.text,
-            model.palette.text,
-        );
+        font_engine.draw_document_row(buffer, line, model.config, text_height, model.palette.text);
+        if let Some(cap) = line.initial {
+            if previous_initial != Some(line.line_index) {
+                previous_initial = Some(line.line_index);
+                let smooth = font_engine.is_vector();
+                let art = font_engine.initial_art;
+                font_engine.initials.paint_at(
+                    buffer,
+                    cap,
+                    art,
+                    smooth,
+                    [
+                        model.config.text_x(),
+                        0.0,
+                        model.config.width_px - 8.0,
+                        text_height as f32,
+                    ],
+                    line.line_index,
+                );
+            }
+        }
     }
 }
 
-fn paint_caret(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &ViewModel<'_>) {
+fn paint_caret(buffer: &mut DrawList, _font_engine: &mut FontEngine, model: &ViewModel<'_>) {
     let ViewModel {
         layout,
         width,
@@ -421,27 +619,30 @@ fn paint_caret(buffer: &mut DrawList, font_engine: &mut FontEngine, model: &View
         ..
     } = *model;
     // 8. Render Caret (character-based positioning)
-    if caret_visible && layout.caret_rect.x >= 0.0 {
-        let cx = layout.caret_rect.x.round() as usize;
-        let cy = layout.caret_rect.y as usize + 2;
-
-        if cy + (font_engine.line_height_px as usize) <= text_height {
+    if caret_visible
+        && layout.caret_rect.x >= model.config.text_x()
+        && layout.caret_rect.x < model.config.width_px - 8.0
+    {
+        let r = layout.caret_rect;
+        let y = r.y + 2.0;
+        if y >= 0.0 && y < text_height as f32 {
             buffer
                 .cells
                 .push(texted_app::cell_grid::CellCommand::Cursor {
-                    at: [cx as f32, cy as f32],
+                    at: [r.x.round(), y],
                 });
-            draw_rect(
-                buffer,
-                width,
-                height,
-                cx,
-                cy,
-                2,
-                font_engine.line_height_px as usize,
-                model.palette.caret,
-            );
         }
+        buffer.push_within(
+            [r.x.round(), y, 2.0, r.height],
+            [
+                model.config.text_x(),
+                0.0,
+                model.config.width_px - 8.0,
+                text_height as f32,
+            ],
+            model.palette.caret,
+            None,
+        );
     }
 
     if let Some(bar) = current_scrollbar {
@@ -594,7 +795,7 @@ fn paint_search_bar(buffer: &mut DrawList, font_engine: &mut FontEngine, model: 
         height,
         panel_x + 8,
         input_y + 3,
-        "Find:",
+        "Знайти:",
         model.palette.status_text,
     );
     input_box(
@@ -619,7 +820,7 @@ fn paint_search_bar(buffer: &mut DrawList, font_engine: &mut FontEngine, model: 
         font_engine,
         model,
         (panel_x + PREVIOUS_X, input_y, 52),
-        "< Prev",
+        "< Назад",
         6,
     );
     button(
@@ -627,7 +828,7 @@ fn paint_search_bar(buffer: &mut DrawList, font_engine: &mut FontEngine, model: 
         font_engine,
         model,
         (panel_x + NEXT_X, input_y, 52),
-        "Next >",
+        "Далі >",
         6,
     );
     font_engine.draw_string(
@@ -647,7 +848,7 @@ fn paint_search_bar(buffer: &mut DrawList, font_engine: &mut FontEngine, model: 
             height,
             panel_x + 8,
             y + 3,
-            "Repl:",
+            "Заміна:",
             model.palette.status_text,
         );
         input_box(
@@ -663,10 +864,10 @@ fn paint_search_bar(buffer: &mut DrawList, font_engine: &mut FontEngine, model: 
             font_engine,
             model,
             (panel_x + 245, y, 65),
-            "Replace",
+            "Замінити",
             6,
         );
-        button(buffer, font_engine, model, (panel_x + 320, y, 42), "All", 8);
+        button(buffer, font_engine, model, (panel_x + 320, y, 42), "Усе", 8);
     }
 }
 
@@ -756,7 +957,7 @@ fn paint_compact_search(buffer: &mut DrawList, font: &mut FontEngine, model: &Vi
         model.height,
         g.panel.x + 2,
         10,
-        "Find",
+        "Знайти",
         c.text,
     );
     font.draw_string(
@@ -772,8 +973,8 @@ fn paint_compact_search(buffer: &mut DrawList, font: &mut FontEngine, model: &Vi
         (g.previous, "<"),
         (g.next, ">"),
         (g.close, "X"),
-        (g.one, "One"),
-        (g.all, "All"),
+        (g.one, "Одне"),
+        (g.all, "Усе"),
     ] {
         if r.y == 40 && mode != SearchBarMode::Replace {
             continue;
@@ -806,7 +1007,7 @@ fn paint_compact_search(buffer: &mut DrawList, font: &mut FontEngine, model: &Vi
             model.height,
             g.panel.x + 2,
             43,
-            "Repl",
+            "Заміна",
             c.text,
         );
     }
@@ -1017,6 +1218,174 @@ mod tests {
         }
     }
 
+    #[test]
+    fn zoomed_rows_taller_than_the_window_clip_text_and_caret_to_paper() {
+        use crate::appearance::{EditorRender, VectorTypography};
+        for mode in [EditorRender::Pixel, EditorRender::Vector] {
+            let appearance = Appearance {
+                editor_render: mode,
+                vector_typography: VectorTypography {
+                    size_px: 32,
+                    zoom_percent: 500,
+                    line_spacing: 150,
+                    ..Default::default()
+                },
+                typography: Typography {
+                    zoom_percent: 800,
+                    ..Default::default()
+                },
+                pixel_typography: Typography {
+                    zoom_percent: 800,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut font = FontEngine::with_editor_settings(&appearance);
+            let mut ui = FontEngine::new(16.);
+            let mut viewport = Viewport::new(|| {});
+            viewport.typewriter = true;
+            viewport.input(true);
+            let snapshot =
+                texted_buffer::TextBuffer::from_string("Їжак і довгий щоденниковий запис.".into())
+                    .create_snapshot();
+            let frame = viewport.prepare(&snapshot, &font, 480, 100);
+            assert!(font.line_height_px > frame.text_height as f32);
+            assert_eq!(frame.layout.visible_lines.len(), 1);
+            assert_eq!(
+                drawn_rows(&frame.layout.visible_lines, font.line_height_px, 100),
+                1
+            );
+            let palette = appearance.palette().unwrap();
+            let mut draws = DrawList::default();
+            paint(
+                &mut draws,
+                &mut font,
+                &mut ui,
+                &ViewModel {
+                    palette: &palette,
+                    snap: &snapshot,
+                    layout: &frame.layout,
+                    config: &frame.config,
+                    selection: &SelectionState::default(),
+                    search_state: &SearchState::default(),
+                    compact: false,
+                    width: 480,
+                    height: 132,
+                    text_height: 100,
+                    line_digits: frame.line_digits,
+                    caret_visible: true,
+                    current_scrollbar: None,
+                    show_perf_hud: false,
+                    gpu_name: "",
+                    frame_start: Instant::now(),
+                    layout_time: Duration::ZERO,
+                    lace: None,
+                },
+            );
+            assert!(draws
+                .draws
+                .iter()
+                .any(|d| d.glyph.is_some() && d.color == palette.text));
+            assert!(
+                draws
+                    .draws
+                    .iter()
+                    .filter(|d| d.glyph.is_some() && d.color == palette.text)
+                    .any(|d| d.rect[3] > 20.),
+                "A useful part of the ink must be visible, not just a few pixels at the edge"
+            );
+            assert!(draws
+                .draws
+                .iter()
+                .any(|d| d.glyph.is_none() && d.color == palette.caret));
+            assert!(draws
+                .draws
+                .iter()
+                .all(|d| d.rect[1] >= 0. && d.rect[1] + d.rect[3] <= 100.01));
+            assert_eq!(
+                frame.layout.screen_to_line_col(
+                    &frame.config,
+                    frame.layout.caret_rect.x,
+                    frame.layout.caret_rect.y + 1.
+                ),
+                (0, 0)
+            );
+        }
+    }
+    #[test]
+    fn painted_text_cursor_selection_and_numbers_use_the_same_viewport_origin() {
+        use crate::cell_grid::CellCommand;
+        let mut buffer = texted_buffer::TextBuffer::from_string("ABC\nDEF".into());
+        buffer.set_cursor_offset(2);
+        let snapshot = buffer.create_snapshot();
+        let mut font = FontEngine::new(16.0);
+        let mut ui = FontEngine::new(16.0);
+        let palette = Appearance::default().palette().unwrap();
+        for typewriter in [false, true] {
+            let mut viewport = Viewport::new(|| {});
+            viewport.typewriter = typewriter;
+            viewport.input(true);
+            let frame = viewport.prepare(&snapshot, &font, 1200, 800);
+            let selection = SelectionState {
+                mode: SelectionMode::Stream,
+                anchor_line: 0,
+                anchor_col: 0,
+                active_line: 0,
+                active_col: 2,
+            };
+            let mut list = DrawList::default();
+            paint(
+                &mut list,
+                &mut font,
+                &mut ui,
+                &ViewModel {
+                    palette: &palette,
+                    snap: &snapshot,
+                    layout: &frame.layout,
+                    config: &frame.config,
+                    selection: &selection,
+                    search_state: &SearchState::default(),
+                    compact: false,
+                    width: 1200,
+                    height: 800,
+                    text_height: frame.text_height,
+                    line_digits: frame.line_digits,
+                    caret_visible: true,
+                    current_scrollbar: None,
+                    show_perf_hud: false,
+                    gpu_name: "",
+                    frame_start: Instant::now(),
+                    layout_time: Duration::ZERO,
+                    lace: None,
+                },
+            );
+            let letters: Vec<_> = list
+                .cells
+                .iter()
+                .filter_map(|c| {
+                    if let CellCommand::Glyph { at, symbol, .. } = c {
+                        Some((*symbol, *at))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let a = letters.iter().find(|(c, _)| *c == 'A').unwrap().1;
+            let c = letters.iter().find(|(c, _)| *c == 'C').unwrap().1;
+            assert_eq!(a[0], frame.config.text_x().round());
+            assert_eq!(c[0], frame.layout.caret_rect.x.round());
+            assert_eq!(c[1], frame.layout.caret_rect.y + 2.0);
+            assert_eq!(letters.iter().any(|(c, _)| c.is_ascii_digit()), !typewriter);
+            let highlight = frame
+                .layout
+                .highlight(&frame.config, &frame.layout.visible_lines[0], 0, 2)
+                .unwrap();
+            assert_eq!(highlight.x.round(), a[0]);
+            assert_eq!(highlight.y + 2.0, a[1]);
+            viewport.current = Some(frame);
+            assert_eq!(viewport.point(c[0], c[1]), (0, 2));
+        }
+    }
     /// Paints `text` in VGA at `zoom` percent with `lace` from `first_row` at strength 0.35.
     fn painted(text: &str, zoom: u16, lace: &[Placed], first_row: isize) -> (DrawList, Palette) {
         let (list, palette, _) = painted_in(text, zoom, lace, first_row, 400);
@@ -1077,10 +1446,7 @@ mod tests {
                 width: 800,
                 height,
                 text_height: frame.text_height,
-                gutter_w: frame.gutter_w,
                 line_digits: frame.line_digits,
-                text_start_x: frame.text_start_x,
-                show_line_numbers: viewport.line_numbers,
                 caret_visible: false,
                 current_scrollbar: None,
                 show_perf_hud: false,
@@ -1295,6 +1661,100 @@ mod tests {
         assert_eq!(strokes.len(), 1, "{strokes:?}");
         for r in &strokes {
             assert!(r[1] + r[3] <= bottom as f32, "{r:?} below {bottom}");
+        }
+    }
+    #[test]
+    fn illuminated_selection_stays_behind_unchanged_text_on_both_palettes() {
+        use crate::appearance::{EditorRender, Theme};
+        use crate::{framebuffer::ScreenMapping, raster::Rasterizer};
+        let mut buffer = texted_buffer::TextBuffer::from_string(
+            "Щедрий дощ торкається літер.\nТихий сніг і світлі дуги.".into(),
+        );
+        buffer.set_cursor_offset(0);
+        let snap = buffer.create_snapshot();
+        for theme in [Theme::ModernDark, Theme::ModernLight] {
+            let appearance = Appearance {
+                theme,
+                editor_render: EditorRender::Vector,
+                editor_initials: true,
+                ..Default::default()
+            };
+            let palette = appearance.palette().unwrap();
+            let mut font = FontEngine::with_editor_settings(&appearance);
+            let mut ui = FontEngine::new(16.);
+            let mut viewport = Viewport::new(|| {});
+            viewport.initials = appearance
+                .editor_initial_style
+                .layout(true, appearance.vector_typography.pixels());
+            let frame = viewport.prepare(&snap, &font, 900, 340);
+            let mut selected = DrawList::default();
+            let mut plain = DrawList::default();
+            let selection = SelectionState {
+                mode: SelectionMode::Stream,
+                anchor_line: 0,
+                anchor_col: 0,
+                active_line: 1,
+                active_col: 9,
+            };
+            for (list, selection) in [
+                (&mut plain, &SelectionState::default()),
+                (&mut selected, &selection),
+            ] {
+                paint(
+                    list,
+                    &mut font,
+                    &mut ui,
+                    &ViewModel {
+                        palette: &palette,
+                        snap: &snap,
+                        layout: &frame.layout,
+                        config: &frame.config,
+                        selection,
+                        search_state: &SearchState::default(),
+                        compact: false,
+                        width: 900,
+                        height: 340,
+                        text_height: frame.text_height,
+                        line_digits: frame.line_digits,
+                        caret_visible: false,
+                        current_scrollbar: None,
+                        show_perf_hud: false,
+                        gpu_name: "",
+                        frame_start: Instant::now(),
+                        layout_time: Duration::ZERO,
+                        lace: None,
+                    },
+                );
+            }
+            let glyphs = |d: &DrawList| {
+                d.draws
+                    .iter()
+                    .filter_map(|d| d.glyph.as_ref().map(|g| (g.key, d.rect, d.color)))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                glyphs(&plain),
+                glyphs(&selected),
+                "selection must never reshape or move text"
+            );
+            assert!(
+                selected.draws.len() > plain.draws.len() + 8,
+                "selection has a rim and rail, not one rectangle"
+            );
+            if let Some(dir) = std::env::var_os("TEXTED_INK_REVIEW") {
+                use std::io::Write;
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut raster = Rasterizer::default();
+                let pixels = raster
+                    .render(&selected, 900, 340, ScreenMapping::new((900, 340), None))
+                    .unwrap();
+                let mut file = std::fs::File::create(
+                    std::path::PathBuf::from(dir).join(format!("selection-{theme:?}.ppm")),
+                )
+                .unwrap();
+                write!(file, "P6\n900 340\n255\n").unwrap();
+                file.write_all(pixels).unwrap();
+            }
         }
     }
 }

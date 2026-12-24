@@ -38,6 +38,18 @@ pub enum EditorCommand {
         extend: bool,
         block: bool,
     },
+    /// Resolved against the buffer owner's current snapshot, so queued keystrokes
+    /// cannot reuse an outdated caret or selection from the window thread.
+    MoveVisual {
+        motion: Motion,
+        extend: bool,
+        config: texted_layout::ViewportConfig,
+        typography: Option<crate::appearance::VectorTypography>,
+    },
+    /// Resolve a diary search result against the buffer owner's current text.
+    SelectLiteral {
+        query: String,
+    },
     SelectAll,
     ClearSelection,
     ToggleBlock,

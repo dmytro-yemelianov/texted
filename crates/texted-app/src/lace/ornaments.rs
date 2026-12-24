@@ -1,5 +1,5 @@
 //! Paragraph ornaments use full document lines, independently of viewport clipping.
-//! Long lines and blank runs are scanned on a cancellable worker, never in a frame.
+//! Small edits refresh atomically in a bounded frame budget; long scans use a worker.
 use super::{
     layer::{Row, Spot, SpotKind},
     service::DocumentKey,
@@ -90,7 +90,7 @@ struct Request {
 #[derive(Default)]
 struct Slots {
     pending: Option<Request>,
-    result: Option<(Key, Vec<Anchor>)>,
+    result: Option<(Key, usize, Vec<Anchor>)>,
     stop: bool,
 }
 struct Shared {
@@ -105,10 +105,18 @@ pub struct Ornaments {
 }
 
 /// (Trimmed width, leading whitespace). Cancellation bounds work even on one huge line.
-fn measure(text: &Rope, line: usize, cancelled: &impl Fn() -> bool) -> Option<(usize, usize)> {
+fn measure(
+    text: &Rope,
+    line: usize,
+    cancelled: &impl Fn() -> bool,
+    remaining: &mut usize,
+) -> Option<(usize, usize)> {
+    let row = text.line(line);
+    // Charge empty lines too, so a long blank run cannot monopolize a frame.
+    *remaining = remaining.checked_sub(row.len_chars().max(1))?;
     let mut width = 0;
     let mut indent = 0;
-    for (i, c) in text.line(line).chars().enumerate() {
+    for (i, c) in row.chars().enumerate() {
         if i % 1024 == 0 && cancelled() {
             return None;
         }
@@ -123,9 +131,24 @@ fn measure(text: &Rope, line: usize, cancelled: &impl Fn() -> bool) -> Option<(u
 }
 
 fn scan(text: &Rope, lines: Range<usize>, cancelled: impl Fn() -> bool) -> Option<Vec<Anchor>> {
+    scan_bounded(text, lines, cancelled, usize::MAX)
+}
+
+fn scan_bounded(
+    text: &Rope,
+    lines: Range<usize>,
+    cancelled: impl Fn() -> bool,
+    mut remaining: usize,
+) -> Option<Vec<Anchor>> {
     let mut out = Vec::new();
     let mut above = if lines.start > 0 {
-        measure(text, lines.start - 1, &cancelled)?.0
+        measure(
+            text,
+            (lines.start - 1).min(text.len_lines() - 1),
+            &cancelled,
+            &mut remaining,
+        )?
+        .0
     } else {
         0
     };
@@ -133,22 +156,20 @@ fn scan(text: &Rope, lines: Range<usize>, cancelled: impl Fn() -> bool) -> Optio
         if cancelled() {
             return None;
         }
-        let (width, indent) = measure(text, line, &cancelled)?;
+        let (width, indent) = measure(text, line, &cancelled, &mut remaining)?;
         if line > 0 && width == 0 && above > 0 {
             for next in line + 1..text.len_lines() {
                 if cancelled() {
                     return None;
                 }
-                let below = measure(text, next, &cancelled)?.0;
+                let below = measure(text, next, &cancelled, &mut remaining)?.0;
                 if below > 0 {
-                    let shorter = above.min(below);
-                    let cells = (shorter / 2).clamp(6, 40);
+                    // A divider belongs to the writing column, not to either
+                    // paragraph's current length. Projection fits narrow wraps.
                     out.push(Anchor {
                         line,
-                        col: (shorter / 2).saturating_sub(cells / 2),
-                        kind: SpotKind::Divider {
-                            cells: cells as u16,
-                        },
+                        col: 20,
+                        kind: SpotKind::Divider { cells: 40 },
                     });
                     break;
                 }
@@ -198,7 +219,7 @@ impl Ornaments {
             if let Some(anchors) = scan(&request.text, request.key.lines.clone(), cancelled) {
                 let mut slots = work.slots.lock().unwrap();
                 if !slots.stop && !cancelled() {
-                    slots.result = Some((request.key, anchors));
+                    slots.result = Some((request.key, request.text.len_lines(), anchors));
                     drop(slots);
                     changed();
                 }
@@ -221,20 +242,34 @@ impl Ornaments {
         let mut slots = self.shared.slots.lock().unwrap();
         if self.requested.as_ref() != Some(&key) {
             let sequence = self.shared.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-            slots.pending = Some(Request {
-                key: key.clone(),
-                text: snapshot.content.clone(),
-                sequence,
-            });
+            // Publish the new layout in this very frame for ordinary typing. Do not
+            // blank the decoration layer merely because its revision has changed.
+            if let Some(anchors) =
+                scan_bounded(&snapshot.content, key.lines.clone(), || false, 16_384)
+            {
+                slots.pending = None;
+                slots.result = Some((key.clone(), snapshot.content.len_lines(), anchors));
+            } else {
+                slots.pending = Some(Request {
+                    key: key.clone(),
+                    text: snapshot.content.clone(),
+                    sequence,
+                });
+                self.shared.wake.notify_one();
+            }
             self.requested = Some(key.clone());
-            self.shared.wake.notify_one();
         }
         slots
             .result
             .as_ref()
-            .filter(|(k, _)| k.document == key.document)
-            // Keep overlapping anchors while new edge lines are measured after a scroll.
-            .map_or_else(Vec::new, |(_, a)| {
+            .filter(|(k, line_count, _)| {
+                k.document.id == key.document.id
+                    && (k.document.revision == key.document.revision
+                        || *line_count == snapshot.content.len_lines())
+            })
+            // While a large scan runs, keep the last completed geometry in this
+            // document. Discard it when the document or its line count changes.
+            .map_or_else(Vec::new, |(_, _, a)| {
                 a.iter()
                     .filter(|a| key.lines.contains(&a.line))
                     .copied()
@@ -361,14 +396,127 @@ mod tests {
         }
     }
     #[test]
+    fn divider_width_and_origin_ignore_both_paragraph_lengths_and_fit_narrow_wraps() {
+        let expected = anchors("а\n\nб", 0..3);
+        for (above, below) in [(1, 100), (100, 1), (10, 30), (100, 100)] {
+            let text = format!("{}\n\n{}", "а".repeat(above), "б".repeat(below));
+            assert_eq!(anchors(&text, 0..3), expected);
+        }
+        let rows = [Row {
+            line: 1,
+            start_col: 0,
+            text: "",
+        }];
+        for width in [12, 20, 40, 80] {
+            let projected = project(&expected, &rows, Some(width), true, false);
+            let SpotKind::Divider { cells } = projected[0].kind else {
+                panic!()
+            };
+            assert!(projected[0].col + usize::from(cells) <= width);
+        }
+    }
+
+    #[test]
+    fn typing_refreshes_dividers_and_flourishes_without_an_empty_frame() {
+        let mut ornaments = Ornaments::new(|| {});
+        let rows = [
+            Row {
+                line: 0,
+                start_col: 0,
+                text: "",
+            },
+            Row {
+                line: 2,
+                start_col: 0,
+                text: "",
+            },
+        ];
+        for (revision, text) in [
+            "Перший абзац\n\nДругий",
+            "Перший абзац\n\nДругий а",
+            "Перший абзац\n\nДругий аб",
+            "Перший абзац\n\nДругий абзац",
+            "Перший абзац\n\nДругий",                 // undo
+            "Перший абзац\nвставлений рядок\nДругий", // remove paragraph break
+            "Перший абзац\n\nДругий",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let snapshot = texted_buffer::TextBuffer::from_string((*text).into()).create_snapshot();
+            assert_eq!(
+                ornaments.update(
+                    DocumentKey {
+                        id: 1,
+                        revision: revision as u64
+                    },
+                    &snapshot,
+                    &rows
+                ),
+                anchors(text, 0..3),
+                "first frame after revision {revision}"
+            );
+        }
+    }
+
+    #[test]
+    fn large_refresh_keeps_completed_geometry_without_cross_document_or_shifted_anchors() {
+        let mut ornaments = Ornaments::new(|| {});
+        let text = format!("{}\n\nдругий", "а".repeat(40_000));
+        let snapshot = texted_buffer::TextBuffer::from_string(text.clone()).create_snapshot();
+        let rows = [Row {
+            line: 1,
+            start_col: 0,
+            text: "",
+        }];
+        let original = anchors(&text, 1..2);
+        let key = DocumentKey { id: 1, revision: 0 };
+        let seed = || {
+            (
+                Key {
+                    document: key,
+                    lines: 1..2,
+                },
+                snapshot.content.len_lines(),
+                original.clone(),
+            )
+        };
+        ornaments.shared.slots.lock().unwrap().result = Some(seed());
+        assert_eq!(
+            ornaments.update(DocumentKey { revision: 1, ..key }, &snapshot, &rows),
+            original
+        );
+        assert!(ornaments
+            .update(DocumentKey { id: 2, revision: 1 }, &snapshot, &rows)
+            .is_empty());
+        ornaments.shared.slots.lock().unwrap().result = Some(seed());
+        let shifted = texted_buffer::TextBuffer::from_string(format!("{text}\n")).create_snapshot();
+        assert!(ornaments
+            .update(DocumentKey { revision: 2, ..key }, &shifted, &rows)
+            .is_empty());
+    }
+
+    #[test]
+    fn frame_scan_budget_bounds_long_lines_and_blank_runs() {
+        for text in [
+            "а".repeat(100_000),
+            format!("first\n{}last", "\n".repeat(100_000)),
+        ] {
+            assert!(scan_bounded(&Rope::from_str(&text), 0..2, || false, 16_384).is_none());
+            assert!(scan(&Rope::from_str(&text), 0..2, || false).is_some());
+        }
+    }
+
+    #[test]
     fn worker_publishes_only_the_requested_document_revision_and_range() {
         let (send, recv) = std::sync::mpsc::channel();
         let mut worker = Ornaments::new(move || {
             let _ = send.send(());
         });
         let old = texted_buffer::TextBuffer::from_string("old ".repeat(100_000)).create_snapshot();
+        let current_text = format!("first\n\n{}", "second".repeat(4_000));
         let current =
-            texted_buffer::TextBuffer::from_string("first\n\nsecond".into()).create_snapshot();
+            texted_buffer::TextBuffer::from_string(current_text.clone()).create_snapshot();
         let rows = [Row {
             line: 1,
             start_col: 0,
@@ -380,15 +528,16 @@ mod tests {
         loop {
             let found = worker.update(key, &current, &rows);
             if !found.is_empty() {
-                assert_eq!(found, anchors("first\n\nsecond", 1..2));
+                assert_eq!(found, anchors(&current_text, 1..2));
                 break;
             }
             recv.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
                 .unwrap();
         }
-        assert!(worker
-            .update(DocumentKey { revision: 2, ..key }, &current, &rows)
-            .is_empty());
+        assert_eq!(
+            worker.update(DocumentKey { revision: 2, ..key }, &current, &rows),
+            anchors(&current_text, 1..2)
+        );
         worker.clear();
         let slots = worker.shared.slots.lock().unwrap();
         assert!(slots.pending.is_none() && slots.result.is_none());

@@ -2,6 +2,7 @@ struct Viewport { size: vec2<f32>, padding: vec2<f32> }
 @group(0) @binding(0) var<uniform> viewport: Viewport;
 @group(1) @binding(0) var atlas: texture_2d<f32>;
 @group(1) @binding(1) var atlas_sampler: sampler;
+@group(1) @binding(2) var smooth_sampler: sampler;
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -23,6 +24,11 @@ struct VertexOut {
     return out;
 }
 @fragment fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-    let coverage = textureSample(atlas, atlas_sampler, in.uv).r;
-    return vec4(in.color.rgb, in.color.a * coverage);
+    var coverage: f32;
+    if in.color.a < 0.0 {
+        coverage = textureSampleLevel(atlas, smooth_sampler, in.uv, 0.0).r;
+    } else {
+        coverage = textureSampleLevel(atlas, atlas_sampler, in.uv, 0.0).r;
+    }
+    return vec4(in.color.rgb, abs(in.color.a) * coverage);
 }

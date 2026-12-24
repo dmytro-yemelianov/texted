@@ -1,4 +1,4 @@
-//! Ordered GPU drawing commands and exact native bitmap glyphs; all font masks are one-bit.
+//! Ordered GPU drawing commands, exact bitmap UI glyphs and smooth outline editor text.
 use std::{
     collections::HashMap,
     sync::{
@@ -14,12 +14,17 @@ use texted_app::{
 };
 
 static NEXT_FONT_ID: AtomicU64 = AtomicU64::new(1);
+pub(crate) fn next_font_id() -> u64 {
+    NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed)
+}
 const MAX_CACHED_GLYPHS: usize = 4096;
 const MAX_CACHED_GLYPH_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct GlyphKey(pub u64, pub u32);
 pub(crate) struct CachedGlyph {
+    pub pen: Option<Arc<crate::cursive::WrittenStroke>>,
+    pub smooth: bool,
     pub key: GlyphKey,
     pub width: u32,
     pub height: u32,
@@ -99,7 +104,7 @@ pub(crate) struct DrawList {
     pub cells: Vec<CellCommand>,
     /// Set by the window per frame and kept across `reset`; terminal cells never get it.
     pub shadow: Option<TextShadow>,
-    /// Tile frames for every box, set like `shadow`; `None` keeps Texted's thin lines.
+    /// Tile frames for every box, set like `shadow`; `None` keeps Suviy's thin lines.
     pub frame: Option<Frame>,
 }
 impl DrawList {
@@ -168,6 +173,9 @@ impl DrawList {
 }
 
 pub struct FontEngine {
+    pub(crate) initial_art: crate::publication::InitialArt,
+    pub(crate) initials: crate::editor_initials::Renderer,
+    vector: Option<crate::editor_typography::VectorFont>,
     face: BitmapFace,
     logical_only: bool,
     font_id: u64,
@@ -207,6 +215,9 @@ impl FontEngine {
         let scale = u32::from(size_px / face.height);
         let natural_line_height_px = f32::from(size_px);
         Self {
+            initial_art: Default::default(),
+            initials: Default::default(),
+            vector: None,
             face,
             logical_only: false,
             font_id: NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed),
@@ -226,6 +237,115 @@ impl FontEngine {
         }
     }
     /// The bitmap strike the editor text is drawn with.
+    pub fn with_editor_settings(settings: &crate::appearance::Appearance) -> Self {
+        let mut font = Self::with_typography(settings.editor_typography());
+        if settings.vector_editor() {
+            let vector = crate::editor_typography::VectorFont::new(settings.vector_typography);
+            font.char_width_px = crate::outline_font::advance(vector.settings.family, '0')
+                * vector.settings.pixels();
+            font.natural_line_height_px = vector.settings.pixels();
+            font.line_height_px =
+                (font.natural_line_height_px * f32::from(vector.settings.line_spacing) / 100.0)
+                    .ceil();
+            font.vector = Some(vector);
+        }
+        font
+    }
+    pub fn is_vector(&self) -> bool {
+        self.vector.is_some()
+    }
+    pub(crate) fn vector_font(&self) -> Option<&crate::editor_typography::VectorFont> {
+        self.vector.as_ref()
+    }
+    pub fn measurer(&self) -> Option<&dyn texted_layout::measured::TextMeasurer> {
+        self.vector
+            .as_ref()
+            .map(|v| v as &dyn texted_layout::measured::TextMeasurer)
+    }
+    pub fn line_width(&self, snapshot: &texted_buffer::BufferSnapshot, line: usize) -> f32 {
+        let text = snapshot.line(line);
+        self.measurer()
+            .map_or(text.len_chars() as f32 * self.char_width_px, |m| {
+                if text.len_chars() > texted_layout::WORD_WRAP_LIMIT {
+                    text.len_chars() as f32 * m.maximum_advance()
+                } else {
+                    m.measure(&text.to_string())
+                        .carets
+                        .last()
+                        .copied()
+                        .unwrap_or(0.)
+                }
+            })
+    }
+    pub(crate) fn bind_snapshot(&mut self, snapshot: &texted_buffer::BufferSnapshot) {
+        if let Some(font) = &mut self.vector {
+            if font.settings.family == crate::appearance::VectorFontFamily::Cursive {
+                font.source = Some(snapshot.clone());
+            }
+        }
+    }
+    pub fn draw_document_row(
+        &mut self,
+        buffer: &mut DrawList,
+        line: &texted_layout::VisibleLine,
+        config: &texted_layout::ViewportConfig,
+        height: usize,
+        color: u32,
+    ) {
+        let body_col = line.body_start();
+        let skip = body_col - line.start_col;
+        let text: std::borrow::Cow<str> = if skip == 0 {
+            (&*line.text).into()
+        } else {
+            line.text.chars().skip(skip).collect::<String>().into()
+        };
+        let x = line.x_for_col(config, body_col);
+        if let Some(vector) = &mut self.vector {
+            let y =
+                crate::editor_typography::row_origin_y(line.y_px, config, vector.settings.pixels());
+            vector.draw_at(
+                buffer,
+                &text,
+                [x, y],
+                [config.text_x(), 0.0, config.width_px - 8.0, height as f32],
+                color,
+                line.line_index,
+                body_col,
+            );
+            if let Some(cap) = line.initial.filter(|_| skip > 0) {
+                let prefix: String = line.text.chars().take(cap.col).collect();
+                vector.draw(
+                    buffer,
+                    &prefix,
+                    [config.text_x(), y],
+                    [config.text_x(), 0.0, config.width_px - 8.0, height as f32],
+                    color,
+                );
+            }
+        } else {
+            self.draw_string(
+                buffer,
+                config.width_px as usize,
+                height,
+                x.round().max(0.0) as usize,
+                line.y_px as usize + 2,
+                &text,
+                color,
+            );
+            if let Some(cap) = line.initial.filter(|_| skip > 0) {
+                let prefix: String = line.text.chars().take(cap.col).collect();
+                self.draw_string(
+                    buffer,
+                    config.width_px as usize,
+                    height,
+                    config.text_x().round() as usize,
+                    line.y_px as usize + 2,
+                    &prefix,
+                    color,
+                );
+            }
+        }
+    }
     pub fn face(&self) -> BitmapFace {
         self.face
     }
@@ -235,11 +355,19 @@ impl FontEngine {
     }
     /// A lace sprite as a glyph bitmap in font pixels, with a key of its own.
     pub(crate) fn sprite_glyph(&mut self, sprite: &Arc<Sprite>) -> Arc<CachedGlyph> {
-        let at = Arc::as_ptr(sprite) as usize;
+        self.sprite_glyph_mode(sprite, false)
+    }
+    pub(crate) fn smooth_sprite_glyph(&mut self, sprite: &Arc<Sprite>) -> Arc<CachedGlyph> {
+        self.sprite_glyph_mode(sprite, true)
+    }
+    fn sprite_glyph_mode(&mut self, sprite: &Arc<Sprite>, smooth: bool) -> Arc<CachedGlyph> {
+        let at = (Arc::as_ptr(sprite) as usize) | usize::from(smooth);
         if let Some((_, glyph)) = self.sprites.get(&at) {
             return glyph.clone();
         }
         let glyph = Arc::new(CachedGlyph {
+            pen: None,
+            smooth,
             key: GlyphKey(NEXT_FONT_ID.fetch_add(1, Ordering::Relaxed), 0),
             width: sprite.width,
             height: sprite.height,
@@ -309,6 +437,8 @@ impl FontEngine {
                         }
                     }
                     let glyph = Arc::new(CachedGlyph {
+                        pen: None,
+                        smooth: false,
                         key: GlyphKey(self.preview_id, 0x110000 + self.preview_cache.len() as u32),
                         width,
                         height,
@@ -352,7 +482,7 @@ impl FontEngine {
         self.line_height_px =
             (self.natural_line_height_px * f32::from(percent.clamp(100, 180)) / 100.0).ceil();
     }
-    fn glyph(&mut self, ch: char) -> Arc<CachedGlyph> {
+    pub(crate) fn glyph(&mut self, ch: char) -> Arc<CachedGlyph> {
         let id = ch as u32;
         if let Some(glyph) = self.cache.get(&id) {
             return glyph.clone();
@@ -362,6 +492,8 @@ impl FontEngine {
             self.cache_bytes = 0;
         }
         let mut glyph = CachedGlyph {
+            pen: None,
+            smooth: false,
             key: GlyphKey(self.font_id, id),
             width: 0,
             height: 0,

@@ -10,6 +10,7 @@ pub(crate) struct FileFlow {
     pub documents: Documents,
     queue: VecDeque<Action>,
     install: Option<u64>,
+    restore: Option<crate::session_store::RestoredTab>,
     pub reset: bool,
     /// A status-line message from file work, taken by the app.
     pub notice: Option<String>,
@@ -20,6 +21,7 @@ impl FileFlow {
             documents: Documents::new(content, None, false, LineEnding::Lf, wake, dialogs),
             queue: VecDeque::new(),
             install: None,
+            restore: None,
             reset: false,
             notice: None,
         }
@@ -38,7 +40,7 @@ impl FileFlow {
     }
     pub fn enqueue(&mut self, action: Action) -> Result<(), String> {
         if self.queue.len() >= 16 {
-            return Err("File action queue is full; request was not accepted".into());
+            return Err("Черга дій із файлами заповнена; запит не прийнято".into());
         }
         self.queue.push_back(action);
         Ok(())
@@ -65,6 +67,11 @@ impl FileFlow {
         let mut effect = self.documents.poll(&p.snapshot, client);
         if matches!(effect, Effect::None) {
             if let Some(action) = self.next_ready(&p, client.barrier(), transferring) {
+                self.restore = if let Action::Restore(tab) = &action {
+                    Some(tab.clone())
+                } else {
+                    None
+                };
                 effect = self.documents.handle(action, &p.snapshot, client);
             }
         }
@@ -73,6 +80,7 @@ impl FileFlow {
             Effect::Close => return Ok(true),
             Effect::Install {
                 document,
+                mut handwriting,
                 caret,
                 draft,
             } => {
@@ -81,7 +89,25 @@ impl FileFlow {
                     Caret::Keep => Some(p.snapshot.offset_to_line_col(p.snapshot.cursor_offset)),
                     Caret::At(line, col) => Some((line, col)),
                 };
-                let mut sequence = submit(client, Command::Load(document.content.clone()))?;
+                let mut paragraphs = Vec::new();
+                if let Some(tab) = self.restore.take() {
+                    handwriting = tab.handwriting.map(|saved| *saved).or(handwriting);
+                    if tab.draft.is_some() || tab.disk == document.disk {
+                        paragraphs = tab.paragraphs;
+                    } else if !tab.paragraphs.is_empty() {
+                        self.notice = Some(
+                            "Файл змінено поза Сувоєм; збережені ролі абзаців пропущено".into(),
+                        );
+                    }
+                }
+                let mut sequence = submit(
+                    client,
+                    Command::LoadAnnotated {
+                        content: document.content.clone(),
+                        paragraphs,
+                        handwriting,
+                    },
+                )?;
                 if let Some((line, col)) = place {
                     let line = line.min(document.content.len_lines().saturating_sub(1));
                     let caret = texted_app::selection::SelectionState::caret(line, col);

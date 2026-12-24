@@ -14,9 +14,19 @@ use texted_app::{
 use winit::keyboard::{Key, NamedKey};
 #[path = "archive_ui.rs"]
 mod archive_ui;
+#[path = "design_ui.rs"]
+mod design_ui;
+use crate::design::Design;
+#[path = "initial_ui.rs"]
+mod initial_ui;
+#[path = "motion_ui.rs"]
+mod motion_ui;
+#[path = "settings_navigation.rs"]
+mod navigation;
 #[path = "ornament_ui.rs"]
 mod ornament;
 use crate::lace::archive;
+use navigation::{group_of, Strip as TabStrip, GROUPS};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rect {
     pub x: usize,
@@ -80,7 +90,38 @@ const ARCHIVE_SIZE: usize = ARCHIVE_EDIT + 3;
 const ARCHIVE_STRENGTH: usize = ARCHIVE_EDIT + 4;
 const ARCHIVE_ARRANGEMENT: usize = ARCHIVE_EDIT + 5;
 const ARCHIVE_VARIATION: usize = ARCHIVE_EDIT + 6;
-const FIELDS: usize = ARCHIVE_VARIATION + 1;
+const DESIGN_EDIT: usize = ARCHIVE_VARIATION + 1;
+const FLOURISH_ENABLE: usize = DESIGN_EDIT + 1;
+const FLOURISH_SHAPE: usize = FLOURISH_ENABLE + 1;
+const FLOURISH_END: usize = FLOURISH_SHAPE + 7;
+const EDITOR_RENDER: usize = FLOURISH_END;
+const EDITOR_KERN: usize = EDITOR_RENDER + 1;
+const EDITOR_LIGA: usize = EDITOR_RENDER + 2;
+const EDITOR_INITIALS: usize = EDITOR_RENDER + 3;
+const TYPEWRITER: usize = EDITOR_RENDER + 4;
+const SPARK_MOTION: usize = TYPEWRITER + 1;
+const SPARK_COLOURS: usize = TYPEWRITER + 2;
+const SPARK_COUNT: usize = TYPEWRITER + 3;
+const SPARK_SPREAD: usize = TYPEWRITER + 4;
+const SPARK_LIFE: usize = TYPEWRITER + 5;
+const SPARK_TRAILS: usize = TYPEWRITER + 6;
+const SPARK_WIND: usize = TYPEWRITER + 7;
+const SPARK_GUSTS: usize = TYPEWRITER + 8;
+const SPARK_SWIRL: usize = TYPEWRITER + 9;
+const ARCHIVE_VARIETY: usize = TYPEWRITER + 10;
+const INITIAL_LINES: usize = TYPEWRITER + 11;
+const INITIAL_SCOPE: usize = TYPEWRITER + 12;
+const INITIAL_PATTERN: usize = TYPEWRITER + 13;
+const INITIAL_PALETTE: usize = TYPEWRITER + 14;
+const INITIAL_SEED: usize = TYPEWRITER + 15;
+const INITIAL_GRID: usize = TYPEWRITER + 16;
+const INITIAL_DETAIL: usize = TYPEWRITER + 17;
+const INITIAL_DITHER: usize = TYPEWRITER + 18;
+const BACKGROUND_MODE: usize = TYPEWRITER + 19;
+const BACKGROUND_STRENGTH: usize = TYPEWRITER + 20;
+const BACKGROUND_SPEED: usize = TYPEWRITER + 21;
+const INITIAL_PEN: usize = TYPEWRITER + 22;
+const FIELDS: usize = TYPEWRITER + 23;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -91,20 +132,30 @@ const fn effect(e: Effect) -> usize {
     FIRST_EFFECT + e as usize
 }
 /// Every row sits on one tab; Tab walks the rows in this order.
-const TABS: [Tab; 10] = [
+const TABS: [Tab; 14] = [
     // The palette row draws as a grid of palette cards.
     Tab {
-        name: "Palette",
+        name: "Палітра",
         fields: &[0],
     },
     Tab {
-        name: "Style",
-        fields: &[1, 2, 3, 4, 5],
+        name: "Текст",
+        fields: &[
+            TYPEWRITER,
+            EDITOR_RENDER,
+            2,
+            3,
+            4,
+            EDITOR_KERN,
+            EDITOR_LIGA,
+            5,
+        ],
     },
     // The tube: presets, timing, and how the glass and its light look.
     Tab {
-        name: "Screen",
+        name: "Вигляд",
         fields: &[
+            1,
             PRESET,
             FRAME_RATE,
             TIME,
@@ -118,7 +169,7 @@ const TABS: [Tab; 10] = [
     },
     // What the picture picks up on its way to the tube.
     Tab {
-        name: "Signal",
+        name: "Сигнал",
         fields: &[
             effect(Effect::Scanlines),
             effect(Effect::Jitter),
@@ -129,7 +180,7 @@ const TABS: [Tab; 10] = [
     },
     // The pixel grid and ditherGL's pixel separation.
     Tab {
-        name: "Pixels",
+        name: "Пікселі",
         fields: &[
             effect(Effect::PixelGrid),
             effect(Effect::Separation),
@@ -140,11 +191,11 @@ const TABS: [Tab; 10] = [
         ],
     },
     Tab {
-        name: "Frame",
+        name: "Рамка",
         fields: &[SHADOW, SHADOW_X, SHADOW_Y, BORDER, CORNER, INSET_X, INSET_Y],
     },
     Tab {
-        name: "Lace",
+        name: "З’єднання",
         fields: &[
             LACE,
             LACE_DENSITY,
@@ -158,7 +209,7 @@ const TABS: [Tab; 10] = [
     },
     // The edited style's shape rows show only for styles that have a shape.
     Tab {
-        name: "Ornament",
+        name: "Стилі",
         fields: &[
             ORN_ENABLE,
             ORN_EDIT,
@@ -172,10 +223,24 @@ const TABS: [Tab; 10] = [
         ],
     },
     Tab {
-        name: "UPA",
+        name: "Розчерк",
+        fields: &[
+            FLOURISH_ENABLE,
+            FLOURISH_SHAPE,
+            FLOURISH_SHAPE + 1,
+            FLOURISH_SHAPE + 2,
+            FLOURISH_SHAPE + 3,
+            FLOURISH_SHAPE + 4,
+            FLOURISH_SHAPE + 5,
+            FLOURISH_SHAPE + 6,
+        ],
+    },
+    Tab {
+        name: "Вишивка",
         fields: &[
             ARCHIVE_EDIT,
             ARCHIVE_ENABLE,
+            ARCHIVE_VARIETY,
             ARCHIVE_ARRANGEMENT,
             ARCHIVE_VARIATION,
             ARCHIVE_COLOURS,
@@ -184,16 +249,55 @@ const TABS: [Tab; 10] = [
         ],
     },
     Tab {
-        name: "Motion",
-        fields: &[MOTION_FLICKER, MOTION_GROW, MOTION_SPARKS],
+        name: "Рух",
+        fields: &[
+            MOTION_SPARKS,
+            SPARK_MOTION,
+            SPARK_COLOURS,
+            SPARK_COUNT,
+            SPARK_SPREAD,
+            SPARK_LIFE,
+            SPARK_TRAILS,
+            SPARK_WIND,
+            SPARK_GUSTS,
+            SPARK_SWIRL,
+            MOTION_FLICKER,
+            MOTION_GROW,
+        ],
+    },
+    Tab {
+        name: "Дизайн",
+        fields: &[DESIGN_EDIT],
+    },
+    Tab {
+        name: "Буквиці",
+        fields: &[
+            EDITOR_INITIALS,
+            INITIAL_LINES,
+            INITIAL_SCOPE,
+            INITIAL_PEN,
+            INITIAL_PATTERN,
+            INITIAL_PALETTE,
+            INITIAL_SEED,
+            INITIAL_GRID,
+            INITIAL_DETAIL,
+            INITIAL_DITHER,
+        ],
+    },
+    Tab {
+        name: "Тло",
+        fields: &[BACKGROUND_MODE, BACKGROUND_STRENGTH, BACKGROUND_SPEED],
     },
 ];
+const DESIGN_TAB: usize = 11;
+const INITIAL_TAB: usize = 12;
 const PALETTE_TAB: usize = 0;
 const STYLE_TAB: usize = 1;
 const LACE_TAB: usize = 6;
 const ORN_TAB: usize = 7;
-const ARCHIVE_TAB: usize = 8;
-const MOTION_TAB: usize = 9;
+const FLOURISH_TAB: usize = 8;
+const ARCHIVE_TAB: usize = 9;
+const MOTION_TAB: usize = 10;
 /// The tab that holds a field.
 fn tab_of(field: usize) -> usize {
     TABS.iter()
@@ -203,14 +307,19 @@ fn tab_of(field: usize) -> usize {
 /// Whether a Visuals row only works in a window. Graphics terminals draw lace through
 /// the shared raster, so only cell terminals lose the Lace rows.
 fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> bool {
-    field >= STYLE_FIELDS
-        && (cell_backend || (terminal_graphics && !(LACE..FIELDS).contains(&field)))
+    field != TYPEWRITER
+        && field >= STYLE_FIELDS
+        && (cell_backend
+            || (terminal_graphics
+                && (!(LACE..FIELDS).contains(&field) || field >= BACKGROUND_MODE)))
 }
 /// Rows whose values form an ordered scale: they show a slider and never open a list.
 fn slider(field: usize) -> bool {
     matches!(
         field,
         3 | 4
+            | BACKGROUND_STRENGTH
+            | BACKGROUND_SPEED
             | FRAME_RATE
             | TIME
             | SHADOW_X
@@ -225,7 +334,17 @@ fn slider(field: usize) -> bool {
             | ORN_MIX
             | ARCHIVE_STRENGTH
             | ARCHIVE_VARIATION
-    ) || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
+            | INITIAL_LINES
+            | INITIAL_SEED
+            | INITIAL_DITHER
+            | SPARK_COUNT
+            | SPARK_SPREAD
+            | SPARK_LIFE
+            | SPARK_WIND
+            | SPARK_GUSTS
+            | SPARK_SWIRL
+    ) || (FLOURISH_SHAPE..FLOURISH_END).contains(&field)
+        || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
         || ((FIRST_EFFECT..SHADOW).contains(&field)
             && !matches!(
                 Effect::ALL[field - FIRST_EFFECT],
@@ -249,18 +368,9 @@ const ROWS: usize = {
     }
     most
 };
-/// Where the tab titles go in the title row.
-enum TabStrip {
-    /// Every tab's title, in tab order.
-    Titles(Vec<Rect>),
-    /// A narrow panel shows only the current tab's title, between arrows that turn the tabs.
-    Pager {
-        back: Rect,
-        title: Rect,
-        forward: Rect,
-    },
-}
 struct Panel {
+    section: usize,
+    help: bool,
     rect: Rect,
     input: usize,
     label_left: usize,
@@ -276,14 +386,18 @@ impl Panel {
     fn new(width: usize, height: usize, compact: bool) -> Self {
         // `tail` holds the buttons and the status line below the rows.
         let (limit, tail, margin, input, row_top, step, row_h, pad) = if compact {
-            (400, 32, 8, 72, 32, 16, 16, 8)
+            (400, 32, 8, 72, 48, 16, 16, 8)
         } else {
-            (704, 80, 16, 152, 64, 32, 32, 16)
+            (704, 80, 16, 208, 96, 32, 32, 16)
         };
+        let help = compact || height >= row_top + tail + step;
+        let row_top = if help { row_top } else { 72 };
         let rows = (height.saturating_sub(row_top + tail) / step).clamp(1, ROWS);
         let h = row_top + rows * step + tail;
         let w = width.saturating_sub(margin).min(limit) / 8 * 8;
         Self {
+            section: PALETTE_TAB,
+            help,
             rect: Rect {
                 x: width.saturating_sub(w) / 2 / 8 * 8,
                 y: height.saturating_sub(h) / 2 / if compact { 8 } else { 16 }
@@ -368,51 +482,25 @@ impl Panel {
     fn strip(&self) -> Option<Rect> {
         (self.rows >= 2).then(|| self.row(self.rows - 1))
     }
-    /// The tab titles, left of the close button's last 28 pixels of the title row.
+    fn groups(&self) -> TabStrip {
+        navigation::strip(
+            self.rect,
+            self.pad == 8,
+            true,
+            &GROUPS.iter().map(|g| g.name).collect::<Vec<_>>(),
+        )
+    }
     fn tabs(&self) -> TabStrip {
-        let compact = self.pad == 8;
-        let (cell, gap, top, h) = if compact {
-            (8, 16, 2, 16)
-        } else {
-            (9, 24, 10, 28)
-        };
-        let start = self.rect.x + self.pad;
-        let end = self.rect.x + self.rect.w.saturating_sub(28);
-        let at = |x, w| Rect {
-            x,
-            y: self.rect.y + top,
-            w,
-            h,
-        };
-        // The widest gap that fits; the last title needs no gap after it.
-        for gap in [gap, cell] {
-            let widths = TABS.iter().map(|t| t.name.chars().count() * cell + gap);
-            if start + widths.clone().sum::<usize>() - gap <= end {
-                let mut x = start;
-                let mut titles: Vec<Rect> = widths
-                    .map(|w| {
-                        x += w;
-                        at(x - w, w)
-                    })
-                    .collect();
-                if let Some(last) = titles.last_mut() {
-                    last.w -= gap;
-                }
-                return TabStrip::Titles(titles);
-            }
-        }
-        let arrow = 2 * cell;
-        let longest = TABS
-            .iter()
-            .map(|t| t.name.chars().count())
-            .max()
-            .unwrap_or(0);
-        let title = longest * cell + cell;
-        TabStrip::Pager {
-            back: at(start, arrow),
-            title: at(start + arrow, title),
-            forward: at(start + arrow + title, arrow),
-        }
+        navigation::strip(
+            self.rect,
+            self.pad == 8,
+            false,
+            &GROUPS[group_of(self.section)]
+                .sections
+                .iter()
+                .map(|&s| TABS[s].name)
+                .collect::<Vec<_>>(),
+        )
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,6 +511,8 @@ enum Hit {
     Field(usize),
     /// A tab's title.
     Tab(usize),
+    Group(usize),
+    GroupStep(bool),
     /// A narrow panel's arrow; `true` turns forward.
     TabStep(bool),
 }
@@ -437,10 +527,25 @@ fn hit_panel(p: &Panel, x: f32, y: f32) -> Option<Hit> {
     {
         return Some(Hit::Close);
     }
+    match p.groups() {
+        TabStrip::Titles(titles) => {
+            if let Some(group) = titles.iter().position(|t| t.contains(x, y)) {
+                return Some(Hit::Group(group));
+            }
+        }
+        TabStrip::Pager { back, forward, .. } => {
+            if back.contains(x, y) {
+                return Some(Hit::GroupStep(false));
+            }
+            if forward.contains(x, y) {
+                return Some(Hit::GroupStep(true));
+            }
+        }
+    }
     match p.tabs() {
         TabStrip::Titles(titles) => {
             if let Some(tab) = titles.iter().position(|t| t.contains(x, y)) {
-                return Some(Hit::Tab(tab));
+                return Some(Hit::Tab(GROUPS[group_of(p.section)].sections[tab]));
             }
         }
         TabStrip::Pager { back, forward, .. } => {
@@ -475,11 +580,19 @@ struct Choice {
 impl Choice {
     fn button_label(&self, compact: bool) -> &str {
         if compact {
+            if self.label == "Увімк." {
+                return "Так";
+            }
+            if self.label == "Вимк." {
+                return "Ні";
+            }
             match self.value {
-                Value::ArchiveColours(archive::Colours::Theme) => return "UI",
-                Value::ArchiveColours(archive::Colours::Classic) => return "Red",
+                Value::ArchiveVaried(false) => return "1",
+                Value::ArchiveVaried(true) => return "Усі",
+                Value::ArchiveColours(archive::Colours::Theme) => return "Тон",
+                Value::ArchiveColours(archive::Colours::Classic) => return "УПА",
                 Value::ArchiveSize(archive::Size::Small) => return "1x",
-                Value::ArchiveSize(archive::Size::FitRow) => return "Fit",
+                Value::ArchiveSize(archive::Size::FitRow) => return "Ряд",
                 Value::ArchiveArrangement(archive::Arrangement::Repeat) => return "=",
                 Value::ArchiveArrangement(archive::Arrangement::Spaced) => return ":",
                 Value::ArchiveArrangement(archive::Arrangement::Balanced) => return "<>",
@@ -504,6 +617,7 @@ pub(crate) struct AppearanceUi {
     terminal_graphics: bool,
     pub save_status: String,
     focus: usize,
+    remembered_sections: [usize; GROUPS.len()],
     /// The first field of the current page shown in the top row.
     scroll: usize,
     /// Rows the panel showed last; small screens show fewer than ROWS.
@@ -516,6 +630,11 @@ pub(crate) struct AppearanceUi {
     drag: Option<(f32, f32, f32, f32)>,
     previews: Vec<(FontFamily, FontEngine, u64)>,
     preview_clock: u64,
+    outline_previews: Vec<(
+        crate::appearance::VectorFontFamily,
+        u16,
+        crate::editor_typography::VectorFont,
+    )>,
     font_choices: RefCell<Option<(String, Arc<Vec<Choice>>)>>,
     /// Why the current face cannot carry lace, if it cannot.
     lace_unavailable: Option<String>,
@@ -528,6 +647,11 @@ pub(crate) struct AppearanceUi {
     ornament_previews: ornament::Previews,
     archive_previews: archive_ui::Previews,
     archive_editing: u16,
+    design_editing: usize,
+    design_preview: design_ui::Preview,
+    motion_preview: motion_ui::Preview,
+    initial_preview: initial_ui::Preview,
+    motion_editing: usize,
 }
 impl AppearanceUi {
     /// Tells the Lace row whether the face can carry lace; `Some(reason)` blocks turning it on.
@@ -537,6 +661,10 @@ impl AppearanceUi {
     pub fn new(mut settings: Appearance) -> Self {
         let archive_editing =
             archive::pattern(settings.visuals().lace.styles.archive.pattern).number;
+        let design_editing = Design::ALL
+            .iter()
+            .position(|d| d.matches(&settings))
+            .unwrap_or(0);
         settings.typography.normalize();
         settings.pixel_typography.normalize();
         let palette = settings
@@ -548,8 +676,9 @@ impl AppearanceUi {
             open: false,
             cell_backend: false,
             terminal_graphics: false,
-            save_status: "Changes save automatically".into(),
+            save_status: "Зміни зберігаються автоматично".into(),
             focus: 0,
+            remembered_sections: [PALETTE_TAB, 2, LACE_TAB],
             scroll: 0,
             rows: std::cell::Cell::new(ROWS),
             dropdown: None,
@@ -560,6 +689,7 @@ impl AppearanceUi {
             drag: None,
             previews: Vec::new(),
             preview_clock: 0,
+            outline_previews: Vec::new(),
             font_choices: RefCell::new(None),
             lace_unavailable: None,
             slide: None,
@@ -568,6 +698,11 @@ impl AppearanceUi {
             ornament_previews: ornament::Previews::default(),
             archive_previews: archive_ui::Previews::default(),
             archive_editing,
+            design_editing,
+            design_preview: design_ui::Preview::default(),
+            motion_preview: Default::default(),
+            initial_preview: Default::default(),
+            motion_editing: 0,
         }
     }
     pub fn set_terminal_graphics(&mut self, enabled: bool) {
@@ -613,17 +748,6 @@ impl AppearanceUi {
         self.open = false;
         self.drag = None;
     }
-    pub fn reset_defaults(&mut self) {
-        let open = self.open;
-        let status = self.save_status.clone();
-        let cell_backend = self.cell_backend;
-        let terminal_graphics = self.terminal_graphics;
-        *self = Self::new(Appearance::default());
-        self.set_cell_backend(cell_backend);
-        self.set_terminal_graphics(terminal_graphics);
-        self.open = open;
-        self.save_status = status;
-    }
     /// The tab that holds the focused field.
     fn tab(&self) -> usize {
         tab_of(self.focus)
@@ -631,7 +755,18 @@ impl AppearanceUi {
     /// A tab's rows as shown: the Ornament tab hides the shape rows of a style without one.
     fn tab_fields(&self, tab: usize) -> &'static [usize] {
         let fields = TABS[tab].fields;
-        if tab == ORN_TAB && self.editing.params().iter().all(Option::is_none) {
+        if tab == MOTION_TAB
+            && self.settings.visuals().lace.styles.typing_particles.motion
+                == crate::lace::sparks::Motion::Pen.into()
+        {
+            &[
+                MOTION_SPARKS,
+                SPARK_MOTION,
+                SPARK_LIFE,
+                MOTION_FLICKER,
+                MOTION_GROW,
+            ]
+        } else if tab == ORN_TAB && self.editing.params().iter().all(Option::is_none) {
             &fields[..fields.len() - 3]
         } else {
             fields
@@ -645,7 +780,7 @@ impl AppearanceUi {
         self.fields()
             .iter()
             .copied()
-            .filter(|&f| !matches!(f, ORN_EDIT | ARCHIVE_EDIT))
+            .filter(|&f| !matches!(f, ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION))
     }
     /// The edited lace style's settings.
     fn look(&self) -> texted_app::visuals::StyleLook {
@@ -658,6 +793,21 @@ impl AppearanceUi {
             .unwrap();
         self.editing = LaceStyle::ALL
             [(index as isize + delta).rem_euclid(LaceStyle::ALL.len() as isize) as usize];
+    }
+    fn select_design(&mut self, index: usize) {
+        self.design_editing = index.min(Design::ALL.len() - 1);
+        if !self.cell_backend {
+            self.choose(&Choice::new(
+                String::new(),
+                Value::Design(Design::ALL[self.design_editing]),
+            ));
+            self.accepted = true;
+        }
+    }
+    fn step_design(&mut self, delta: isize) {
+        self.select_design(
+            (self.design_editing as isize + delta).rem_euclid(Design::ALL.len() as isize) as usize,
+        );
     }
     fn select_archive(&mut self, number: u16) {
         self.archive_editing = archive::pattern(number).number;
@@ -698,6 +848,12 @@ impl AppearanceUi {
         }
         self.accepted = true;
     }
+    fn regenerate_ornament(&mut self) {
+        self.cancel_preview();
+        let seed = (self.settings.visuals().lace.seed % 32 + 1) as u8;
+        self.choose(&Choice::new(String::new(), Value::LaceSeed(seed)));
+        self.accepted = true;
+    }
     fn toggle_ornament(&mut self) {
         if self.cell_backend {
             return;
@@ -716,6 +872,10 @@ impl AppearanceUi {
                 return if compact { p.short } else { p.title };
             }
         }
+        if (FLOURISH_SHAPE..FLOURISH_END).contains(&field) {
+            let p = crate::visuals::FlourishSettings::PARAMS[field - FLOURISH_SHAPE];
+            return if compact { p.short } else { p.title };
+        }
         field_title(field, compact)
     }
     /// The field a row slot shows on the current tab.
@@ -732,10 +892,14 @@ impl AppearanceUi {
     fn set_focus(&mut self, field: usize) {
         let tab = self.tab();
         self.focus = field.min(FIELDS - 1);
+        self.remembered_sections[group_of(self.tab())] = self.tab();
         if tab != self.tab() {
             self.scroll = 0;
         }
-        if matches!(self.focus, ORN_EDIT | ARCHIVE_EDIT) {
+        if matches!(
+            self.focus,
+            ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION
+        ) {
             return;
         }
         let rows = self.rows.get();
@@ -748,7 +912,7 @@ impl AppearanceUi {
     }
     /// Moves the focus to the next or previous row in tab order, across tabs.
     fn step_focus(&mut self, back: bool) {
-        let order: Vec<usize> = (0..TABS.len())
+        let order: Vec<usize> = navigation::order()
             .flat_map(|t| self.tab_fields(t).iter().copied())
             .collect();
         let index = order.iter().position(|&f| f == self.focus).unwrap_or(0);
@@ -763,50 +927,71 @@ impl AppearanceUi {
         }
     }
     fn step_tab(&mut self, back: bool) {
-        let count = TABS.len();
-        self.turn_tab((self.tab() + if back { count - 1 } else { 1 }) % count);
+        let sections = GROUPS[group_of(self.tab())].sections;
+        let at = sections.iter().position(|&s| s == self.tab()).unwrap();
+        self.turn_tab(sections[(at + if back { sections.len() - 1 } else { 1 }) % sections.len()]);
+    }
+    fn turn_group(&mut self, group: usize) {
+        if group != group_of(self.tab()) {
+            self.remembered_sections[group_of(self.tab())] = self.tab();
+            self.turn_tab(self.remembered_sections[group]);
+        }
+    }
+    fn step_group(&mut self, back: bool) {
+        self.turn_group(
+            (group_of(self.tab()) + if back { GROUPS.len() - 1 } else { 1 }) % GROUPS.len(),
+        );
     }
     /// What the reset button says on the current tab.
     fn reset_label(&self, compact: bool) -> &'static str {
         match (compact, self.tab()) {
-            (true, _) => "Reset",
-            (false, PALETTE_TAB) => "Default palette",
-            (false, STYLE_TAB) => "Reset defaults",
-            (false, LACE_TAB) => "Lace defaults",
-            (false, MOTION_TAB) => "Motion off",
-            (false, ARCHIVE_TAB) => "UPA defaults",
+            (true, _) => "Скинути",
+            (false, PALETTE_TAB) => "Типова палітра",
+            (false, STYLE_TAB) => "Скинути текст",
+            (false, 13) => "Скинути тло",
+            (false, INITIAL_TAB) => "Скинути буквиці",
+            (false, LACE_TAB) => "Скинути з’єднання",
+            (false, FLOURISH_TAB) => "Скинути розчерки",
+            (false, MOTION_TAB) => "Вимкнути рух",
+            (false, ARCHIVE_TAB) => "Скинути УПА",
+            (false, DESIGN_TAB) => "Застосувати",
             (false, ORN_TAB) => match self.editing {
-                LaceStyle::Lines => "Lines defaults",
-                LaceStyle::Vine => "Vine defaults",
-                LaceStyle::Leaves => "Leaves defaults",
-                LaceStyle::Thorns => "Thorns defaults",
-                LaceStyle::Lightning => "Lightning defaults",
-                LaceStyle::Stitch => "Stitch defaults",
-                LaceStyle::Circuit => "Circuit defaults",
-                LaceStyle::Beads => "Beads defaults",
-                LaceStyle::Rope => "Rope defaults",
-                LaceStyle::Barbed => "Barbed defaults",
-                LaceStyle::Roots => "Roots defaults",
-                LaceStyle::Sparks => "Sparks defaults",
-                LaceStyle::Flame => "Flame defaults",
+                LaceStyle::Lines => "Скинути лінії",
+                LaceStyle::Vine => "Скинути лозу",
+                LaceStyle::Leaves => "Скинути листя",
+                LaceStyle::Thorns => "Скинути шипи",
+                LaceStyle::Lightning => "Скинути блискавку",
+                LaceStyle::Stitch => "Скинути стібки",
+                LaceStyle::Circuit => "Скинути схему",
+                LaceStyle::Beads => "Скинути намисто",
+                LaceStyle::Rope => "Скинути мотузку",
+                LaceStyle::Barbed => "Скинути колючки",
+                LaceStyle::Roots => "Скинути коріння",
+                LaceStyle::Sparks => "Скинути іскри",
+                LaceStyle::Flame => "Скинути полум’я",
+                LaceStyle::Tesla => "Скинути дуги",
             },
-            (false, _) => "Palette look",
+            (false, _) => "Вигляд палітри",
         }
     }
-    /// Reset the current settings group. Style restores all appearance defaults;
+    /// Reset the current settings section. Text restores typography only;
     /// Screen, Signal, Pixels and Frame share the palette's machine-look reset.
     pub fn reset(&mut self) {
-        if self.tab() == STYLE_TAB {
-            self.reset_defaults();
+        if self.tab() == DESIGN_TAB {
+            self.select_design(self.design_editing);
             return;
         }
         self.cancel_preview();
         let scope = match self.tab() {
             PALETTE_TAB => Reset::Palette,
+            STYLE_TAB => Reset::Text,
+            INITIAL_TAB => Reset::Initials,
+            13 => Reset::Background,
             LACE_TAB => Reset::Lace,
             ORN_TAB => Reset::Ornament,
             ARCHIVE_TAB => Reset::Archive,
             MOTION_TAB => Reset::Motion,
+            FLOURISH_TAB => Reset::Flourish,
             _ => Reset::PaletteLook,
         };
         AppearanceEdit::new(&mut self.settings, &mut self.editing).reset(scope);
@@ -814,8 +999,12 @@ impl AppearanceUi {
             self.archive_editing = self.settings.visuals().lace.styles.archive.pattern;
         }
         self.palette = self.settings.palette().unwrap();
+        self.accepted = true;
     }
     pub fn browse(&mut self, forward: bool, width: usize, height: usize, compact: bool) {
+        if self.focus == DESIGN_EDIT && self.dropdown.is_none() {
+            return self.step_design(if forward { 1 } else { -1 });
+        }
         if self.focus == ARCHIVE_EDIT && self.dropdown.is_none() {
             return self.step_archive(if forward { 1 } else { -1 });
         }
@@ -1080,7 +1269,7 @@ impl AppearanceUi {
     /// A press on a row: sliders take the pointer's value and follow it, buttons choose
     /// at once, and lists open.
     fn press_field(&mut self, field: usize, x: f32, width: usize, height: usize, compact: bool) {
-        if matches!(field, ORN_EDIT | ARCHIVE_EDIT) {
+        if matches!(field, ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION) {
             self.set_focus(field);
             return;
         }
@@ -1109,16 +1298,86 @@ impl AppearanceUi {
         self.cancel_preview();
         had
     }
+    pub(crate) fn background_exclusion(
+        &self,
+        width: usize,
+        height: usize,
+        compact: bool,
+    ) -> [f32; 4] {
+        if !self.open {
+            return [0.; 4];
+        }
+        let r = self.panel(width, height, compact).rect;
+        [r.x as f32, r.y as f32, r.w as f32, r.h as f32]
+    }
     fn panel(&self, width: usize, height: usize, compact: bool) -> Panel {
-        let p = if self.tab() == ORN_TAB {
+        let mut p = if self.tab() == DESIGN_TAB {
+            design_ui::layout(width, height, compact, self.position).panel
+        } else if self.tab() == ORN_TAB {
             ornament::Layout::new(width, height, compact, self.position).panel
+        } else if self.tab() == FLOURISH_TAB {
+            ornament::flourish_layout(width, height, compact, self.position).panel
         } else if self.tab() == ARCHIVE_TAB {
             archive_ui::layout(width, height, compact, self.position).panel
         } else {
             Panel::placed(width, height, compact, self.position)
         };
+        if !matches!(
+            self.tab(),
+            DESIGN_TAB | ORN_TAB | FLOURISH_TAB | ARCHIVE_TAB
+        ) {
+            let needed = if self.tab() == PALETTE_TAB {
+                Theme::ALL.len().div_ceil(p.palette_columns()) + 1
+            } else {
+                self.row_fields().count()
+            };
+            if matches!(self.tab(), MOTION_TAB | INITIAL_TAB) {
+                let extra = if self.tab() == INITIAL_TAB {
+                    initial_ui::reserved(compact, height)
+                } else {
+                    motion_ui::reserved(p.rect.w, compact, height)
+                };
+                p.row_top += extra;
+                p.rows = height
+                    .saturating_sub(p.row_top + if compact { 32 } else { 80 })
+                    .div_euclid(p.step)
+                    .max(1);
+            }
+            p.rows = p.rows.min(needed.max(1));
+            let tail = if compact { 32 } else { 80 };
+            p.buttons = p.row_top + p.rows * p.step + if compact { 0 } else { 16 };
+            p.rect.h = p.row_top + p.rows * p.step + tail;
+            let unit = if compact { 8 } else { 16 };
+            p.rect.y = if let Some((_, y)) = self.position {
+                y.max(0.0).min(height.saturating_sub(p.rect.h) as f32) as usize / unit * unit
+            } else {
+                height.saturating_sub(p.rect.h) / 2 / unit * unit
+            };
+        }
+        p.section = self.tab();
         self.rows.set(p.rows);
         p
+    }
+    fn toggle_motion(&mut self, index: usize) {
+        if self.cell_backend {
+            return;
+        }
+        self.cancel_preview();
+        self.motion_editing = index;
+        self.scroll = 0;
+        self.set_focus(SPARK_MOTION);
+        self.choose(&Choice::new(
+            String::new(),
+            Value::SparkMotion(crate::lace::sparks::Motion::ALL[index]),
+        ));
+        self.accepted = true;
+    }
+    pub fn motion_preview_active(&self) -> bool {
+        self.open
+            && !self.cell_backend
+            && (self.tab() == MOTION_TAB
+                || (self.tab() == INITIAL_TAB && self.settings.editor_initial_style.pen)
+                || (self.tab() == ORN_TAB && self.editing == LaceStyle::Tesla))
     }
     pub fn cursor(
         &self,
@@ -1133,10 +1392,33 @@ impl AppearanceUi {
             return Shape::Grabbing;
         }
         let p = self.panel(width, height, compact);
+        if self.tab() == MOTION_TAB
+            && motion_ui::hit(&p, compact, height, self.motion_editing, x, y).is_some()
+        {
+            return Shape::Pointer;
+        }
+        if self.tab() == DESIGN_TAB
+            && design_ui::hit(
+                &design_ui::layout(width, height, compact, self.position),
+                x,
+                y,
+                self.design_editing,
+            )
+            .is_some()
+        {
+            return Shape::Pointer;
+        }
         if self.tab() == ORN_TAB
             && ornament::Layout::new(width, height, compact, self.position)
                 .hit(x, y, self.editing)
                 .is_some()
+        {
+            return Shape::Pointer;
+        }
+        if self.tab() == FLOURISH_TAB
+            && ornament::flourish_layout(width, height, compact, self.position)
+                .button
+                .contains(x, y)
         {
             return Shape::Pointer;
         }
@@ -1158,7 +1440,10 @@ impl AppearanceUi {
         }) {
             return Shape::Pointer;
         }
-        let on_tab = matches!(hit_panel(&p, x, y), Some(Hit::Tab(_) | Hit::TabStep(_)));
+        let on_tab = matches!(
+            hit_panel(&p, x, y),
+            Some(Hit::Tab(_) | Hit::TabStep(_) | Hit::Group(_) | Hit::GroupStep(_))
+        );
         if self.tab() == PALETTE_TAB && self.cards(&p).iter().any(|(_, r)| r.contains(x, y)) {
             return Shape::Pointer;
         }
@@ -1183,11 +1468,70 @@ impl AppearanceUi {
     fn selected(&self, row: usize) -> Value {
         let t = self.settings.editor_typography();
         match row {
+            TYPEWRITER => Value::Typewriter(self.settings.typewriter),
+            SPARK_MOTION => {
+                Value::SparkMotion(crate::lace::sparks::Motion::ALL[self.motion_editing])
+            }
+            SPARK_COLOURS => {
+                Value::SparkColours(self.settings.visuals().lace.styles.typing_particles.colours)
+            }
+            SPARK_COUNT => {
+                Value::SparkCount(self.settings.visuals().lace.styles.typing_particles.count)
+            }
+            SPARK_SPREAD => {
+                Value::SparkSpread(self.settings.visuals().lace.styles.typing_particles.spread)
+            }
+            SPARK_LIFE => Value::SparkLife(
+                self.settings
+                    .visuals()
+                    .lace
+                    .styles
+                    .typing_particles
+                    .lifetime,
+            ),
+            SPARK_WIND => {
+                Value::SparkWind(self.settings.visuals().lace.styles.typing_particles.wind)
+            }
+            SPARK_GUSTS => {
+                Value::SparkGusts(self.settings.visuals().lace.styles.typing_particles.gusts)
+            }
+            SPARK_SWIRL => {
+                Value::SparkSwirl(self.settings.visuals().lace.styles.typing_particles.swirl)
+            }
+            SPARK_TRAILS => {
+                Value::SparkTrails(self.settings.visuals().lace.styles.typing_particles.trails)
+            }
+            EDITOR_RENDER => Value::EditorRender(self.settings.editor_render),
+            EDITOR_KERN => Value::Kerning(self.settings.vector_typography.kerning),
+            EDITOR_LIGA => Value::FontLigatures(self.settings.vector_typography.ligatures),
+            INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
+            INITIAL_LINES => Value::InitialLines(self.settings.editor_initial_style.lines),
+            INITIAL_SCOPE => {
+                Value::InitialScope(self.settings.editor_initial_style.every_paragraph)
+            }
+            INITIAL_PATTERN => {
+                Value::InitialPattern(self.settings.editor_initial_style.art.pattern)
+            }
+            INITIAL_PALETTE => {
+                Value::InitialPalette(self.settings.editor_initial_style.art.palette)
+            }
+            INITIAL_SEED => Value::InitialSeed(self.settings.editor_initial_style.art.seed),
+            INITIAL_GRID => Value::InitialGrid(self.settings.editor_initial_style.art.pixels.grid),
+            INITIAL_DETAIL => {
+                Value::InitialDetail(self.settings.editor_initial_style.art.pixels.detail)
+            }
+            INITIAL_DITHER => {
+                Value::InitialDither(self.settings.editor_initial_style.art.pixels.dither)
+            }
+            EDITOR_INITIALS => Value::EditorInitials(self.settings.editor_initials),
             0 => Value::Theme(self.settings.theme),
             1 => Value::Screen(self.settings.framebuffer),
+            2 if self.settings.vector_editor() => {
+                Value::VectorFont(self.settings.vector_typography.family)
+            }
             2 => Value::Font(t.family),
-            3 => Value::Size(t.scale_percent()),
-            4 => Value::Spacing(t.line_spacing),
+            3 => Value::Size(self.settings.text_scale()),
+            4 => Value::Spacing(self.settings.text_spacing()),
             5 => Value::Cursor(self.settings.mouse_cursor),
             PRESET => {
                 let v = self.settings.visuals();
@@ -1197,6 +1541,11 @@ impl AppearanceUi {
                     None => Value::Custom,
                 }
             }
+            BACKGROUND_MODE => Value::BackgroundMode(self.settings.visuals().background.mode),
+            BACKGROUND_STRENGTH => {
+                Value::BackgroundStrength(self.settings.visuals().background.strength)
+            }
+            BACKGROUND_SPEED => Value::BackgroundSpeed(self.settings.visuals().background.speed),
             FRAME_RATE => Value::Fps(self.settings.visuals().fps),
             TIME => Value::Time(self.settings.visuals().time),
             SHADOW => Value::Shadow(self.settings.visuals().shadow),
@@ -1213,7 +1562,11 @@ impl AppearanceUi {
             MOTION_FLICKER => Value::Flicker(self.settings.visuals().lace.styles.flicker),
             MOTION_GROW => Value::Grow(self.settings.visuals().lace.styles.grow),
             MOTION_SPARKS => Value::CaretSparks(self.settings.visuals().lace.styles.caret_sparks),
+            DESIGN_EDIT => Value::Design(Design::ALL[self.design_editing]),
             ORN_EDIT => Value::Editing(self.editing),
+            ARCHIVE_VARIETY => {
+                Value::ArchiveVaried(self.settings.visuals().lace.styles.archive.varied)
+            }
             ARCHIVE_EDIT => Value::ArchivePattern(self.archive_editing),
             ARCHIVE_ENABLE => Value::ArchiveEnabled(self.archive_active()),
             ARCHIVE_COLOURS => {
@@ -1245,6 +1598,15 @@ impl AppearanceUi {
             LACE_SPACING => Value::LaceSpacing(self.settings.visuals().lace.spacing),
             LACE_SERIFS => Value::LaceSerifs(self.settings.visuals().lace.serifs),
             LACE_SEED => Value::LaceSeed(self.settings.visuals().lace.seed as u8),
+            FLOURISH_ENABLE => Value::Flourishes(self.settings.visuals().lace.styles.flourishes),
+            field @ FLOURISH_SHAPE..FLOURISH_END => {
+                let i = field - FLOURISH_SHAPE;
+                Value::FlourishShape(
+                    i,
+                    crate::visuals::FlourishSettings::PARAMS[i]
+                        .step_of(self.settings.visuals().lace.styles.flourish.values()[i]),
+                )
+            }
             field => {
                 let index = field - FIRST_EFFECT;
                 let effect = Effect::ALL[index];
@@ -1256,13 +1618,13 @@ impl AppearanceUi {
     /// A row's value text, including what terminals manage themselves.
     fn field_text(&self, field: usize) -> String {
         if window_only(field, self.cell_backend, self.terminal_graphics) {
-            return "Window only".into();
+            return "Лише у вікні".into();
         }
-        if self.cell_backend && field != 0 {
-            return "Terminal setting".into();
+        if self.cell_backend && field != 0 && field != TYPEWRITER {
+            return "Параметр термінала".into();
         }
         if self.terminal_graphics && field == 5 {
-            return "Terminal pointer".into();
+            return "Курсор термінала".into();
         }
         let t = self.settings.editor_typography();
         match field {
@@ -1270,11 +1632,16 @@ impl AppearanceUi {
             1 if self.settings.framebuffer == Framebuffer::Auto => self
                 .settings
                 .resolution()
-                .map_or("Auto: Native".into(), |(w, h)| format!("Auto: {w}x{h}")),
+                .map_or("Авто: рідна".into(), |(w, h)| {
+                    format!("Авто: {w}×{h}")
+                }),
             1 => self.settings.framebuffer.name().into(),
+            2 if self.settings.vector_editor() => {
+                self.settings.vector_typography.family.name().into()
+            }
             2 => t.family.name().into(),
-            3 => format!("{}%", t.scale_percent()),
-            4 => format!("{}%", t.line_spacing),
+            3 => format!("{}%", self.settings.text_scale()),
+            4 => format!("{}%", self.settings.text_spacing()),
             5 => self.settings.mouse_cursor.name().into(),
             field => self.value_text(field),
         }
@@ -1283,43 +1650,103 @@ impl AppearanceUi {
     fn value_text(&self, field: usize) -> String {
         let v = self.settings.visuals();
         match self.selected(field) {
-            Value::Preset(preset) => preset.map_or("Off", Preset::name).into(),
-            Value::Custom => "Custom".into(),
+            Value::BackgroundMode(v) => v.name().into(),
+            Value::BackgroundStrength(v) | Value::BackgroundSpeed(v) => format!("{v}%"),
+            Value::InitialPen(v) => if v { "Увімк." } else { "Вимк." }.into(),
+            Value::InitialLines(v) => format!("{v} рядки"),
+            Value::InitialScope(v) => if v { "Усі" } else { "Перший" }.into(),
+            Value::InitialPattern(v) => v.name().into(),
+            Value::InitialPalette(v) => v.name().into(),
+            Value::InitialSeed(v) => v.to_string(),
+            Value::InitialGrid(v) => v.name().into(),
+            Value::InitialDetail(v) => v.name().into(),
+            Value::InitialDither(v) => format!("{v}%"),
+            Value::SparkMotion(_) => self
+                .settings
+                .visuals()
+                .lace
+                .styles
+                .typing_particles
+                .motion
+                .name(),
+            Value::SparkColours(v) => v.name().into(),
+            Value::SparkCount(v) => v.to_string(),
+            Value::SparkWind(v)
+            | Value::SparkGusts(v)
+            | Value::SparkSwirl(v)
+            | Value::SparkSpread(v)
+            | Value::SparkLife(v) => format!("{v}%"),
+            Value::Typewriter(on) | Value::SparkTrails(on) => {
+                if on { "Увімк." } else { "Вимк." }.into()
+            }
+            Value::VectorFont(family) => family.name().into(),
+            Value::EditorRender(mode) => mode.name().into(),
+            Value::EditorInitials(on) => if on { "Увімк." } else { "Вимк." }.into(),
+            Value::Kerning(on) | Value::FontLigatures(on) => if self.settings.vector_editor() {
+                if on {
+                    "Увімк."
+                } else {
+                    "Вимк."
+                }
+            } else {
+                "Лише вектор"
+            }
+            .into(),
+            Value::Preset(preset) => preset.map_or("Вимк.", Preset::name).into(),
+            Value::Custom => "Власний".into(),
             Value::Fps(fps) => format!("{fps} FPS"),
-            Value::Time(None) => "Live".into(),
+            Value::Time(None) => "Наживо".into(),
             Value::Time(Some(t)) => format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
             Value::Effect(index, _) => {
                 let effect = Effect::ALL[index];
                 effect.label(effect.get(&v.effects))
             }
-            Value::Shadow(on) => if on { "On" } else { "Off" }.into(),
+            Value::Shadow(on) => if on { "Увімк." } else { "Вимк." }.into(),
             Value::Offset(_, pixels) | Value::Inset(_, pixels) | Value::Corner(pixels) => {
                 pixels.to_string()
             }
             Value::Border(border) => border.name().into(),
             Value::Lace(_) => match &self.lace_unavailable {
-                Some(reason) => format!("Unavailable: {reason}"),
-                None => if v.lace.enabled { "On" } else { "Off" }.into(),
+                Some(reason) => format!("Недоступно: {reason}"),
+                None => if v.lace.enabled {
+                    "Увімк."
+                } else {
+                    "Вимк."
+                }
+                .into(),
             },
             Value::LaceDensity(n) | Value::LaceStrength(n) | Value::ArchiveStrength(n) => {
                 format!("{:.2}", f32::from(n) / 20.0)
             }
-            Value::LaceSpacing(n) => format!("{n} {}", if n == 1 { "cell" } else { "cells" }),
-            Value::LaceSerifs(on) => if on { "Strokes" } else { "Ignored" }.into(),
+            Value::LaceSpacing(n) => format!(
+                "{n} {}",
+                if n == 1 {
+                    "комірка"
+                } else {
+                    "комірок"
+                }
+            ),
+            Value::LaceSerifs(on) => if on {
+                "Штрихи"
+            } else {
+                "Ігнорувати"
+            }
+            .into(),
             Value::ByLetter(on)
             | Value::Dividers(on)
             | Value::Flourishes(on)
             | Value::Flicker(on)
             | Value::Grow(on)
-            | Value::CaretSparks(on) => if on { "On" } else { "Off" }.into(),
+            | Value::CaretSparks(on) => if on { "Увімк." } else { "Вимк." }.into(),
             Value::Editing(style) => style.name().into(),
             Value::ArchivePattern(number) => archive::pattern(number).name(),
-            Value::ArchiveEnabled(on) => if on { "On" } else { "Off" }.into(),
+            Value::ArchiveEnabled(on) => if on { "Увімк." } else { "Вимк." }.into(),
             Value::ArchiveColours(colours) => colours.name().into(),
             Value::ArchiveSize(size) => size.name().into(),
             Value::ArchiveArrangement(mode) => mode.name().into(),
             Value::ArchiveVariation(n) => n.to_string(),
-            Value::OrnOn(on) => if on { "On" } else { "Off" }.into(),
+            Value::ArchiveVaried(on) => if on { "Різні" } else { "Один" }.into(),
+            Value::OrnOn(on) => if on { "Увімк." } else { "Вимк." }.into(),
             Value::OrnMix(n) => format!("{:.2}", f32::from(n) / 20.0),
             Value::OrnColour(colour) => colour.name().into(),
             Value::OrnShape(i, step) => match self.editing.params()[i] {
@@ -1327,26 +1754,37 @@ impl AppearanceUi {
                 None => String::new(),
             },
             Value::LaceSeed(n) => n.to_string(),
+            Value::FlourishShape(i, step) => format!(
+                "{:.2}",
+                crate::visuals::FlourishSettings::PARAMS[i].value_at(step)
+            ),
             _ => String::new(),
         }
     }
     fn choices(&self, row: usize) -> Arc<Vec<Choice>> {
         // Terminals draw their own pointer, and their pictures skip the effect pass.
-        if (self.cell_backend && row != 0)
+        if (self.cell_backend && row != 0 && row != TYPEWRITER)
             || (self.terminal_graphics && row == 5)
             || window_only(row, self.cell_backend, self.terminal_graphics)
         {
             return Arc::new(vec![Choice {
                 label: if row >= STYLE_FIELDS {
-                    "Window only".into()
+                    "Лише у вікні".into()
                 } else {
-                    "Managed by the terminal emulator".into()
+                    "Керується емулятором термінала".into()
                 },
                 value: self.selected(row),
                 enabled: false,
             }]);
         }
-        if row == 2 {
+        if matches!(row, EDITOR_KERN | EDITOR_LIGA) && !self.settings.vector_editor() {
+            return Arc::new(vec![Choice {
+                label: "Лише вектор".into(),
+                value: self.selected(row),
+                enabled: false,
+            }]);
+        }
+        if row == 2 && !self.settings.vector_editor() {
             if let Some((query, choices)) = &*self.font_choices.borrow() {
                 if query == &self.font_query {
                     return choices.clone();
@@ -1354,6 +1792,129 @@ impl AppearanceUi {
             }
         }
         let choices = match row {
+            SPARK_MOTION => crate::lace::sparks::Motion::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::SparkMotion(v)))
+                .collect(),
+            SPARK_COLOURS => crate::lace::sparks::Colours::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::SparkColours(v)))
+                .collect(),
+            SPARK_COUNT => (1..=16)
+                .map(|v| Choice::new(v.to_string(), Value::SparkCount(v)))
+                .collect(),
+            SPARK_WIND | SPARK_GUSTS | SPARK_SWIRL => (0..=100)
+                .step_by(5)
+                .map(|v| {
+                    Choice::new(
+                        format!("{v}%"),
+                        match row {
+                            SPARK_WIND => Value::SparkWind(v),
+                            SPARK_GUSTS => Value::SparkGusts(v),
+                            _ => Value::SparkSwirl(v),
+                        },
+                    )
+                })
+                .collect(),
+            SPARK_SPREAD | SPARK_LIFE => (25..=200)
+                .step_by(25)
+                .map(|v| {
+                    Choice::new(
+                        format!("{v}%"),
+                        if row == SPARK_SPREAD {
+                            Value::SparkSpread(v)
+                        } else {
+                            Value::SparkLife(v)
+                        },
+                    )
+                })
+                .collect(),
+            TYPEWRITER | SPARK_TRAILS => [false, true]
+                .into_iter()
+                .map(|v| {
+                    Choice::new(
+                        if v { "Увімк." } else { "Вимк." }.into(),
+                        if row == TYPEWRITER {
+                            Value::Typewriter(v)
+                        } else {
+                            Value::SparkTrails(v)
+                        },
+                    )
+                })
+                .collect(),
+            INITIAL_PEN => [false, true]
+                .into_iter()
+                .map(|v| {
+                    Choice::new(
+                        if v { "Увімк." } else { "Вимк." }.into(),
+                        Value::InitialPen(v),
+                    )
+                })
+                .collect(),
+            INITIAL_LINES => (2..=4)
+                .map(|v| Choice::new(format!("{v} рядки"), Value::InitialLines(v)))
+                .collect(),
+            INITIAL_SCOPE => [false, true]
+                .into_iter()
+                .map(|v| {
+                    Choice::new(
+                        if v { "Усі" } else { "Перший" }.into(),
+                        Value::InitialScope(v),
+                    )
+                })
+                .collect(),
+            INITIAL_PATTERN => crate::publication::InitialPattern::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::InitialPattern(v)))
+                .collect(),
+            INITIAL_PALETTE => crate::publication::InitialPalette::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::InitialPalette(v)))
+                .collect(),
+            INITIAL_SEED => (0..=255)
+                .map(|v| Choice::new(v.to_string(), Value::InitialSeed(v)))
+                .collect(),
+            INITIAL_GRID => crate::publication::PixelGrid::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::InitialGrid(v)))
+                .collect(),
+            INITIAL_DETAIL => crate::publication::PixelDetail::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::InitialDetail(v)))
+                .collect(),
+            INITIAL_DITHER => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::InitialDither(v)))
+                .collect(),
+            EDITOR_INITIALS => [false, true]
+                .into_iter()
+                .map(|on| {
+                    Choice::new(
+                        if on { "Увімк." } else { "Вимк." }.into(),
+                        Value::EditorInitials(on),
+                    )
+                })
+                .collect(),
+            EDITOR_KERN | EDITOR_LIGA => [false, true]
+                .into_iter()
+                .map(|v| {
+                    Choice::new(
+                        if v { "Увімк." } else { "Вимк." }.into(),
+                        if row == EDITOR_KERN {
+                            Value::Kerning(v)
+                        } else {
+                            Value::FontLigatures(v)
+                        },
+                    )
+                })
+                .collect(),
+            EDITOR_RENDER => [
+                crate::appearance::EditorRender::Pixel,
+                crate::appearance::EditorRender::Vector,
+            ]
+            .into_iter()
+            .map(|v| Choice::new(v.name().into(), Value::EditorRender(v)))
+            .collect(),
             0 => Theme::ALL
                 .into_iter()
                 .map(|v| Choice::new(v.name().into(), Value::Theme(v)))
@@ -1362,6 +1923,22 @@ impl AppearanceUi {
                 .into_iter()
                 .map(|v| Choice::new(v.name().into(), Value::Screen(v)))
                 .collect(),
+            2 if self.settings.vector_editor() => {
+                let query = self.font_query.to_lowercase();
+                let mut choices: Vec<_> = crate::appearance::VectorFontFamily::ALL
+                    .into_iter()
+                    .filter(|v| v.name().to_lowercase().contains(&query))
+                    .map(|v| Choice::new(v.name().into(), Value::VectorFont(v)))
+                    .collect();
+                if choices.is_empty() {
+                    choices.push(Choice {
+                        label: "Шрифтів не знайдено".into(),
+                        value: self.selected(2),
+                        enabled: false,
+                    });
+                }
+                choices
+            }
             2 => {
                 let mut choices: Vec<Choice> = FontFamily::ALL
                     .into_iter()
@@ -1380,7 +1957,7 @@ impl AppearanceUi {
                                     f.disabled_reason
                                         .as_deref()
                                         .map(str::to_owned)
-                                        .unwrap_or_else(|| format!("UA {}/66", f.ukrainian))
+                                        .unwrap_or_else(|| format!("Укр. {}/66", f.ukrainian))
                                 ),
                                 value: Value::Font(FontFamily::Local(i as u16)),
                                 enabled: f.enabled(),
@@ -1393,7 +1970,7 @@ impl AppearanceUi {
                 }
                 if choices.is_empty() {
                     choices.push(Choice {
-                        label: format!("No fonts matching: {}", self.font_query),
+                        label: format!("Шрифтів не знайдено: {}", self.font_query),
                         value: self.selected(2),
                         enabled: false,
                     });
@@ -1406,7 +1983,7 @@ impl AppearanceUi {
                 .into_iter()
                 .map(|c| Choice::new(c.name().into(), Value::Cursor(c)))
                 .collect(),
-            PRESET => std::iter::once(Choice::new("Off".into(), Value::Preset(None)))
+            PRESET => std::iter::once(Choice::new("Вимк.".into(), Value::Preset(None)))
                 .chain(
                     Machine::ALL
                         .into_iter()
@@ -1415,17 +1992,34 @@ impl AppearanceUi {
                         .map(|p| Choice::new(p.name().into(), Value::Preset(Some(p)))),
                 )
                 .collect(),
+            BACKGROUND_MODE => crate::visuals::BackgroundMode::ALL
+                .into_iter()
+                .map(|v| Choice::new(v.name().into(), Value::BackgroundMode(v)))
+                .collect(),
+            BACKGROUND_STRENGTH => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::BackgroundStrength(v)))
+                .collect(),
+            BACKGROUND_SPEED => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::BackgroundSpeed(v)))
+                .collect(),
             FRAME_RATE => (4..=30)
                 .map(|fps| Choice::new(format!("{fps} FPS"), Value::Fps(fps)))
                 .collect(),
-            TIME => std::iter::once(Choice::new("Live".into(), Value::Time(None)))
+            TIME => std::iter::once(Choice::new("Наживо".into(), Value::Time(None)))
                 .chain((0..24).map(|hour| {
                     Choice::new(format!("{hour:02}:00"), Value::Time(Some(hour * 3600)))
                 }))
                 .collect(),
             SHADOW => [false, true]
                 .into_iter()
-                .map(|on| Choice::new(if on { "On" } else { "Off" }.into(), Value::Shadow(on)))
+                .map(|on| {
+                    Choice::new(
+                        if on { "Увімк." } else { "Вимк." }.into(),
+                        Value::Shadow(on),
+                    )
+                })
                 .collect(),
             BORDER => texted_app::visuals::Border::ALL
                 .into_iter()
@@ -1442,32 +2036,36 @@ impl AppearanceUi {
                 .into_iter()
                 .map(|on| Choice {
                     enabled: !on || self.lace_unavailable.is_none(),
-                    ..Choice::new(if on { "On" } else { "Off" }.into(), Value::Lace(on))
+                    ..Choice::new(if on { "Увімк." } else { "Вимк." }.into(), Value::Lace(on))
                 })
                 .collect(),
-            ORN_MATCH | LACE_DIVIDERS | LACE_FLOURISH | MOTION_FLICKER | MOTION_GROW
-            | MOTION_SPARKS => [false, true]
+            ORN_MATCH | LACE_DIVIDERS | LACE_FLOURISH | FLOURISH_ENABLE | MOTION_FLICKER
+            | MOTION_GROW | MOTION_SPARKS => [false, true]
                 .into_iter()
                 .map(|on| {
                     let value = match row {
                         ORN_MATCH => Value::ByLetter(on),
                         LACE_DIVIDERS => Value::Dividers(on),
-                        LACE_FLOURISH => Value::Flourishes(on),
+                        LACE_FLOURISH | FLOURISH_ENABLE => Value::Flourishes(on),
                         MOTION_FLICKER => Value::Flicker(on),
                         MOTION_GROW => Value::Grow(on),
                         _ => Value::CaretSparks(on),
                     };
-                    Choice::new(if on { "On" } else { "Off" }.into(), value)
+                    Choice::new(if on { "Увімк." } else { "Вимк." }.into(), value)
                 })
                 .collect(),
             // Styles that are on say so in the list.
+            DESIGN_EDIT => Design::ALL
+                .into_iter()
+                .map(|d| Choice::new(d.name().into(), Value::Design(d)))
+                .collect(),
             ORN_EDIT => {
                 let styles = self.settings.visuals().lace.styles;
                 LaceStyle::ALL
                     .into_iter()
                     .map(|style| {
                         let label = if styles.get(style).on {
-                            format!("{} (on)", style.name())
+                            format!("{} (увімк.)", style.name())
                         } else {
                             style.name().into()
                         };
@@ -1479,12 +2077,21 @@ impl AppearanceUi {
                 .iter()
                 .map(|p| Choice::new(p.name(), Value::ArchivePattern(p.number)))
                 .collect(),
+            ARCHIVE_VARIETY => [false, true]
+                .into_iter()
+                .map(|on| {
+                    Choice::new(
+                        if on { "Різні" } else { "Один" }.into(),
+                        Value::ArchiveVaried(on),
+                    )
+                })
+                .collect(),
             ARCHIVE_ENABLE => [false, true]
                 .into_iter()
                 .map(|on| Choice {
                     enabled: !on || self.lace_unavailable.is_none(),
                     ..Choice::new(
-                        if on { "On" } else { "Off" }.into(),
+                        if on { "Увімк." } else { "Вимк." }.into(),
                         Value::ArchiveEnabled(on),
                     )
                 })
@@ -1512,7 +2119,7 @@ impl AppearanceUi {
                 .into_iter()
                 .map(|on| Choice {
                     enabled: !on || self.lace_unavailable.is_none(),
-                    ..Choice::new(if on { "On" } else { "Off" }.into(), Value::OrnOn(on))
+                    ..Choice::new(if on { "Увімк." } else { "Вимк." }.into(), Value::OrnOn(on))
                 })
                 .collect(),
             ORN_MIX => (1..=20)
@@ -1531,7 +2138,7 @@ impl AppearanceUi {
                         })
                         .collect(),
                     None => vec![Choice {
-                        label: "None".into(),
+                        label: "Немає".into(),
                         value: Value::OrnShape(i, 0),
                         enabled: false,
                     }],
@@ -1558,17 +2165,40 @@ impl AppearanceUi {
                 .collect(),
             LACE_SPACING => (1..=3)
                 .map(|n| {
-                    let label = format!("{n} {}", if n == 1 { "cell" } else { "cells" });
+                    let label = format!(
+                        "{n} {}",
+                        if n == 1 {
+                            "комірка"
+                        } else {
+                            "комірок"
+                        }
+                    );
                     Choice::new(label, Value::LaceSpacing(n))
                 })
                 .collect(),
             LACE_SERIFS => [false, true]
                 .into_iter()
                 .map(|on| {
-                    let label = if on { "Strokes" } else { "Ignored" };
+                    let label = if on {
+                        "Штрихи"
+                    } else {
+                        "Ігнорувати"
+                    };
                     Choice::new(label.into(), Value::LaceSerifs(on))
                 })
                 .collect(),
+            field @ FLOURISH_SHAPE..FLOURISH_END => {
+                let i = field - FLOURISH_SHAPE;
+                let p = crate::visuals::FlourishSettings::PARAMS[i];
+                (0..=p.steps())
+                    .map(|step| {
+                        Choice::new(
+                            format!("{:.2}", p.value_at(step)),
+                            Value::FlourishShape(i, step),
+                        )
+                    })
+                    .collect()
+            }
             LACE_SEED => (1..=32)
                 .map(|n| Choice::new(n.to_string(), Value::LaceSeed(n)))
                 .collect(),
@@ -1588,16 +2218,15 @@ impl AppearanceUi {
                     .collect()
             }
             row => {
-                let t = self.settings.editor_typography();
                 let mut numbers: Vec<u16> = if row == 3 {
                     (10..=800).step_by(10).collect()
                 } else {
                     (100..=180).step_by(10).collect()
                 };
                 let selected = if row == 3 {
-                    t.scale_percent()
+                    self.settings.text_scale()
                 } else {
-                    t.line_spacing
+                    self.settings.text_spacing()
                 };
                 if !numbers.contains(&selected) {
                     numbers.push(selected);
@@ -1665,6 +2294,13 @@ impl AppearanceUi {
     }
     fn open_dropdown(&mut self, row: usize, width: usize, height: usize, compact: bool) {
         self.cancel_preview();
+        if matches!(row, EDITOR_KERN | EDITOR_LIGA) && !self.settings.vector_editor() {
+            return;
+        }
+        if row == SPARK_MOTION {
+            self.set_focus(row);
+            return;
+        }
         self.origin = Some(self.settings.clone());
         self.font_query.clear();
         let choices = self.choices(row);
@@ -1738,7 +2374,10 @@ impl AppearanceUi {
                 (self.scroll + 1).min(most)
             };
             // Keep the focus on a row that is still shown.
-            if !matches!(self.focus, ORN_EDIT | ARCHIVE_EDIT) && self.slot_of(self.focus).is_none()
+            if !matches!(
+                self.focus,
+                ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION
+            ) && self.slot_of(self.focus).is_none()
             {
                 let edge = if rows > 0.0 { visible - 1 } else { 0 };
                 self.focus = self.field_at(edge).unwrap_or(self.focus);
@@ -1762,10 +2401,19 @@ impl AppearanceUi {
     }
     pub fn zoom(&mut self, delta: i32) {
         self.cancel_preview();
-        self.settings.editor_typography_mut().resize(delta);
+        if self.settings.vector_editor() {
+            let t = &mut self.settings.vector_typography;
+            t.zoom_percent = (i32::from(t.zoom_percent) + delta * 10).clamp(10, 800) as u16;
+        } else {
+            self.settings.editor_typography_mut().resize(delta);
+        }
     }
     pub fn reset_size(&mut self) {
         self.cancel_preview();
+        if self.settings.vector_editor() {
+            self.settings.vector_typography.zoom_percent = 100;
+            return;
+        }
         let size = self.settings.editor_typography().family.cell().1;
         let t = self.settings.editor_typography_mut();
         t.size_px = size;
@@ -1789,6 +2437,8 @@ impl AppearanceUi {
             match hit_panel(&panel, x, y) {
                 Some(Hit::Tab(tab)) => return self.turn_tab(tab),
                 Some(Hit::TabStep(forward)) => return self.step_tab(!forward),
+                Some(Hit::Group(group)) => return self.turn_group(group),
+                Some(Hit::GroupStep(forward)) => return self.step_group(!forward),
                 _ => {}
             }
         }
@@ -1830,6 +2480,13 @@ impl AppearanceUi {
             }
             return;
         }
+        if self.tab() == MOTION_TAB {
+            if let Some(index) = motion_ui::hit(&panel, compact, height, self.motion_editing, x, y)
+            {
+                self.toggle_motion(index);
+                return;
+            }
+        }
         if self.tab() == PALETTE_TAB {
             let p = self.panel(width, height, compact);
             if let Some((theme, _)) = self.cards(&p).into_iter().find(|(_, r)| r.contains(x, y)) {
@@ -1840,6 +2497,22 @@ impl AppearanceUi {
             if matches!(hit_panel(&p, x, y), Some(Hit::Field(_))) {
                 return;
             }
+        }
+        if self.tab() == DESIGN_TAB {
+            let layout = design_ui::layout(width, height, compact, self.position);
+            if let Some(index) = design_ui::hit(&layout, x, y, self.design_editing) {
+                self.cancel_preview();
+                self.select_design(index);
+                return;
+            }
+        }
+        if self.tab() == FLOURISH_TAB
+            && ornament::flourish_layout(width, height, compact, self.position)
+                .button
+                .contains(x, y)
+        {
+            self.regenerate_ornament();
+            return;
         }
         if self.tab() == ORN_TAB {
             let layout = ornament::Layout::new(width, height, compact, self.position);
@@ -1856,6 +2529,7 @@ impl AppearanceUi {
                         self.toggle_ornament();
                     }
                     ornament::Action::Step(delta) => self.step_ornament(delta),
+                    ornament::Action::Regenerate => self.regenerate_ornament(),
                 }
                 return;
             }
@@ -1880,7 +2554,7 @@ impl AppearanceUi {
                     self.press_field(field, x, width, height, compact);
                 }
             }
-            Some(Hit::Tab(_) | Hit::TabStep(_)) | None => {}
+            Some(Hit::Tab(_) | Hit::TabStep(_) | Hit::Group(_) | Hit::GroupStep(_)) | None => {}
         }
     }
     pub fn key(&mut self, input: &KeyInput<'_>, width: usize, height: usize, compact: bool) {
@@ -1934,7 +2608,7 @@ impl AppearanceUi {
                 Key::Named(NamedKey::Tab) => {
                     self.cancel_preview();
                     if input.modifiers.control_key() {
-                        self.step_tab(input.modifiers.shift_key());
+                        self.step_group(input.modifiers.shift_key());
                     } else {
                         self.step_focus(input.modifiers.shift_key());
                     }
@@ -1980,14 +2654,40 @@ impl AppearanceUi {
             self.dropdown = Some(d);
             return;
         }
+        if self.focus == SPARK_MOTION {
+            if activate {
+                self.toggle_motion(self.motion_editing);
+                return;
+            }
+            let len = crate::lace::sparks::Motion::ALL.len();
+            match input.logical {
+                Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
+                    self.motion_editing = (self.motion_editing + 1) % len;
+                    return;
+                }
+                Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => {
+                    self.motion_editing = (self.motion_editing + len - 1) % len;
+                    return;
+                }
+                _ => {}
+            }
+        }
         match input.logical {
             Key::Named(NamedKey::Escape) => self.set_open(false),
             Key::Named(NamedKey::Tab) if input.modifiers.control_key() => {
-                self.step_tab(input.modifiers.shift_key())
+                self.step_group(input.modifiers.shift_key())
             }
             Key::Named(NamedKey::Tab) => self.step_focus(input.modifiers.shift_key()),
             Key::Named(NamedKey::PageUp) => self.step_tab(true),
             Key::Named(NamedKey::PageDown) => self.step_tab(false),
+            _ if activate && self.focus == DESIGN_EDIT => self.select_design(self.design_editing),
+            Key::Named(key) if self.focus == DESIGN_EDIT => match key {
+                NamedKey::ArrowLeft | NamedKey::ArrowUp => self.step_design(-1),
+                NamedKey::ArrowRight | NamedKey::ArrowDown => self.step_design(1),
+                NamedKey::Home => self.select_design(0),
+                NamedKey::End => self.select_design(Design::ALL.len() - 1),
+                _ => {}
+            },
             _ if activate && self.focus == ARCHIVE_EDIT => self.toggle_archive(),
             Key::Named(key) if self.focus == ARCHIVE_EDIT => match key {
                 NamedKey::ArrowLeft | NamedKey::ArrowUp => self.step_archive(-1),
@@ -1996,6 +2696,15 @@ impl AppearanceUi {
                 NamedKey::End => self.select_archive(archive::patterns().last().unwrap().number),
                 _ => {}
             },
+            Key::Character(ch)
+                if (self.focus == ORN_EDIT || self.tab() == FLOURISH_TAB)
+                    && ch.eq_ignore_ascii_case("n")
+                    && !input.modifiers.super_key()
+                    && !input.modifiers.control_key()
+                    && !input.modifiers.alt_key() =>
+            {
+                self.regenerate_ornament()
+            }
             _ if activate && self.focus == ORN_EDIT => self.toggle_ornament(),
             Key::Named(key) if self.focus == ORN_EDIT => match key {
                 NamedKey::ArrowLeft | NamedKey::ArrowUp => self.step_ornament(-1),
@@ -2104,38 +2813,85 @@ impl AppearanceUi {
         );
         let top = if compact { 4 } else { 16 };
         let current = self.tab();
-        let mut title = |draws: &mut DrawList, at: Rect, text: &str, color: u32, under: bool| {
-            label(
-                draws,
-                font,
-                (width, height),
-                (at.x, r.y + top),
-                text,
-                color,
-                at.w,
-            );
-            if under {
-                let y = r.y + top + if compact { 9 } else { 18 };
-                let w = text.chars().count() * if compact { 8 } else { 9 };
-                draw_rect(draws, width, height, at.x, y, w, 1, c.status_accent);
-            }
-        };
-        match p.tabs() {
-            TabStrip::Titles(titles) => {
-                for (index, at) in titles.into_iter().enumerate() {
-                    let active = index == current;
-                    let color = if active { c.text } else { c.status_text };
-                    title(draws, at, TABS[index].name, color, active);
+        let group = group_of(current);
+        let mut title =
+            |draws: &mut DrawList, at: Rect, text: &str, color: u32, active: bool, root: bool| {
+                if root && active {
+                    draw_box(
+                        draws,
+                        width,
+                        height,
+                        at.x.saturating_sub(3),
+                        at.y,
+                        at.w,
+                        at.h,
+                        c.input_bg,
+                        c.input_border,
+                    );
                 }
-            }
-            TabStrip::Pager {
-                back,
-                title: name,
-                forward,
-            } => {
-                title(draws, back, "<", c.status_accent, false);
-                title(draws, name, TABS[current].name, c.text, true);
-                title(draws, forward, ">", c.status_accent, false);
+                label(
+                    draws,
+                    font,
+                    (width, height),
+                    (at.x, at.y + if compact { 1 } else { 6 }),
+                    text,
+                    color,
+                    at.w,
+                );
+                if active {
+                    draw_rect(
+                        draws,
+                        width,
+                        height,
+                        at.x,
+                        at.y + at.h - 1,
+                        (text.chars().count() * if compact { 8 } else { 9 }).min(at.w),
+                        1,
+                        c.status_accent,
+                    );
+                }
+            };
+        for root in [true, false] {
+            let strip = if root { p.groups() } else { p.tabs() };
+            match strip {
+                TabStrip::Titles(titles) => {
+                    for (i, at) in titles.into_iter().enumerate() {
+                        let (name, active) = if root {
+                            (GROUPS[i].name, i == group)
+                        } else {
+                            let section = GROUPS[group].sections[i];
+                            (TABS[section].name, section == current)
+                        };
+                        title(
+                            draws,
+                            at,
+                            name,
+                            if active { c.text } else { c.status_text },
+                            active,
+                            root,
+                        );
+                    }
+                }
+                TabStrip::Pager {
+                    back,
+                    title: at,
+                    forward,
+                } => {
+                    title(draws, back, "<", c.status_accent, false, root);
+                    title(
+                        draws,
+                        at,
+                        if root {
+                            GROUPS[group].name
+                        } else {
+                            TABS[current].name
+                        },
+                        c.text,
+                        true,
+                        root,
+                    );
+                    title(draws, forward, ">", c.status_accent, false, root);
+                }
             }
         }
         label(
@@ -2147,60 +2903,109 @@ impl AppearanceUi {
             c.text,
             16,
         );
-        label(
-            draws,
-            font,
-            (width, height),
-            (r.x + p.pad, r.y + if compact { 20 } else { 48 }),
-            &if self.dropdown.is_some_and(|d| d.field == 2) {
-                format!(
-                    "Find font: {}",
-                    if self.font_query.is_empty() {
-                        "type a name"
-                    } else {
-                        &self.font_query
-                    }
-                )
-            } else if self.row_fields().count() > p.rows {
-                let total = self.row_fields().count();
-                let first = self.scroll + 1;
-                let last = (self.scroll + p.rows).min(total);
-                format!(
-                    "Rows {first}-{last} of {total}{}",
+        if p.help {
+            label(
+                draws,
+                font,
+                (width, height),
+                (r.x + p.pad, r.y + if compact { 36 } else { 80 }),
+                &if self.dropdown.is_some_and(|d| d.field == 2) {
+                    format!(
+                        "Шрифт: {}",
+                        if self.font_query.is_empty() {
+                            "введіть назву"
+                        } else {
+                            &self.font_query
+                        }
+                    )
+                } else if self.row_fields().count() > p.rows {
+                    let total = self.row_fields().count();
+                    let first = self.scroll + 1;
+                    let last = (self.scroll + p.rows).min(total);
+                    format!(
+                        "Рядки {first}–{last} із {total}{}",
+                        if compact {
+                            ""
+                        } else if matches!(current, ARCHIVE_TAB | ORN_TAB) {
+                            "  Tab: поле  Стрілки: зміна"
+                        } else {
+                            "  Tab: поле  PgUp/PgDn: розділ"
+                        }
+                    )
+                } else if current == DESIGN_TAB {
                     if compact {
-                        ""
-                    } else if matches!(current, ARCHIVE_TAB | ORN_TAB) {
-                        "  Tab: control  Arrows: change"
+                        "Стрілки: дизайн".into()
                     } else {
-                        "  Tab: field  Enter: list"
+                        "Клік або стрілки: шрифт, палітра й орнаменти".into()
                     }
-                )
-            } else if current == ARCHIVE_TAB {
-                if compact {
-                    "Arrows: pattern".into()
+                } else if current == ARCHIVE_TAB {
+                    if compact {
+                        "Стрілки: візерунок".into()
+                    } else {
+                        "Клік або стрілки: візерунок   Пробіл: увімк.   Tab: поля".into()
+                    }
+                } else if current == ORN_TAB {
+                    if compact {
+                        "Стрілки: стиль  Пробіл: увімк.".into()
+                    } else {
+                        "Клік: стиль   Прапорець: увімк.   Стрілки: стиль   Пробіл: увімк.".into()
+                    }
+                } else if current == PALETTE_TAB && compact {
+                    "Стрілки: палітра".into()
+                } else if current == PALETTE_TAB {
+                    "Ctrl+Tab: група  PgUp/PgDn: розділ  Стрілки: палітра".into()
+                } else if compact {
+                    "Tab: поле  Enter: список".into()
                 } else {
-                    "Click or arrows: use pattern   Space: on/off   Tab: controls".into()
-                }
-            } else if current == ORN_TAB {
-                if compact {
-                    "Arrows: style  Space: on".into()
-                } else {
-                    "Click: edit style   Checkbox: enable   Arrows: style   Space: on/off".into()
-                }
-            } else if current == PALETTE_TAB && compact {
-                "Arrows: palette".into()
-            } else if current == PALETTE_TAB {
-                "Arrows or click: palette  PgUp/PgDn: tab  Esc: close".into()
-            } else if compact {
-                "Tab: field  Enter: list".into()
-            } else {
-                "Tab: field  Enter: list  Arrows: slider  PgUp/PgDn: tab".into()
-            },
-            c.status_text,
-            r.w.saturating_sub(2 * p.pad),
-        );
+                    "Ctrl+Tab: група  PgUp/PgDn: розділ  Tab: поле".into()
+                },
+                c.status_text,
+                r.w.saturating_sub(2 * p.pad),
+            );
+        }
+        if current == INITIAL_TAB {
+            self.initial_preview.paint(
+                draws,
+                font,
+                &p,
+                (width, height),
+                compact,
+                self.settings.editor_initial_style,
+                self.settings.editor_render == crate::appearance::EditorRender::Vector,
+                &c,
+                self.cell_backend,
+            );
+        }
+        if current == MOTION_TAB {
+            let settings = self.settings.visuals().lace.styles.typing_particles;
+            self.motion_preview.paint(
+                draws,
+                font,
+                &p,
+                (width, height),
+                compact,
+                settings,
+                crate::typing_effects::colour(self.settings.visuals().lace.styles, &c),
+                &c,
+                self.focus == SPARK_MOTION,
+                self.motion_editing,
+                self.cell_backend,
+            );
+        }
         if current == PALETTE_TAB {
             self.paint_palettes(draws, font, &p, (width, height), compact);
+        }
+        if current == DESIGN_TAB {
+            self.design_preview.paint(
+                draws,
+                font,
+                &design_ui::layout(width, height, compact, self.position),
+                (width, height),
+                self.design_editing,
+                Design::ALL[self.design_editing].matches(&self.settings),
+                &c,
+                self.cell_backend,
+            );
         }
         if current == ARCHIVE_TAB {
             let active = self.archive_active();
@@ -2219,6 +3024,19 @@ impl AppearanceUi {
                 self.lace_unavailable.as_deref(),
             );
         }
+        if current == FLOURISH_TAB {
+            self.ornament_previews.paint_flourishes(
+                draws,
+                font,
+                &ornament::flourish_layout(width, height, compact, self.position),
+                (width, height),
+                &self.settings.visuals().lace.styles,
+                self.settings.visuals().lace.seed,
+                self.editing,
+                &c,
+                self.cell_backend,
+            );
+        }
         if current == ORN_TAB {
             self.ornament_previews.paint(
                 draws,
@@ -2226,6 +3044,7 @@ impl AppearanceUi {
                 &ornament::Layout::new(width, height, compact, self.position),
                 (width, height),
                 &self.settings.visuals().lace.styles,
+                self.settings.visuals().lace.seed,
                 self.editing,
                 &c,
                 self.focus == ORN_EDIT,
@@ -2325,20 +3144,22 @@ impl AppearanceUi {
                 c.text,
                 room,
             );
-            label(
-                draws,
-                font,
-                (width, height),
-                (
-                    field_rect.x + field_rect.w.saturating_sub(if compact { 12 } else { 24 }),
-                    text_y,
-                ),
-                "v",
-                c.status_accent,
-                16,
-            );
+            if !matches!(field, EDITOR_KERN | EDITOR_LIGA) || self.settings.vector_editor() {
+                label(
+                    draws,
+                    font,
+                    (width, height),
+                    (
+                        field_rect.x + field_rect.w.saturating_sub(if compact { 12 } else { 24 }),
+                        text_y,
+                    ),
+                    "v",
+                    c.status_accent,
+                    16,
+                );
+            }
         }
-        for (rect, text) in [(p.reset(), self.reset_label(compact)), (p.done(), "Done")] {
+        for (rect, text) in [(p.reset(), self.reset_label(compact)), (p.done(), "Готово")] {
             draw_box(
                 draws,
                 width,
@@ -2366,7 +3187,7 @@ impl AppearanceUi {
             (width, height),
             (r.x + p.pad, r.y + p.buttons + p.row_h + 4),
             if self.previewing() {
-                "Preview: Enter keeps, Esc restores"
+                "Перегляд: Enter — прийняти, Esc — відновити"
             } else {
                 &self.save_status
             },
@@ -2468,7 +3289,7 @@ impl AppearanceUi {
             return;
         };
         let title_y = strip.y + if compact { 4 } else { 5 };
-        let title = if compact { "Colors" } else { "Colours" };
+        let title = "Кольори";
         label(
             draws,
             font,
@@ -2768,6 +3589,48 @@ impl AppearanceUi {
                 }),
             );
             if d.field == 2 && choice.enabled {
+                if let Value::VectorFont(family) = choice.value {
+                    let size = row.h.saturating_sub(6).clamp(12, 96) as u16;
+                    let index = self
+                        .outline_previews
+                        .iter()
+                        .position(|(f, s, _)| *f == family && *s == size)
+                        .unwrap_or_else(|| {
+                            if self.outline_previews.len() == 8 {
+                                self.outline_previews.remove(0);
+                            }
+                            self.outline_previews.push((
+                                family,
+                                size,
+                                crate::editor_typography::VectorFont::new(
+                                    crate::appearance::VectorTypography {
+                                        family,
+                                        size_px: size,
+                                        ..Default::default()
+                                    },
+                                ),
+                            ));
+                            self.outline_previews.len() - 1
+                        });
+                    let available = if compact { 64. } else { 150. };
+                    let x = (row.x + row.w) as f32 - available - 8.;
+                    self.outline_previews[index].2.draw(
+                        draws,
+                        if family == crate::appearance::VectorFontFamily::Cursive {
+                            "мама пишу щастя"
+                        } else {
+                            "Їжак ґанок"
+                        },
+                        [x, row.y as f32 + 3.],
+                        [
+                            x,
+                            row.y as f32,
+                            (row.x + row.w - 4) as f32,
+                            (row.y + row.h) as f32,
+                        ],
+                        c.text,
+                    );
+                }
                 if let Value::Font(family) = choice.value {
                     let available = if compact { 64.0 } else { 150.0 };
                     self.preview_font(family).draw_preview(
@@ -2817,6 +3680,9 @@ fn twentieths(amount: f32) -> u8 {
 }
 /// A shape setting's value: a chance as a percentage, a size in font pixels.
 fn shape_label(p: &texted_app::visuals::StyleParam, value: f32) -> String {
+    if p.title == "Цикл, сек" {
+        return format!("{value:.1} с");
+    }
     if p.high <= 1.0 {
         format!("{:.0}%", value * 100.0)
     } else if p.step < 0.5 {
@@ -2827,6 +3693,44 @@ fn shape_label(p: &texted_app::visuals::StyleParam, value: f32) -> String {
 }
 /// Row titles; compact ones fit seven 8-pixel cells.
 fn field_title(field: usize, compact: bool) -> &'static str {
+    match (field, compact) {
+        (BACKGROUND_MODE, _) => return "Шейдер",
+        (BACKGROUND_STRENGTH, _) => return "Сила",
+        (BACKGROUND_SPEED, _) => return "Темп",
+        (TYPEWRITER, true) => return "Машинка",
+        (INITIAL_LINES, true) => return "Висота",
+        (INITIAL_LINES, false) => return "Висота буквиці",
+        (INITIAL_SCOPE, true) => return "Абзаци",
+        (INITIAL_SCOPE, false) => return "Абзаци",
+        (INITIAL_PATTERN, true) => return "Візер.",
+        (INITIAL_PATTERN, false) => return "Орнамент буквиці",
+        (INITIAL_PALETTE, true) => return "Колір",
+        (INITIAL_PALETTE, false) => return "Палітра буквиці",
+        (INITIAL_SEED, true) => return "Варіант",
+        (INITIAL_SEED, false) => return "Варіант",
+        (INITIAL_GRID, true) => return "Сітка",
+        (INITIAL_GRID, false) => return "Піксельна сітка",
+        (INITIAL_DETAIL, true) => return "Деталі",
+        (INITIAL_DETAIL, false) => return "Деталі",
+        (INITIAL_PEN, true) => return "Перо",
+        (INITIAL_PEN, false) => return "Промальовування пером",
+        (INITIAL_DITHER, true) => return "Дизер",
+        (INITIAL_DITHER, false) => return "Дизеринг",
+        (TYPEWRITER, false) => return "Друкарська машинка",
+        (ARCHIVE_VARIETY, true) => return "Набір",
+        (ARCHIVE_VARIETY, false) => return "Візерунки",
+        (SPARK_MOTION, _) => return "Рух",
+        (SPARK_COLOURS, _) => return "Кольори",
+        (SPARK_COUNT, _) => return "Частки",
+        (SPARK_SPREAD, _) => return "Розліт",
+        (SPARK_LIFE, _) => return "Час",
+        (SPARK_TRAILS, _) => return "Шлейфи",
+        (SPARK_WIND, _) => return "Вітер",
+        (SPARK_GUSTS, _) => return "Пориви",
+        (SPARK_SWIRL, true) => return "Вихори",
+        (SPARK_SWIRL, false) => return "Завихрення",
+        _ => {}
+    }
     if (FIRST_EFFECT..SHADOW).contains(&field) {
         let effect = Effect::ALL[field - FIRST_EFFECT];
         return if compact {
@@ -2835,61 +3739,124 @@ fn field_title(field: usize, compact: bool) -> &'static str {
             effect.title()
         };
     }
-    const COMPACT: [&str; FIELDS - Effect::ALL.len()] = [
-        "Palette", "Screen", "Font", "Size", "Spacing", "Cursor", "Preset", "FPS", "Time",
-        "Shadow", "Shad X", "Shad Y", "Border", "Corner", "Inset X", "Inset Y",
+    const COMPACT: [&str; TYPEWRITER - Effect::ALL.len()] = [
+        "Палітра",
+        "Екран",
+        "Шрифт",
+        "Розмір",
+        "Інтерв.",
+        "Курсор",
+        "Набір",
+        "FPS",
+        "Час",
+        "Тінь",
+        "Тінь X",
+        "Тінь Y",
+        "Межа",
+        "Кут",
+        "Відст X",
+        "Відст Y",
         // The Lace tab's rows.
-        "Lace", "Density", "Str", "Spacing", "Serifs", "Pattern", "Divider", "Swash",
+        "Плетиво",
+        "Густота",
+        "Сила",
+        "Інтерв.",
+        "Зарубки",
+        "Візер.",
+        "Розділ.",
+        "Розчерк",
         // The Ornament tab's rows; the shape rows take the edited style's titles.
-        "Letters", "Edit", "Use", "Mix", "Colour", "Size", "Spacing", "Detail",
+        "Літери",
+        "Змінити",
+        "Увімк.",
+        "Суміш",
+        "Колір",
+        "Розмір",
+        "Інтерв.",
+        "Деталі",
         // The Motion tab's rows.
-        "Flicker", "Grow", "Sparks", "Lace", "Pattern", "UPA", "Colour", "Size", "Str", "Layout",
-        "Variant",
+        "Мерехт.",
+        "Ріст",
+        "Набір",
+        "Плетиво",
+        "Візер.",
+        "УПА",
+        "Колір",
+        "Розмір",
+        "Сила",
+        "Схема",
+        "Варіант",
+        "Дизайн",
+        "Розчерк",
+        "Довжина",
+        "Висота",
+        "Вигин",
+        "Поворот",
+        "Гілки",
+        "Розліт",
+        "Варіац.",
+        "Рендер",
+        "Кернінг",
+        "Лігат.",
+        "Буквиця",
     ];
-    const FULL: [&str; FIELDS - Effect::ALL.len()] = [
-        "Palette",
-        "Resolution",
-        "Editor font",
-        "Text scale",
-        "Line height",
-        "Mouse cursor",
-        "Preset",
-        "Frame rate",
-        "Time of day",
-        "Shadow",
-        "Shadow X",
-        "Shadow Y",
-        "Border",
-        "Corner inset",
-        "Inset X",
-        "Inset Y",
-        "Lace",
-        "Density",
-        "Strength",
-        "Spacing",
-        "Serifs",
-        "Pattern",
-        "Dividers",
-        "Flourishes",
-        "By letter",
-        "Edit style",
-        "Use style",
-        "Mix",
-        "Colour",
-        "Size",
-        "Spacing",
-        "Detail",
-        "Flicker",
-        "Grow",
-        "Caret sparks",
-        "Ornaments",
-        "UPA pattern",
-        "UPA dividers",
-        "Colour",
-        "Size",
-        "Strength",
-        "Layout",
-        "Variation",
+    const FULL: [&str; TYPEWRITER - Effect::ALL.len()] = [
+        "Палітра",
+        "Роздільність",
+        "Шрифт редактора",
+        "Масштаб тексту",
+        "Висота рядка",
+        "Курсор миші",
+        "Набір",
+        "Частота кадрів",
+        "Час доби",
+        "Тінь",
+        "Тінь X",
+        "Тінь Y",
+        "Межа",
+        "Відступ кута",
+        "Відст X",
+        "Відст Y",
+        "Плетиво",
+        "Густота",
+        "Сила",
+        "Інтерв.",
+        "Зарубки",
+        "Візер.",
+        "Розділювачі",
+        "Розчерки",
+        "За літерою",
+        "Редагувати стиль",
+        "Увімкнути стиль",
+        "Суміш",
+        "Колір",
+        "Розмір",
+        "Інтерв.",
+        "Деталі",
+        "Мерехт.",
+        "Ріст",
+        "Ефекти набору",
+        "Орнаменти",
+        "Візерунок УПА",
+        "Розділювачі УПА",
+        "Колір",
+        "Розмір",
+        "Сила",
+        "Схема",
+        "Варіація",
+        "Дизайн",
+        "Розчерки",
+        "Довжина",
+        "Висота",
+        "Вигин",
+        "Поворот кінця",
+        "Галуження",
+        "Розліт",
+        "Варіація",
+        "Відображення",
+        "Кернінг",
+        "Лігатури шрифту",
+        "Буквиці в тексті",
     ];
     let index = if field >= SHADOW {
         field - Effect::ALL.len()
@@ -2921,6 +3888,149 @@ mod tests {
     use texted_app::{appearance::Theme, visuals::Visuals};
     use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
     #[test]
+    fn cursive_font_picker_roundtrips_the_prototype() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        pick(&mut ui, EDITOR_RENDER, "Векторний");
+        pick(&mut ui, 2, "Почерк — прототип");
+        assert_eq!(
+            ui.settings.vector_typography.family,
+            crate::appearance::VectorFontFamily::Cursive
+        );
+        let saved = serde_json::to_string(&ui.settings).unwrap();
+        let restored: Appearance = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            restored.vector_typography.family,
+            crate::appearance::VectorFontFamily::Cursive
+        );
+        assert_eq!(crate::publication_vector::FONT_NAME, "Cormorant Garamond");
+    }
+    #[test]
+    fn caveat_font_picker_persists_independently_of_bitmap_and_publication() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        let bitmap = ui.settings.editor_typography();
+        pick(&mut ui, EDITOR_RENDER, "Векторний");
+        pick(&mut ui, 2, "Caveat");
+        assert_eq!(ui.field_text(2), "Caveat");
+        assert_eq!(
+            ui.settings.vector_typography.family,
+            crate::appearance::VectorFontFamily::Caveat
+        );
+        assert_eq!(ui.settings.editor_typography(), bitmap);
+        let saved = serde_json::to_string(&ui.settings).unwrap();
+        let restored: Appearance = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            restored.vector_typography.family,
+            crate::appearance::VectorFontFamily::Caveat
+        );
+        let legacy: Appearance = serde_json::from_str(
+            r#"{"editor_render":"vector","vector_typography":{"size_px":40}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.vector_typography.family,
+            crate::appearance::VectorFontFamily::CormorantGaramond
+        );
+        pick(&mut ui, EDITOR_RENDER, "Піксельний");
+        pick(&mut ui, EDITOR_RENDER, "Векторний");
+        assert_eq!(ui.field_text(2), "Caveat");
+        assert_eq!(crate::publication_vector::FONT_NAME, "Cormorant Garamond");
+        ui.set_open(true);
+        for (w, h, compact) in [(980, 700, false), (320, 200, true)] {
+            ui.open_dropdown(2, w, h, compact);
+            let mut font = FontEngine::new(if compact { 8. } else { 16. });
+            let mut draws = DrawList::default();
+            ui.paint(&mut draws, &mut font, w, h, compact);
+            assert!(ui.outline_previews.len() >= 2);
+            if let Some(dir) = std::env::var_os("SUVIY_CAVEAT_REVIEW") {
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut raster = crate::raster::Rasterizer::default();
+                let pixels = raster
+                    .render(
+                        &draws,
+                        w as u32,
+                        h as u32,
+                        crate::framebuffer::ScreenMapping::new((w as u32, h as u32), None),
+                    )
+                    .unwrap();
+                let mut image = format!("P6\n{w} {h}\n255\n").into_bytes();
+                image.extend_from_slice(pixels);
+                std::fs::write(
+                    std::path::PathBuf::from(dir).join(format!("caveat-picker-{w}.ppm")),
+                    image,
+                )
+                .unwrap();
+            }
+        }
+    }
+    #[test]
+    fn designs_apply_without_lists_and_preview_fits_each_canvas() {
+        use crate::{framebuffer::ScreenMapping, raster::Rasterizer};
+        for (w, h, compact) in [
+            (980, 700, false),
+            (700, 500, false),
+            (320, 200, true),
+            (160, 144, true),
+        ] {
+            let mut ui = AppearanceUi::new(Appearance::default());
+            ui.set_open(true);
+            ui.set_focus(DESIGN_EDIT);
+            let mut font = FontEngine::new(if compact { 8.0 } else { 16.0 });
+            for index in 0..Design::ALL.len() {
+                ui.design_editing = index;
+                let l = design_ui::layout(w, h, compact, None);
+                let (_, r) = design_ui::cards(&l, index)
+                    .into_iter()
+                    .find(|(i, _)| *i == index)
+                    .unwrap();
+                ui.click(w, h, (r.x + r.w / 2) as f32, (r.y + 4) as f32, compact);
+                assert!(Design::ALL[index].matches(&ui.settings));
+                assert!(ui.take_accepted() && ui.dropdown.is_none());
+                let settings = ui.settings.clone();
+                let mut draws = DrawList::default();
+                ui.paint(&mut draws, &mut font, w, h, compact);
+                assert_eq!(ui.settings, settings, "painting cannot apply a preset");
+                assert!(
+                    l.panel.rect.x + l.panel.rect.w <= w && l.panel.rect.y + l.panel.rect.h <= h
+                );
+                assert!(l.preview.y + l.preview.h <= l.panel.done().y);
+                for d in &draws.draws {
+                    assert!(d.rect[0] >= 0.0 && d.rect[1] >= 0.0);
+                    assert!(d.rect[0] + d.rect[2] <= w as f32 && d.rect[1] + d.rect[3] <= h as f32);
+                }
+                if let Some(dir) = std::env::var_os("TEXTED_DESIGN_EVIDENCE") {
+                    use std::io::Write;
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut raster = Rasterizer::default();
+                    let pixels = raster
+                        .render(
+                            &draws,
+                            w as u32,
+                            h as u32,
+                            ScreenMapping::new((w as u32, h as u32), None),
+                        )
+                        .unwrap();
+                    let mut file = std::fs::File::create(
+                        std::path::PathBuf::from(dir).join(format!("design-{index}-{w}.ppm")),
+                    )
+                    .unwrap();
+                    write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                    file.write_all(pixels).unwrap();
+                }
+            }
+            ui.key(&key_input(NamedKey::Home, false), w, h, compact);
+            assert!(Design::Herbarium.matches(&ui.settings));
+            ui.key(&key_input(NamedKey::ArrowRight, false), w, h, compact);
+            assert!(Design::Willow.matches(&ui.settings));
+            ui.set_cell_backend(true);
+            let settings = ui.settings.clone();
+            ui.select_design(2);
+            assert_eq!(
+                ui.settings, settings,
+                "cell terminals cannot apply graphic presets"
+            );
+        }
+    }
+    #[test]
     fn archive_gallery_applies_directly_persists_and_keeps_other_styles() {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
@@ -2940,6 +4050,7 @@ mod tests {
             assert!(ui.archive_active());
             for field in [
                 ARCHIVE_ENABLE,
+                ARCHIVE_VARIETY,
                 ARCHIVE_COLOURS,
                 ARCHIVE_SIZE,
                 ARCHIVE_ARRANGEMENT,
@@ -2954,6 +4065,10 @@ mod tests {
             ui.set_focus(ARCHIVE_EDIT);
         }
         assert_eq!(ui.settings.visuals().lace.styles.vine, before);
+        pick(&mut ui, ARCHIVE_VARIETY, "Один");
+        assert!(!ui.settings.visuals().lace.styles.archive.varied);
+        pick(&mut ui, ARCHIVE_VARIETY, "Різні");
+        assert!(ui.settings.visuals().lace.styles.archive.varied);
         let letter_strength = ui.settings.visuals().lace.strength;
         ui.choose(&Choice::new(String::new(), Value::ArchiveStrength(18)));
         assert_eq!(ui.settings.visuals().lace.strength, letter_strength);
@@ -3059,7 +4174,7 @@ mod tests {
         assert_ne!(balanced, render(&mut ui, 980, 700, false));
         for (w, h, compact) in [
             (980, 700, false),
-            (700, 500, false),
+            (760, 500, false),
             (320, 200, true),
             (160, 144, true),
         ] {
@@ -3114,6 +4229,124 @@ mod tests {
         }
     }
     #[test]
+    fn new_pattern_button_saves_a_seed_without_changing_style_controls() {
+        for compact in [false, true] {
+            let (w, h) = if compact { (640, 350) } else { (980, 700) };
+            let mut ui = AppearanceUi::new(Appearance::default());
+            ui.set_open(true);
+            ui.set_focus(ORN_EDIT);
+            ui.editing = LaceStyle::Vine;
+            let before = ui.settings.visuals();
+            let button = ornament::Layout::new(w, h, compact, None).variant_button();
+            assert!(button.w > 0);
+            ui.click(
+                w,
+                h,
+                (button.x + button.w / 2) as f32,
+                (button.y + button.h / 2) as f32,
+                compact,
+            );
+            assert_eq!(ui.settings.visuals().lace.seed, before.lace.seed + 1);
+            assert_eq!(ui.settings.visuals().lace.styles, before.lace.styles);
+            assert_eq!(ui.settings.visuals().lace.enabled, before.lace.enabled);
+            assert_eq!(ui.editing, LaceStyle::Vine);
+            assert!(ui.take_accepted() && ui.dropdown.is_none() && !ui.previewing());
+            let logical = Key::Character("n".into());
+            let input = KeyInput {
+                physical: PhysicalKey::Code(KeyCode::KeyN),
+                logical: &logical,
+                text: None,
+                modifiers: ModifiersState::empty(),
+            };
+            ui.key(&input, w, h, compact);
+            assert_eq!(ui.settings.visuals().lace.seed, before.lace.seed + 2);
+            assert!(ui.take_accepted());
+            ui.choose(&Choice::new(String::new(), Value::LaceSeed(32)));
+            ui.regenerate_ornament();
+            assert_eq!(ui.settings.visuals().lace.seed, 1);
+        }
+    }
+    #[test]
+    fn flourish_sliders_save_traits_and_preview_changes_in_small_and_large_panels() {
+        use crate::{framebuffer::ScreenMapping, raster::Rasterizer};
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.editing = LaceStyle::Vine;
+        ui.set_focus(FLOURISH_ENABLE);
+        assert_eq!(ui.tab(), FLOURISH_TAB);
+        for i in 0..7 {
+            let field = FLOURISH_SHAPE + i;
+            assert!(ui.is_slider(field));
+            ui.set_focus(field);
+            ui.key(&key_input(NamedKey::Home, false), 980, 700, false);
+            assert_eq!(
+                ui.settings.visuals().lace.styles.flourish.values()[i],
+                crate::visuals::FlourishSettings::PARAMS[i].low
+            );
+            assert!(ui.take_accepted() && ui.dropdown.is_none());
+            ui.key(&key_input(NamedKey::End, false), 980, 700, false);
+            assert_eq!(
+                ui.settings.visuals().lace.styles.flourish.values()[i],
+                crate::visuals::FlourishSettings::PARAMS[i].high
+            );
+        }
+        let serialized = serde_json::to_string(&ui.settings).unwrap();
+        let restored: Appearance = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(
+            restored.visuals().lace.styles.flourish,
+            ui.settings.visuals().lace.styles.flourish
+        );
+        ui.reset();
+        assert_eq!(
+            ui.settings.visuals().lace.styles.flourish,
+            Default::default()
+        );
+        for (w, h, compact) in [
+            (980, 700, false),
+            (760, 500, false),
+            (320, 200, true),
+            (160, 144, true),
+        ] {
+            let mut font = FontEngine::new(if compact { 8.0 } else { 18.0 });
+            let mut draws = DrawList::default();
+            ui.paint(&mut draws, &mut font, w, h, compact);
+            let mut raster = Rasterizer::default();
+            let first = raster
+                .render(
+                    &draws,
+                    w as u32,
+                    h as u32,
+                    ScreenMapping::new((w as u32, h as u32), None),
+                )
+                .unwrap()
+                .to_vec();
+            if let Some(dir) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+                use std::io::Write;
+                let dir = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut file =
+                    std::fs::File::create(dir.join(format!("flourish-{w}x{h}.ppm"))).unwrap();
+                write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                file.write_all(&first).unwrap();
+            }
+            let p = ui.panel(w, h, compact);
+            assert!(p.rect.x + p.rect.w <= w && p.rect.y + p.rect.h <= h);
+            let b = ornament::flourish_layout(w, h, compact, None).button;
+            if b.w > 0 {
+                let seed = ui.settings.visuals().lace.seed;
+                ui.click(
+                    w,
+                    h,
+                    (b.x + b.w / 2) as f32,
+                    (b.y + b.h / 2) as f32,
+                    compact,
+                );
+                assert_eq!(ui.settings.visuals().lace.seed, seed + 1);
+                assert!(ui.take_accepted());
+            }
+        }
+    }
+    #[test]
     fn ornament_gallery_respects_unavailable_faces_and_cell_terminals() {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_focus(ORN_EDIT);
@@ -3164,7 +4397,7 @@ mod tests {
             std::fs::create_dir_all(&directory).unwrap();
             for (w, h, compact) in [
                 (980, 700, false),
-                (700, 500, false),
+                (760, 500, false),
                 (320, 200, true),
                 (160, 144, true),
             ] {
@@ -3271,15 +4504,16 @@ mod tests {
         ui.set_open(true);
         let before = ui.settings.clone();
         let p = ui.panel(980, 700, false);
-        // The title row right of the tab titles.
+        // The title row above the tab titles.
         let grab = p.rect.x + p.rect.w - 60;
-        ui.click(980, 700, grab as f32, (p.rect.y + 15) as f32, false);
-        ui.hover(980, 700, (grab + 80) as f32, (p.rect.y + 75) as f32, false);
+        ui.click(980, 700, grab as f32, (p.rect.y + 3) as f32, false);
+        ui.hover(980, 700, (grab + 80) as f32, (p.rect.y + 63) as f32, false);
         ui.end_drag();
         let moved = ui.panel(980, 700, false);
         assert_eq!(moved.rect.x, p.rect.x + 80);
-        assert_eq!(moved.rect.y, (p.rect.y + 60) / 16 * 16);
+        assert_eq!(moved.rect.y, (p.rect.y + 60).min(700 - p.rect.h) / 16 * 16);
         ui.set_focus(2);
+        let moved = ui.panel(980, 700, false);
         let row = moved.row(ui.slot_of(2).unwrap());
         ui.click(980, 700, (row.x + 3) as f32, (row.y + 3) as f32, false);
         assert_eq!(ui.dropdown.unwrap().field, 2);
@@ -3413,23 +4647,117 @@ mod tests {
         assert!(ui.dropdown.is_none(), "{label} was not chosen");
     }
     #[test]
+    fn group_navigation_remembers_sections_and_cancels_unaccepted_previews() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(FLOURISH_SHAPE + 3);
+        ui.turn_group(0);
+        assert_eq!(ui.tab(), PALETTE_TAB);
+        ui.turn_tab(STYLE_TAB);
+        let before = ui.settings.clone();
+        ui.open_dropdown(2, 980, 700, false);
+        ui.choose(&Choice::new(String::new(), Value::Font(FontFamily::Vga)));
+        assert!(ui.previewing());
+        ui.turn_group(1);
+        assert_eq!(ui.settings, before);
+        assert!(!ui.previewing() && ui.dropdown.is_none());
+        ui.set_focus(effect(Effect::Scanlines));
+        for (group, section) in [(2, FLOURISH_TAB), (0, STYLE_TAB), (1, 3)] {
+            let p = ui.panel(980, 700, false);
+            let TabStrip::Titles(roots) = p.groups() else {
+                panic!("three groups fit");
+            };
+            let r = roots[group];
+            ui.click(980, 700, (r.x + 4) as f32, (r.y + 4) as f32, false);
+            assert_eq!(ui.tab(), section);
+            assert_eq!(ui.settings, before);
+            assert!(!ui.take_accepted());
+            if let Some(dir) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+                use std::io::Write;
+                let mut draws = DrawList::default();
+                let mut font = FontEngine::new(18.0);
+                ui.paint(&mut draws, &mut font, 980, 700, false);
+                let mut raster = crate::raster::Rasterizer::default();
+                let bytes = raster
+                    .render(
+                        &draws,
+                        980,
+                        700,
+                        crate::framebuffer::ScreenMapping::new((980, 700), None),
+                    )
+                    .unwrap();
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut file = std::fs::File::create(
+                    std::path::PathBuf::from(dir).join(format!("group-{group}.ppm")),
+                )
+                .unwrap();
+                write!(file, "P6\n980 700\n255\n").unwrap();
+                file.write_all(bytes).unwrap();
+            }
+        }
+    }
+    #[test]
+    fn text_reset_changes_only_typography_and_saves_immediately() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.choose(&Choice::new(
+            String::new(),
+            Value::Theme(Theme::ModernLight),
+        ));
+        ui.choose(&Choice::new(String::new(), Value::Font(FontFamily::Vga)));
+        ui.choose(&Choice::new(String::new(), Value::Size(180)));
+        ui.choose(&Choice::new(String::new(), Value::Lace(true)));
+        let mut expected = ui.settings.clone();
+        expected.typography = Default::default();
+        expected.pixel_typography = Default::default();
+        expected.mouse_cursor = Default::default();
+        ui.set_focus(2);
+        ui.reset();
+        assert_eq!(ui.settings, expected);
+        assert!(ui.take_accepted());
+        assert_eq!(ui.tab(), STYLE_TAB);
+    }
+    #[test]
     fn every_field_sits_on_one_tab_and_the_tallest_tab_sets_the_panel_height() {
         let names: Vec<&str> = TABS.iter().map(|t| t.name).collect();
         assert_eq!(
             names,
             [
-                "Palette", "Style", "Screen", "Signal", "Pixels", "Frame", "Lace", "Ornament",
-                "UPA", "Motion"
+                "Палітра",
+                "Текст",
+                "Вигляд",
+                "Сигнал",
+                "Пікселі",
+                "Рамка",
+                "З’єднання",
+                "Стилі",
+                "Розчерк",
+                "Вишивка",
+                "Рух",
+                "Дизайн",
+                "Буквиці",
+                "Тло"
             ]
         );
         let mut fields: Vec<usize> = TABS.iter().flat_map(|t| t.fields.iter().copied()).collect();
         fields.sort_unstable();
         assert_eq!(fields, (0..FIELDS).collect::<Vec<_>>());
         assert_eq!(TABS[PALETTE_TAB].fields, &[0]);
-        assert_eq!(TABS[STYLE_TAB].fields, &[1, 2, 3, 4, 5]);
+        assert_eq!(
+            TABS[STYLE_TAB].fields,
+            &[
+                TYPEWRITER,
+                EDITOR_RENDER,
+                2,
+                3,
+                4,
+                EDITOR_KERN,
+                EDITOR_LIGA,
+                5
+            ]
+        );
         assert_eq!(TABS[5].fields, (SHADOW..=INSET_Y).collect::<Vec<_>>());
-        assert_eq!(MOTION_TAB, TABS.len() - 1);
-        assert_eq!(TABS[ORN_TAB].name, "Ornament");
+        assert_eq!(TABS[INITIAL_TAB].name, "Буквиці");
+        assert_eq!(TABS[ORN_TAB].name, "Стилі");
         assert_eq!(
             TABS[ORN_TAB].fields,
             [
@@ -3446,7 +4774,20 @@ mod tests {
         );
         assert_eq!(
             TABS[MOTION_TAB].fields,
-            (MOTION_FLICKER..=MOTION_SPARKS).collect::<Vec<_>>()
+            vec![
+                MOTION_SPARKS,
+                SPARK_MOTION,
+                SPARK_COLOURS,
+                SPARK_COUNT,
+                SPARK_SPREAD,
+                SPARK_LIFE,
+                SPARK_TRAILS,
+                SPARK_WIND,
+                SPARK_GUSTS,
+                SPARK_SWIRL,
+                MOTION_FLICKER,
+                MOTION_GROW
+            ]
         );
         assert_eq!(
             TABS[LACE_TAB].fields,
@@ -3456,7 +4797,7 @@ mod tests {
             assert_eq!(effect(e), FIRST_EFFECT + index, "{}", e.title());
         }
         assert_eq!(ROWS, TABS.iter().map(|t| t.fields.len()).max().unwrap());
-        assert_eq!(ROWS, 9, "the Screen tab sets the height; it was seven rows");
+        assert_eq!(ROWS, 12, "Motion includes wind, gusts and swirl controls");
     }
     #[test]
     fn a_window_shows_every_tab_without_scrolling() {
@@ -3467,9 +4808,11 @@ mod tests {
         ui.panel(w, h, false);
         for (index, tab) in TABS.iter().enumerate() {
             ui.set_focus(tab.fields[0]);
+            ui.panel(w, h, false);
             for &field in ui.tab_fields(index) {
                 assert!(
-                    matches!(field, ORN_EDIT | ARCHIVE_EDIT) || ui.slot_of(field).is_some(),
+                    matches!(field, ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION)
+                        || ui.slot_of(field).is_some(),
                     "{} hides field {field}",
                     tab.name
                 );
@@ -3483,60 +4826,163 @@ mod tests {
         ui.set_open(true);
         assert_eq!((ui.focus, ui.tab()), (0, PALETTE_TAB));
         // The Ornament tab shows its shape rows only for styles that have them.
-        let order: Vec<usize> = TABS
-            .iter()
-            .flat_map(|t| t.fields.iter().copied())
+        let order: Vec<usize> = navigation::order()
+            .flat_map(|t| TABS[t].fields.iter().copied())
             .filter(|&f| !(ORN_SHAPE..ORN_SHAPE + 3).contains(&f))
             .collect();
         for &expected in &order[1..] {
             ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
             assert_eq!(ui.focus, expected);
             assert!(
-                matches!(ui.focus, ORN_EDIT | ARCHIVE_EDIT) || ui.slot_of(ui.focus).is_some(),
+                matches!(
+                    ui.focus,
+                    ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION
+                ) || ui.slot_of(ui.focus).is_some(),
                 "field {} is off screen",
                 ui.focus
             );
         }
-        assert_eq!((ui.focus, ui.tab()), (MOTION_SPARKS, MOTION_TAB));
+        assert_eq!((ui.focus, ui.tab()), (MOTION_GROW, MOTION_TAB));
         ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
         assert_eq!((ui.focus, ui.tab()), (0, PALETTE_TAB));
         ui.key(&key_input(NamedKey::Tab, true), 320, 200, true);
-        assert_eq!((ui.focus, ui.tab()), (MOTION_SPARKS, MOTION_TAB));
+        assert_eq!((ui.focus, ui.tab()), (MOTION_GROW, MOTION_TAB));
         ui.set_focus(5);
         ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
-        assert_eq!((ui.focus, ui.tab()), (PRESET, STYLE_TAB + 1));
+        assert_eq!((ui.focus, ui.tab()), (EDITOR_INITIALS, INITIAL_TAB));
+    }
+    #[test]
+    fn editor_initial_controls_save_their_own_recipe_and_reset_only_that_section() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        let typography = ui.settings.vector_typography;
+        pick(&mut ui, EDITOR_INITIALS, "Увімк.");
+        pick(&mut ui, INITIAL_LINES, "2 рядки");
+        pick(&mut ui, INITIAL_SCOPE, "Перший");
+        pick(&mut ui, INITIAL_PATTERN, "Вишитий");
+        pick(&mut ui, INITIAL_PALETTE, "Лісовий");
+        pick(&mut ui, INITIAL_SEED, "17");
+        pick(&mut ui, INITIAL_GRID, "Дрібний");
+        pick(&mut ui, INITIAL_DETAIL, "Насичений");
+        pick(&mut ui, INITIAL_DITHER, "70%");
+        let restored: Appearance =
+            serde_json::from_str(&serde_json::to_string(&ui.settings).unwrap()).unwrap();
+        assert!(restored.editor_initials);
+        let initials = restored.editor_initial_style;
+        assert_eq!(initials.lines, 2);
+        assert!(!initials.every_paragraph);
+        assert_eq!(
+            initials.art.pattern,
+            crate::publication::InitialPattern::Embroidered
+        );
+        assert_eq!(
+            initials.art.palette,
+            crate::publication::InitialPalette::Forest
+        );
+        assert_eq!(initials.art.seed, 17);
+        assert_eq!(
+            initials.art.pixels.grid,
+            crate::publication::PixelGrid::Fine
+        );
+        assert_eq!(
+            initials.art.pixels.detail,
+            crate::publication::PixelDetail::Rich
+        );
+        assert_eq!(initials.art.pixels.dither, 70);
+        assert_eq!(ui.tab(), INITIAL_TAB);
+        for (w, h, compact) in [(980, 700, false), (320, 200, true)] {
+            let mut font = FontEngine::new(if compact { 8. } else { 18. });
+            let mut draws = DrawList::default();
+            ui.set_focus(EDITOR_INITIALS);
+            ui.paint(&mut draws, &mut font, w, h, compact);
+            if let Some(dir) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+                let mut raster = crate::raster::Rasterizer::default();
+                let pixels = raster
+                    .render(
+                        &draws,
+                        w as u32,
+                        h as u32,
+                        crate::framebuffer::ScreenMapping::new((w as u32, h as u32), None),
+                    )
+                    .unwrap();
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut image = format!("P6\n{w} {h}\n255\n").into_bytes();
+                image.extend_from_slice(pixels);
+                std::fs::write(
+                    std::path::PathBuf::from(dir).join(format!("editor-initials-{w}x{h}.ppm")),
+                    image,
+                )
+                .unwrap();
+            }
+        }
+        ui.reset();
+        assert!(ui.settings.editor_initials);
+        assert_eq!(ui.settings.editor_initial_style, Default::default());
+        assert_eq!(ui.settings.vector_typography, typography);
+    }
+
+    #[test]
+    fn editor_render_buttons_keep_pixel_and_vector_preferences_independent() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        let pixel = ui.settings.typography;
+        pick(&mut ui, EDITOR_RENDER, "Векторний");
+        assert!(ui.settings.vector_editor());
+        assert_eq!(ui.field_text(2), crate::publication_vector::FONT_NAME);
+        assert!(ui.choices(2).iter().all(|c| c.enabled));
+        ui.open_dropdown(2, 980, 700, false);
+        assert!(ui.dropdown.is_some());
+        pick(&mut ui, EDITOR_KERN, "Вимк.");
+        pick(&mut ui, EDITOR_LIGA, "Вимк.");
+        assert!(!ui.settings.vector_typography.kerning && !ui.settings.vector_typography.ligatures);
+        pick(&mut ui, 3, "150%");
+        pick(&mut ui, 4, "180%");
+        assert_eq!(ui.settings.typography, pixel);
+        assert_eq!(ui.settings.vector_typography.zoom_percent, 150);
+        assert_eq!(ui.settings.vector_typography.line_spacing, 180);
+        ui.zoom(1);
+        assert_eq!(ui.settings.vector_typography.zoom_percent, 160);
+        ui.reset_size();
+        assert_eq!(ui.settings.vector_typography.zoom_percent, 100);
+        pick(&mut ui, EDITOR_RENDER, "Піксельний");
+        assert_eq!(ui.settings.typography, pixel);
+        assert!(ui.choices(2).iter().any(|c| c.enabled));
     }
     #[test]
     fn page_keys_and_ctrl_tab_turn_the_tabs() {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         ui.key(&key_input(NamedKey::PageDown, false), 980, 700, false);
-        assert_eq!((ui.tab(), ui.focus), (STYLE_TAB, 1));
+        assert_eq!((ui.tab(), ui.focus), (STYLE_TAB, TYPEWRITER));
         assert!(ui.dropdown.is_none());
         ui.key(&key_input(NamedKey::PageUp, false), 980, 700, false);
         assert_eq!((ui.tab(), ui.focus), (PALETTE_TAB, 0));
         ui.key(&key_input(NamedKey::PageUp, false), 980, 700, false);
-        assert_eq!((ui.tab(), ui.focus), (MOTION_TAB, MOTION_FLICKER));
+        assert_eq!((ui.tab(), ui.focus), (DESIGN_TAB, DESIGN_EDIT));
         let mut ctrl = key_input(NamedKey::Tab, false);
         ctrl.modifiers = winit::keyboard::ModifiersState::CONTROL;
         ui.key(&ctrl, 980, 700, false);
-        assert_eq!((ui.tab(), ui.focus), (0, 0));
+        assert_eq!((ui.tab(), ui.focus), (2, 1));
         ctrl.modifiers |= winit::keyboard::ModifiersState::SHIFT;
         ui.key(&ctrl, 980, 700, false);
-        assert_eq!(ui.tab(), MOTION_TAB);
+        assert_eq!(ui.tab(), DESIGN_TAB);
     }
     #[test]
     fn clicking_a_tab_title_turns_to_it() {
-        for (w, h, compact) in [(980, 700, false), (700, 500, false)] {
+        for (w, h, compact) in [(980, 700, false), (760, 500, false)] {
             let mut ui = AppearanceUi::new(Appearance::default());
             ui.set_open(true);
             for index in (0..TABS.len()).rev() {
+                ui.turn_group(group_of(index));
                 let p = ui.panel(w, h, compact);
                 let TabStrip::Titles(titles) = p.tabs() else {
                     panic!("{w}x{h} pages its tabs");
                 };
-                let title = titles[index];
-                let close = p.rect.x + p.rect.w - 28;
+                let title = titles[GROUPS[group_of(index)]
+                    .sections
+                    .iter()
+                    .position(|&s| s == index)
+                    .unwrap()];
+                let close = p.rect.x + p.rect.w - p.pad;
                 assert!(
                     title.x + title.w <= close,
                     "{} runs into X",
@@ -3554,7 +5000,7 @@ mod tests {
         let (w, h) = (980, 700);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        let centred = Panel::new(w, h, false).rect;
+        let centred = ui.panel(w, h, false).rect;
         // A pointer trembles a pixel or two while pressed.
         let shaky = |ui: &mut AppearanceUi, x: usize, y: usize| {
             let (x, y) = (x as f32, y as f32);
@@ -3564,22 +5010,24 @@ mod tests {
             ui.end_drag();
         };
         for index in (0..TABS.len()).rev() {
+            ui.turn_group(group_of(index));
             let TabStrip::Titles(titles) = ui.panel(w, h, false).tabs() else {
                 unreachable!()
             };
-            let title = titles[index];
+            let title = titles[GROUPS[group_of(index)]
+                .sections
+                .iter()
+                .position(|&s| s == index)
+                .unwrap()];
             shaky(&mut ui, title.x + 4, title.y + 4);
             assert_eq!(ui.tab(), index);
-            let expected = if index == ORN_TAB {
-                ornament::Layout::new(w, h, false, None).panel.rect
-            } else if index == ARCHIVE_TAB {
-                archive_ui::layout(w, h, false, None).panel.rect
-            } else {
-                centred
-            };
-            assert_eq!(ui.panel(w, h, false).rect, expected, "{}", TABS[index].name);
+            assert!(
+                ui.position.is_none(),
+                "{} dragged the panel",
+                TABS[index].name
+            );
         }
-        let free = (centred.x + centred.w - 60, centred.y + 15);
+        let free = (centred.x + centred.w - 60, centred.y + 3);
         shaky(&mut ui, free.0, free.1);
         assert_eq!(ui.panel(w, h, false).rect, centred, "title row");
         // A real drag still moves it, and opening the panel again centres it.
@@ -3592,46 +5040,55 @@ mod tests {
         assert_eq!(ui.panel(w, h, false).rect, centred, "reopened");
     }
     #[test]
-    fn narrow_panels_page_through_the_tabs_with_arrows() {
+    fn narrow_panels_keep_group_and_section_navigation_reachable() {
         for (w, h) in [(160, 144), (256, 176), (320, 200), (640, 350)] {
             let mut ui = AppearanceUi::new(Appearance::default());
             ui.set_open(true);
-            let p = Panel::new(w, h, true);
-            let TabStrip::Pager {
-                back,
-                title,
-                forward,
-            } = p.tabs()
-            else {
-                panic!("{w}x{h} has room for every tab title");
-            };
-            assert!(back.x + back.w <= title.x && title.x + title.w <= forward.x);
-            assert!(forward.x + forward.w <= p.rect.x + p.rect.w - 28);
-            assert!(title.w >= 6 * 8, "the longest title fits");
-            assert_eq!(
-                hit(w, h, (forward.x + 2) as f32, (forward.y + 4) as f32, true),
-                Some(Hit::TabStep(true))
-            );
-            ui.click(w, h, (forward.x + 2) as f32, (forward.y + 4) as f32, true);
-            ui.end_drag();
-            assert_eq!(ui.tab(), 1);
-            for _ in 0..2 {
-                ui.click(w, h, (back.x + 2) as f32, (back.y + 4) as f32, true);
-                ui.end_drag();
+            for group in 0..GROUPS.len() {
+                ui.turn_group(group);
+                let p = ui.panel(w, h, true);
+                for root in [true, false] {
+                    let strip = if root { p.groups() } else { p.tabs() };
+                    match strip {
+                        TabStrip::Pager {
+                            back,
+                            title,
+                            forward,
+                        } => {
+                            assert!(back.x + back.w <= title.x && title.x + title.w <= forward.x);
+                            assert!(
+                                forward.x + forward.w
+                                    <= p.rect.x + p.rect.w - if root { 28 } else { p.pad }
+                            );
+                            let before = ui.tab();
+                            ui.click(w, h, (forward.x + 2) as f32, (forward.y + 4) as f32, true);
+                            assert_ne!(ui.tab(), before);
+                            assert!(ui.dropdown.is_none());
+                            if root {
+                                ui.turn_group(group);
+                            } else {
+                                ui.turn_tab(before);
+                            }
+                        }
+                        TabStrip::Titles(titles) => {
+                            assert!(titles.iter().all(|r| r.x + r.w <= p.rect.x + p.rect.w));
+                            assert!(titles.len() <= if root { 3 } else { 5 });
+                        }
+                    }
+                }
             }
-            assert_eq!(ui.tab(), MOTION_TAB);
         }
     }
     #[test]
     fn the_lace_tab_resets_only_the_lace_and_keeps_it_on() {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        pick(&mut ui, LACE, "On");
+        pick(&mut ui, LACE, "Увімк.");
         pick(&mut ui, LACE_DENSITY, "0.85");
         pick(&mut ui, LACE_SEED, "9");
-        pick(&mut ui, SHADOW, "On");
+        pick(&mut ui, SHADOW, "Увімк.");
         ui.set_focus(LACE_DENSITY);
-        assert_eq!(ui.reset_label(false), "Lace defaults");
+        assert_eq!(ui.reset_label(false), "Скинути з’єднання");
         ui.reset();
         let v = ui.settings.visuals();
         assert_eq!(
@@ -3643,12 +5100,12 @@ mod tests {
         );
         assert!(v.shadow, "the lace reset left the frame alone");
         ui.set_focus(SHADOW);
-        assert_eq!(ui.reset_label(false), "Palette look");
-        ui.set_focus(1);
-        assert_eq!(ui.reset_label(false), "Reset defaults");
+        assert_eq!(ui.reset_label(false), "Вигляд палітри");
+        ui.set_focus(2);
+        assert_eq!(ui.reset_label(false), "Скинути текст");
         ui.set_focus(0);
-        assert_eq!(ui.reset_label(false), "Default palette");
-        assert_eq!(ui.reset_label(true), "Reset");
+        assert_eq!(ui.reset_label(false), "Типова палітра");
+        assert_eq!(ui.reset_label(true), "Скинути");
     }
     #[test]
     fn a_machine_preset_fills_frame_rate_and_every_effect_and_rows_set_exact_steps() {
@@ -3662,7 +5119,7 @@ mod tests {
             ui.settings.visuals().effects.brightness,
             Effect::Brightness.value_at(9)
         );
-        assert_eq!(ui.field_text(PRESET), "Custom");
+        assert_eq!(ui.field_text(PRESET), "Власний");
         pick(&mut ui, FRAME_RATE, "30 FPS");
         pick(&mut ui, TIME, "13:00");
         assert_eq!(
@@ -3680,21 +5137,21 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Off",
+                "Вимк.",
                 "ZX Spectrum",
                 "Atari ST",
                 "Mac System 2.0",
                 "Game Boy",
                 "Pixel SSH",
                 "CRT",
-                "Arcade",
-                "Bloom",
-                "Glitch"
+                "Аркада",
+                "Сяйво",
+                "Збій"
             ]
         );
         pick(&mut ui, PRESET, "Atari ST");
         pick(&mut ui, TIME, "13:00");
-        pick(&mut ui, PRESET, "Arcade");
+        pick(&mut ui, PRESET, "Аркада");
         let v = ui.settings.visuals();
         assert_eq!(v.effects, Look::Arcade.effects());
         assert_eq!(
@@ -3702,10 +5159,10 @@ mod tests {
             (14, Some(13 * 3600), true, 2),
             "timing and chrome stay"
         );
-        assert_eq!(ui.field_text(PRESET), "Arcade");
-        pick(&mut ui, PRESET, "Off");
+        assert_eq!(ui.field_text(PRESET), "Аркада");
+        pick(&mut ui, PRESET, "Вимк.");
         assert!(ui.settings.visuals().effects.is_neutral());
-        assert_eq!(ui.field_text(PRESET), "Off");
+        assert_eq!(ui.field_text(PRESET), "Вимк.");
     }
     #[test]
     fn separation_rows_offer_dithergl_modes_and_matrix_settings() {
@@ -3719,17 +5176,21 @@ mod tests {
             .map(|c| c.label.clone())
             .collect();
         assert_eq!(names, Separation::ALL.map(|m| m.name().to_string()));
-        pick(&mut ui, separation, "LED Matrix");
+        pick(&mut ui, separation, "Матриця LED");
         pick(
             &mut ui,
             FIRST_EFFECT + Effect::MatrixSpacing as usize,
             "0.250",
         );
-        pick(&mut ui, FIRST_EFFECT + Effect::InnerSquare as usize, "Off");
+        pick(
+            &mut ui,
+            FIRST_EFFECT + Effect::InnerSquare as usize,
+            "Вимк.",
+        );
         pick(
             &mut ui,
             FIRST_EFFECT + Effect::MatrixBackground as usize,
-            "Theme",
+            "Тема",
         );
         let e = ui.settings.visuals().effects;
         assert_eq!(
@@ -3741,7 +5202,7 @@ mod tests {
             ),
             (Separation::LedMatrix, 0.25, 0.0, MatrixBackground::Theme)
         );
-        assert_eq!(ui.field_text(separation), "LED Matrix");
+        assert_eq!(ui.field_text(separation), "Матриця LED");
     }
     #[test]
     fn numeric_rows_are_sliders_and_choices_stay_lists() {
@@ -4019,12 +5480,12 @@ mod tests {
     fn shadow_rows_switch_it_and_set_its_offsets() {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        pick(&mut ui, SHADOW, "On");
+        pick(&mut ui, SHADOW, "Увімк.");
         pick(&mut ui, SHADOW_X, "2");
         pick(&mut ui, SHADOW_Y, "0");
         let v = ui.settings.visuals();
         assert_eq!((v.shadow, v.shadow_x, v.shadow_y), (true, 2, 0));
-        assert_eq!(ui.field_text(SHADOW), "On");
+        assert_eq!(ui.field_text(SHADOW), "Увімк.");
         assert_eq!(ui.field_text(SHADOW_X), "2");
     }
     #[test]
@@ -4041,7 +5502,7 @@ mod tests {
             (v.border, v.corner_inset, v.inset_x, v.inset_y),
             (Border::Double, 24, 3, 1)
         );
-        assert_eq!(ui.field_text(BORDER), "Double ═║");
+        assert_eq!(ui.field_text(BORDER), "Подвійна ═║");
     }
     #[test]
     fn the_lace_tab_lists_the_lace_rows() {
@@ -4053,34 +5514,34 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Lace",
-                "Density",
-                "Strength",
-                "Spacing",
-                "Serifs",
-                "Pattern",
-                "Dividers",
-                "Flourishes"
+                "Плетиво",
+                "Густота",
+                "Сила",
+                "Інтерв.",
+                "Зарубки",
+                "Візер.",
+                "Розділювачі",
+                "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 28);
+        assert_eq!(FIELDS, INSET_Y + 64);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        assert_eq!(ui.field_text(LACE), "Off");
-        pick(&mut ui, LACE, "On");
+        assert_eq!(ui.field_text(LACE), "Вимк.");
+        pick(&mut ui, LACE, "Увімк.");
         pick(&mut ui, LACE_DENSITY, "0.85");
         pick(&mut ui, LACE_STRENGTH, "0.50");
-        pick(&mut ui, LACE_SPACING, "2 cells");
-        pick(&mut ui, LACE_SERIFS, "Strokes");
+        pick(&mut ui, LACE_SPACING, "2 комірок");
+        pick(&mut ui, LACE_SERIFS, "Штрихи");
         pick(&mut ui, LACE_SEED, "17");
         let l = ui.settings.visuals().lace;
         assert!(l.enabled && l.serifs);
         assert_eq!((l.spacing, l.seed), (2, 17));
         assert!((l.density - 0.85).abs() < 1e-6 && (l.strength - 0.5).abs() < 1e-6);
-        assert_eq!(ui.field_text(LACE), "On");
+        assert_eq!(ui.field_text(LACE), "Увімк.");
         assert_eq!(ui.field_text(LACE_DENSITY), "0.85");
-        assert_eq!(ui.field_text(LACE_SPACING), "2 cells");
-        assert_eq!(ui.field_text(LACE_SERIFS), "Strokes");
+        assert_eq!(ui.field_text(LACE_SPACING), "2 комірок");
+        assert_eq!(ui.field_text(LACE_SERIFS), "Штрихи");
         assert_eq!(ui.choices(LACE_DENSITY).len(), 21);
         assert_eq!(ui.choices(LACE_STRENGTH).len(), 20);
         assert_eq!(ui.choices(LACE_SEED).len(), 32);
@@ -4097,24 +5558,24 @@ mod tests {
             &[ORN_ENABLE, ORN_EDIT, ORN_MATCH, ORN_ON, ORN_MIX, ORN_COLOUR],
             "Lines has no shape"
         );
-        assert_eq!(ui.field_text(ORN_EDIT), "Lines");
-        assert_eq!(ui.field_text(ORN_MATCH), "Off");
-        pick(&mut ui, ORN_MATCH, "On");
+        assert_eq!(ui.field_text(ORN_EDIT), "Лінії");
+        assert_eq!(ui.field_text(ORN_MATCH), "Вимк.");
+        pick(&mut ui, ORN_MATCH, "Увімк.");
         assert!(ui.settings.visuals().lace.styles.by_letter);
-        assert_eq!(ui.field_text(ORN_ON), "On");
-        pick(&mut ui, ORN_EDIT, "Vine");
+        assert_eq!(ui.field_text(ORN_ON), "Увімк.");
+        pick(&mut ui, ORN_EDIT, "Лоза");
         assert_eq!(ui.fields().len(), 9);
         let titles: Vec<&str> = ui.fields()[6..]
             .iter()
             .map(|&f| ui.title(f, false))
             .collect();
-        assert_eq!(titles, ["Wave", "Wavelength", "Curls"]);
-        assert_eq!(ui.field_text(ORN_ON), "Off");
+        assert_eq!(titles, ["Хвиля", "Довжина хвилі", "Завитки"]);
+        assert_eq!(ui.field_text(ORN_ON), "Вимк.");
         assert_eq!(ui.field_text(ORN_SHAPE), "1.00 px");
         assert_eq!(ui.field_text(ORN_SHAPE + 2), "100%");
-        pick(&mut ui, ORN_ON, "On");
+        pick(&mut ui, ORN_ON, "Увімк.");
         pick(&mut ui, ORN_MIX, "0.50");
-        pick(&mut ui, ORN_COLOUR, "Gold");
+        pick(&mut ui, ORN_COLOUR, "Золото");
         pick(&mut ui, ORN_SHAPE, "2.00 px");
         let styles = ui.settings.visuals().lace.styles;
         assert!(styles.lines.on && styles.vine.on, "two styles on");
@@ -4123,7 +5584,7 @@ mod tests {
             (0.5, LaceColour::Gold, 2.0)
         );
         // The reset button restores the edited style and leaves it on.
-        assert_eq!(ui.reset_label(false), "Vine defaults");
+        assert_eq!(ui.reset_label(false), "Скинути лозу");
         ui.reset();
         let vine = ui.settings.visuals().lace.styles.vine;
         assert_eq!(
@@ -4135,12 +5596,12 @@ mod tests {
         );
         assert!(ui.settings.visuals().lace.styles.lines.on);
         // Thorns' shape rows have their own titles.
-        pick(&mut ui, ORN_EDIT, "Thorns");
+        pick(&mut ui, ORN_EDIT, "Шипи");
         let titles: Vec<&str> = ui.fields()[6..]
             .iter()
             .map(|&f| ui.title(f, true))
             .collect();
-        assert_eq!(titles, ["Length", "Gap", "Slant"]);
+        assert_eq!(titles, ["Довжина", "Проміж.", "Нахил"]);
     }
     #[test]
     fn small_choice_rows_are_buttons_and_lists_stay_lists() {
@@ -4218,7 +5679,114 @@ mod tests {
             ui.settings.visuals().lace.styles.lines.colour,
             LaceColour::Gold
         );
-        assert_eq!(ui.field_text(ORN_COLOUR), "Gold");
+        assert_eq!(ui.field_text(ORN_COLOUR), "Золото");
+    }
+    #[test]
+    fn animation_cards_toggle_independently_with_mouse_and_keyboard() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        ui.set_focus(SPARK_MOTION);
+        let p = ui.panel(980, 700, false);
+        let y = p.rect.y + p.row_top - motion_ui::reserved(p.rect.w, false, 700) + 10;
+        let x = p.rect.x + p.pad + 10;
+        ui.click(980, 700, x as f32, y as f32, false);
+        assert!(ui.take_accepted() && ui.dropdown.is_none());
+        ui.key(&key_input(NamedKey::ArrowRight, false), 980, 700, false);
+        ui.key(&key_input(NamedKey::Enter, false), 980, 700, false);
+        let active = ui.settings.visuals().lace.styles.typing_particles.motion;
+        assert!(active.contains(crate::lace::sparks::Motion::Fountain));
+        assert!(active.contains(crate::lace::sparks::Motion::Burst));
+        assert!(active.contains(crate::lace::sparks::Motion::Generative));
+        ui.key(&key_input(NamedKey::Enter, false), 980, 700, false);
+        assert!(!ui
+            .settings
+            .visuals()
+            .lace
+            .styles
+            .typing_particles
+            .motion
+            .contains(crate::lace::sparks::Motion::Burst));
+        assert!(ui.motion_preview_active());
+        ui.set_focus(0);
+        assert!(!ui.motion_preview_active());
+        ui.set_focus(SPARK_MOTION);
+        ui.set_open(false);
+        assert!(!ui.motion_preview_active());
+    }
+    #[test]
+    fn typing_controls_roundtrip_without_enabling_ornaments() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        pick(&mut ui, TYPEWRITER, "Увімк.");
+        pick(&mut ui, MOTION_SPARKS, "Увімк.");
+        ui.toggle_motion(4);
+        ui.toggle_motion(2);
+        pick(&mut ui, SPARK_COLOURS, "Синьо-жовті");
+        pick(&mut ui, SPARK_COUNT, "12");
+        pick(&mut ui, SPARK_SPREAD, "150%");
+        pick(&mut ui, SPARK_LIFE, "75%");
+        pick(&mut ui, SPARK_TRAILS, "Вимк.");
+        pick(&mut ui, SPARK_WIND, "80%");
+        pick(&mut ui, SPARK_GUSTS, "45%");
+        pick(&mut ui, SPARK_SWIRL, "90%");
+        let saved: Appearance =
+            serde_json::from_str(&serde_json::to_string(&ui.settings).unwrap()).unwrap();
+        assert!(saved.typewriter);
+        let lace = saved.visuals().lace;
+        assert!(!lace.enabled && lace.styles.caret_sparks);
+        assert_eq!(
+            lace.styles.typing_particles,
+            crate::lace::sparks::Settings {
+                motion: crate::lace::sparks::Motion::Orbit.into(),
+                colours: crate::lace::sparks::Colours::Ukraine,
+                count: 12,
+                spread: 150,
+                lifetime: 75,
+                trails: false,
+                wind: 80,
+                gusts: 45,
+                swirl: 90,
+            }
+        );
+        ui.reset();
+        assert!(!ui.settings.visuals().lace.styles.caret_sparks);
+        assert!(
+            ui.settings.typewriter,
+            "motion reset preserves writing mode"
+        );
+    }
+    #[test]
+    fn ukrainian_typing_panels_render_at_native_and_compact_sizes() {
+        use crate::{framebuffer::ScreenMapping, raster::Rasterizer};
+        let mut ui = AppearanceUi::new(Appearance::default());
+        ui.set_open(true);
+        for (section, focus) in [("motion", MOTION_SPARKS), ("text", TYPEWRITER)] {
+            ui.set_focus(focus);
+            for (w, h, compact) in [(980, 700, false), (320, 200, true)] {
+                let mut font = FontEngine::new(if compact { 8.0 } else { 18.0 });
+                let mut draws = DrawList::default();
+                ui.paint(&mut draws, &mut font, w, h, compact);
+                let mut raster = Rasterizer::default();
+                let pixels = raster
+                    .render(
+                        &draws,
+                        w as u32,
+                        h as u32,
+                        ScreenMapping::new((w as u32, h as u32), None),
+                    )
+                    .unwrap();
+                assert!(pixels.windows(3).any(|p| p != &pixels[..3]));
+                if let Some(dir) = std::env::var_os("TEXTED_PREVIEW_EVIDENCE") {
+                    use std::io::Write;
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let path =
+                        std::path::PathBuf::from(dir).join(format!("uk-{section}-{w}x{h}.ppm"));
+                    let mut file = std::fs::File::create(path).unwrap();
+                    write!(file, "P6\n{w} {h}\n255\n").unwrap();
+                    file.write_all(pixels).unwrap();
+                }
+            }
+        }
     }
     #[test]
     fn the_motion_tab_switches_flicker_growth_and_caret_sparks() {
@@ -4227,14 +5795,30 @@ mod tests {
         ui.set_focus(MOTION_FLICKER);
         assert_eq!(ui.tab(), MOTION_TAB);
         let titles: Vec<&str> = ui.fields().iter().map(|&f| ui.title(f, false)).collect();
-        assert_eq!(titles, ["Flicker", "Grow", "Caret sparks"]);
+        assert_eq!(
+            titles,
+            [
+                "Ефекти набору",
+                "Рух",
+                "Кольори",
+                "Частки",
+                "Розліт",
+                "Час",
+                "Шлейфи",
+                "Вітер",
+                "Пориви",
+                "Завихрення",
+                "Мерехт.",
+                "Ріст"
+            ]
+        );
         for field in [MOTION_FLICKER, MOTION_GROW, MOTION_SPARKS] {
-            assert_eq!(ui.field_text(field), "Off");
-            pick(&mut ui, field, "On");
+            assert_eq!(ui.field_text(field), "Вимк.");
+            pick(&mut ui, field, "Увімк.");
         }
         let s = ui.settings.visuals().lace.styles;
         assert!(s.flicker && s.grow && s.caret_sparks);
-        assert_eq!(ui.reset_label(false), "Motion off");
+        assert_eq!(ui.reset_label(false), "Вимкнути рух");
         ui.reset();
         let s = ui.settings.visuals().lace.styles;
         assert!(!s.flicker && !s.grow && !s.caret_sparks);
@@ -4256,7 +5840,7 @@ mod tests {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         ui.set_lace_unavailable(Some(reason.into()));
-        assert_eq!(ui.field_text(LACE), format!("Unavailable: {reason}"));
+        assert_eq!(ui.field_text(LACE), format!("Недоступно: {reason}"));
         // On is listed but disabled; Off stays selectable.
         let enabled = |ui: &AppearanceUi| -> Vec<(String, bool)> {
             let choices = ui.choices(LACE);
@@ -4267,13 +5851,13 @@ mod tests {
         };
         assert_eq!(
             enabled(&ui),
-            [("Off".to_string(), true), ("On".to_string(), false)]
+            [("Вимк.".to_string(), true), ("Увімк.".to_string(), false)]
         );
-        let on = Choice::new("On".into(), Value::Lace(true));
+        let on = Choice::new("Увімк.".into(), Value::Lace(true));
         ui.choose(&on);
         assert!(!ui.settings.visuals().lace.enabled);
         ui.set_lace_unavailable(None);
-        assert_eq!(ui.field_text(LACE), "Off");
+        assert_eq!(ui.field_text(LACE), "Вимк.");
         assert!(enabled(&ui).iter().all(|c| c.1));
         ui.choose(&on);
         assert!(ui.settings.visuals().lace.enabled);
@@ -4283,9 +5867,9 @@ mod tests {
         use crate::visuals::Machine;
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
-        pick(&mut ui, LACE, "On");
+        pick(&mut ui, LACE, "Увімк.");
         pick(&mut ui, LACE_DENSITY, "0.85");
-        pick(&mut ui, LACE_SPACING, "3 cells");
+        pick(&mut ui, LACE_SPACING, "3 комірок");
         pick(&mut ui, LACE_SEED, "9");
         let lace = ui.settings.visuals().lace;
         assert!(lace.enabled);
@@ -4305,7 +5889,7 @@ mod tests {
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_cell_backend(true);
         assert!(ui.choices(PRESET).iter().all(|c| !c.enabled));
-        assert_eq!(ui.field_text(FIRST_EFFECT), "Window only");
+        assert_eq!(ui.field_text(FIRST_EFFECT), "Лише у вікні");
     }
     #[test]
     fn graphics_terminals_keep_the_lace_rows_and_cell_terminals_do_not() {
@@ -4313,20 +5897,20 @@ mod tests {
         let mut cells = AppearanceUi::new(Appearance::default());
         cells.set_cell_backend(true);
         for row in lace_rows.clone() {
-            assert_eq!(cells.field_text(row), "Window only", "row {row}");
+            assert_eq!(cells.field_text(row), "Лише у вікні", "row {row}");
             assert!(cells.choices(row).iter().all(|c| !c.enabled), "row {row}");
         }
         // Kitty terminals draw lace through the shared raster; the effect rows stay gated.
         let mut kitty = AppearanceUi::new(Appearance::default());
         kitty.set_terminal_graphics(true);
         kitty.set_open(true);
-        assert_eq!(kitty.field_text(FIRST_EFFECT), "Window only");
+        assert_eq!(kitty.field_text(FIRST_EFFECT), "Лише у вікні");
         assert!(kitty.choices(PRESET).iter().all(|c| !c.enabled));
         for row in lace_rows {
-            assert_ne!(kitty.field_text(row), "Window only", "row {row}");
+            assert_ne!(kitty.field_text(row), "Лише у вікні", "row {row}");
             assert!(kitty.choices(row).iter().any(|c| c.enabled), "row {row}");
         }
-        pick(&mut kitty, LACE, "On");
+        pick(&mut kitty, LACE, "Увімк.");
         assert!(kitty.settings.visuals().lace.enabled);
         assert!(kitty.is_slider(LACE_DENSITY), "Kitty slides the lace rows");
     }
@@ -4387,7 +5971,10 @@ mod tests {
             ui.key(&key_input(NamedKey::Tab, false), w, h, true);
             let panel = ui.panel(w, h, true);
             assert!(panel.rect.y + panel.rect.h <= h);
-            if !matches!(ui.focus, ORN_EDIT | ARCHIVE_EDIT) {
+            if !matches!(
+                ui.focus,
+                ORN_EDIT | ARCHIVE_EDIT | DESIGN_EDIT | SPARK_MOTION
+            ) {
                 let slot = ui.slot_of(ui.focus).expect("focused field is shown");
                 assert!(panel.row(slot).y + panel.row(slot).h <= panel.rect.y + panel.buttons);
             }
@@ -4498,5 +6085,27 @@ mod tests {
         assert_eq!(lace.styles, expected);
         assert!(lace.enabled);
         assert_eq!((lace.density, lace.spacing), (0.6, 1));
+    }
+    #[test]
+    fn background_controls_preview_save_and_reset_independently() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        pick(&mut ui, BACKGROUND_MODE, "Північне сяйво");
+        pick(&mut ui, BACKGROUND_STRENGTH, "50%");
+        pick(&mut ui, BACKGROUND_SPEED, "20%");
+        let v = ui.settings.visuals();
+        assert_eq!(
+            v.background,
+            crate::visuals::Background {
+                mode: crate::visuals::BackgroundMode::Aurora,
+                strength: 50,
+                speed: 20
+            }
+        );
+        assert!(v.animated());
+        ui.reset();
+        assert_eq!(ui.settings.visuals().background, Default::default());
+        assert_eq!(ui.settings.visuals().effects, v.effects);
+        assert_eq!(ui.settings.visuals().lace, v.lace);
+        assert!(window_only(BACKGROUND_MODE, false, true));
     }
 }

@@ -429,7 +429,7 @@ impl SearchState {
                 .submitted
                 .as_ref()
                 .map_or_else(String::new, |(_, q)| q.clone());
-            self.error = Some("Find queries are limited to 64 KiB of UTF-8 text.".into());
+            self.error = Some("Запит пошуку обмежено 64 КіБ UTF-8.".into());
             return;
         }
         if self
@@ -489,7 +489,7 @@ impl SearchState {
             .sum::<usize>()
             > MAX_VIEW_CELLS
         {
-            self.error = Some("Search viewport exceeds the supported cell budget.".into());
+            self.error = Some("Область пошуку перевищує ліміт комірок.".into());
             return;
         }
         if self.viewport != view {
@@ -593,13 +593,13 @@ impl SearchState {
     pub fn label(&self) -> String {
         if self.goto {
             return self.line_target().map_or_else(
-                || "Type a line number".into(),
-                |(line, _)| format!("Enter: line {}", line + 1),
+                || "Введіть номер рядка".into(),
+                |(line, _)| format!("Enter: рядок {}", line + 1),
             );
         }
         match self.count {
-            None if self.pending => format!("Searching… {}+", self.counted),
-            Some(0) => "No matches".into(),
+            None if self.pending => format!("Пошук… {}+", self.counted),
+            Some(0) => "Збігів немає".into(),
             Some(n) => format!("{}/{}", self.active.map_or(0, |m| m.ordinal + 1), n),
             None => String::new(),
         }

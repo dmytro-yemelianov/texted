@@ -7,9 +7,24 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Value {
+    EditorRender(crate::appearance::EditorRender),
+    Kerning(bool),
+    FontLigatures(bool),
+    EditorInitials(bool),
+    InitialPen(bool),
+    InitialLines(u8),
+    InitialScope(bool),
+    InitialPattern(crate::publication::InitialPattern),
+    InitialPalette(crate::publication::InitialPalette),
+    InitialSeed(u32),
+    InitialGrid(crate::publication::PixelGrid),
+    InitialDetail(crate::publication::PixelDetail),
+    InitialDither(u8),
+    Design(crate::design::Design),
     Theme(Theme),
     Screen(Framebuffer),
     Font(FontFamily),
+    VectorFont(crate::appearance::VectorFontFamily),
     Size(u16),
     Spacing(u16),
     Cursor(MouseCursor),
@@ -18,6 +33,9 @@ pub(crate) enum Value {
     Custom,
     Fps(u8),
     Time(Option<u32>),
+    BackgroundMode(crate::visuals::BackgroundMode),
+    BackgroundStrength(u8),
+    BackgroundSpeed(u8),
     /// An effect by its Effect::ALL index, at a step of its range.
     Effect(usize, u16),
     Shadow(bool),
@@ -32,9 +50,20 @@ pub(crate) enum Value {
     ByLetter(bool),
     Dividers(bool),
     Flourishes(bool),
+    FlourishShape(usize, u16),
     Flicker(bool),
     Grow(bool),
     CaretSparks(bool),
+    SparkMotion(crate::lace::sparks::Motion),
+    SparkColours(crate::lace::sparks::Colours),
+    SparkCount(u8),
+    SparkSpread(u8),
+    SparkLife(u8),
+    SparkTrails(bool),
+    SparkWind(u8),
+    SparkGusts(u8),
+    SparkSwirl(u8),
+    Typewriter(bool),
     /// Which lace style the Ornament rows edit; not a setting.
     Editing(LaceStyle),
     /// The edited style's settings: on, mix in twentieths, colour, a shape row's step.
@@ -44,6 +73,7 @@ pub(crate) enum Value {
     ArchiveStrength(u8),
     ArchiveArrangement(crate::lace::archive::Arrangement),
     ArchiveVariation(u8),
+    ArchiveVaried(bool),
     ArchiveColours(crate::lace::archive::Colours),
     ArchiveSize(crate::lace::archive::Size),
     OrnMix(u8),
@@ -59,12 +89,16 @@ pub(crate) enum Value {
 }
 
 pub(crate) enum Reset {
+    Background,
+    Text,
+    Initials,
     Palette,
     PaletteLook,
     Lace,
     Ornament,
     Archive,
     Motion,
+    Flourish,
 }
 
 pub(crate) struct AppearanceEdit<'a> {
@@ -85,6 +119,23 @@ impl<'a> AppearanceEdit<'a> {
     }
     pub fn apply(&mut self, value: Value) {
         match value {
+            Value::BackgroundMode(mode) => self.visuals_mut().background.mode = mode,
+            Value::BackgroundStrength(v) => self.visuals_mut().background.strength = v.min(100),
+            Value::BackgroundSpeed(v) => self.visuals_mut().background.speed = v.min(100),
+            Value::Kerning(on) => self.settings.vector_typography.kerning = on,
+            Value::FontLigatures(on) => self.settings.vector_typography.ligatures = on,
+            Value::InitialPen(v) => self.settings.editor_initial_style.pen = v,
+            Value::InitialLines(v) => self.settings.editor_initial_style.lines = v,
+            Value::InitialScope(v) => self.settings.editor_initial_style.every_paragraph = v,
+            Value::InitialPattern(v) => self.settings.editor_initial_style.art.pattern = v,
+            Value::InitialPalette(v) => self.settings.editor_initial_style.art.palette = v,
+            Value::InitialSeed(v) => self.settings.editor_initial_style.art.seed = v,
+            Value::InitialGrid(v) => self.settings.editor_initial_style.art.pixels.grid = v,
+            Value::InitialDetail(v) => self.settings.editor_initial_style.art.pixels.detail = v,
+            Value::InitialDither(v) => self.settings.editor_initial_style.art.pixels.dither = v,
+            Value::EditorInitials(on) => self.settings.editor_initials = on,
+            Value::EditorRender(mode) => self.settings.editor_render = mode,
+            Value::Design(design) => design.apply(self.settings),
             // A palette changes only the colours; machines' looks live on the Screen tab.
             Value::Theme(theme) => {
                 if self.settings.theme != theme {
@@ -133,6 +184,22 @@ impl<'a> AppearanceEdit<'a> {
             Value::Flourishes(on) => self.visuals_mut().lace.styles.flourishes = on,
             Value::Flicker(on) => self.visuals_mut().lace.styles.flicker = on,
             Value::Grow(on) => self.visuals_mut().lace.styles.grow = on,
+            Value::Typewriter(on) => self.settings.typewriter = on,
+            Value::SparkMotion(v) => self
+                .visuals_mut()
+                .lace
+                .styles
+                .typing_particles
+                .motion
+                .toggle(v),
+            Value::SparkColours(v) => self.visuals_mut().lace.styles.typing_particles.colours = v,
+            Value::SparkCount(v) => self.visuals_mut().lace.styles.typing_particles.count = v,
+            Value::SparkSpread(v) => self.visuals_mut().lace.styles.typing_particles.spread = v,
+            Value::SparkLife(v) => self.visuals_mut().lace.styles.typing_particles.lifetime = v,
+            Value::SparkWind(v) => self.visuals_mut().lace.styles.typing_particles.wind = v,
+            Value::SparkGusts(v) => self.visuals_mut().lace.styles.typing_particles.gusts = v,
+            Value::SparkSwirl(v) => self.visuals_mut().lace.styles.typing_particles.swirl = v,
+            Value::SparkTrails(v) => self.visuals_mut().lace.styles.typing_particles.trails = v,
             Value::CaretSparks(on) => self.visuals_mut().lace.styles.caret_sparks = on,
             Value::Editing(style) => *self.editing = style,
             Value::OrnOn(on) => self.look_mut().on = on,
@@ -161,6 +228,7 @@ impl<'a> AppearanceEdit<'a> {
             Value::ArchiveArrangement(mode) => {
                 self.visuals_mut().lace.styles.archive.arrangement = mode
             }
+            Value::ArchiveVaried(on) => self.visuals_mut().lace.styles.archive.varied = on,
             Value::ArchiveVariation(n) => {
                 self.visuals_mut().lace.styles.archive.variation = n.clamp(1, 8)
             }
@@ -177,17 +245,33 @@ impl<'a> AppearanceEdit<'a> {
                     }
                 }
             }
+            Value::FlourishShape(i, step) => {
+                if let Some(p) = crate::visuals::FlourishSettings::PARAMS.get(i) {
+                    self.visuals_mut()
+                        .lace
+                        .styles
+                        .flourish
+                        .set(i, p.value_at(step).clamp(p.low, p.high));
+                }
+            }
             Value::LaceDensity(n) => self.visuals_mut().lace.density = f32::from(n) / 20.0,
             Value::LaceStrength(n) => self.visuals_mut().lace.strength = f32::from(n) / 20.0,
             Value::LaceSpacing(n) => self.visuals_mut().lace.spacing = n,
             Value::LaceSerifs(on) => self.visuals_mut().lace.serifs = on,
             Value::LaceSeed(n) => self.visuals_mut().lace.seed = u32::from(n),
+            Value::VectorFont(family) => self.settings.vector_typography.family = family,
             Value::Font(font) => {
                 let t = self.settings.editor_typography_mut();
                 let zoom = t.scale_percent();
                 t.family = font;
                 t.size_px = font.cell().1;
                 t.zoom_percent = zoom;
+            }
+            Value::Size(size) if self.settings.vector_editor() => {
+                self.settings.vector_typography.zoom_percent = size
+            }
+            Value::Spacing(spacing) if self.settings.vector_editor() => {
+                self.settings.vector_typography.line_spacing = spacing
             }
             Value::Size(size) => {
                 let t = self.settings.editor_typography_mut();
@@ -198,9 +282,11 @@ impl<'a> AppearanceEdit<'a> {
             Value::Cursor(cursor) => self.settings.mouse_cursor = cursor,
         }
         self.settings.editor_typography_mut().normalize();
+        self.settings.vector_typography.normalize();
     }
     pub fn reset(&mut self, scope: Reset) {
         match scope {
+            Reset::Background => self.visuals_mut().background = Default::default(),
             Reset::Archive => {
                 let settings = &mut self.visuals_mut().lace.styles.archive;
                 *settings = crate::lace::archive::Settings {
@@ -208,9 +294,19 @@ impl<'a> AppearanceEdit<'a> {
                     ..Default::default()
                 };
             }
+            Reset::Initials => self.settings.editor_initial_style = Default::default(),
+            Reset::Text => {
+                self.settings.editor_render = Default::default();
+                self.settings.vector_typography = Default::default();
+                self.settings.typography = Default::default();
+                self.settings.pixel_typography = Default::default();
+                self.settings.mouse_cursor = Default::default();
+            }
+            Reset::Flourish => self.visuals_mut().lace.styles.flourish = Default::default(),
             Reset::Motion => {
                 let styles = &mut self.visuals_mut().lace.styles;
                 (styles.flicker, styles.grow, styles.caret_sparks) = (false, false, false);
+                styles.typing_particles = Default::default();
             }
             Reset::Ornament => {
                 let defaults = LaceStyles::default_of(*self.editing);
@@ -240,6 +336,7 @@ impl<'a> AppearanceEdit<'a> {
                 let current = self.settings.visuals();
                 self.settings.visuals = Some(Visuals {
                     time: current.time,
+                    background: current.background,
                     lace: current.lace,
                     ..Visuals::for_theme(self.settings.theme)
                 });

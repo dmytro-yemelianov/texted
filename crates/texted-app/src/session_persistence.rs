@@ -28,7 +28,11 @@ impl Snapshot {
             let snapshot = &tab.buffer.client.latest().snapshot;
             let documents = &tab.files.documents;
             let unsaved = documents.dirty(snapshot);
-            if documents.path.is_none() && !unsaved {
+            if documents.path.is_none()
+                && !unsaved
+                && tab.page.settings() == Default::default()
+                && snapshot.paragraphs.is_empty()
+            {
                 continue;
             }
             if index == active {
@@ -37,13 +41,16 @@ impl Snapshot {
             let (line, column) = snapshot.offset_to_line_col(snapshot.cursor_offset);
             saved.tabs.push(TabState {
                 path: documents.path.clone(),
-                draft: unsaved.then(|| snapshot.content.clone()),
+                draft: (unsaved || documents.path.is_none()).then(|| snapshot.content.clone()),
                 encoding: documents.encoding,
                 bom: documents.bom,
                 ending: documents.ending,
                 line,
                 column,
                 disk: documents.disk(),
+                publication: tab.page.settings(),
+                paragraphs: snapshot.paragraphs.as_ref().clone(),
+                handwriting: Some((snapshot.content.clone(), snapshot.character_ids.clone())),
             });
         }
         saved
@@ -139,6 +146,22 @@ impl Drop for SessionPersistence {
 mod tests {
     use super::*;
     use std::{sync::Arc, time::Duration};
+    #[test]
+    fn an_empty_document_with_publication_settings_is_kept_as_an_empty_draft() {
+        let wake: Wake = Arc::new(|| {});
+        let mut session = Session::new(wake.clone(), 1, crate::dialog_ui::channel(wake).0);
+        assert!(Snapshot::capture(&session, &[None], 0).tabs.is_empty());
+        let settings = crate::publication::Settings {
+            margin_mm: 30,
+            ..Default::default()
+        };
+        session.page.restore(settings);
+        let captured = Snapshot::capture(&session, &[None], 0);
+        assert_eq!(captured.tabs.len(), 1);
+        assert_eq!(captured.tabs[0].publication, settings);
+        assert!(captured.tabs[0].draft.as_ref().unwrap().len_chars() == 0);
+        assert!(captured.tabs[0].path.is_none());
+    }
     #[test]
     fn a_paused_save_keeps_polling_nonblocking_and_holds_the_session_lock() {
         let dir =

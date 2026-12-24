@@ -9,8 +9,16 @@ use super::sprite::Sprite;
 use super::table::Shape;
 use crate::visuals::LaceStyle;
 
-/// How many looks each style has for one path; a connection's place picks one.
-pub const VARIANTS: u8 = 4;
+#[path = "botanical.rs"]
+mod botanical;
+#[path = "flourish.rs"]
+mod flourishes;
+#[path = "tesla.rs"]
+mod tesla;
+
+/// A small test/review sample, not a limit on procedural seeds.
+#[cfg(test)]
+const REVIEW_SEEDS: u32 = 4;
 
 /// A point in font pixels: x right and y down from the left or upper cell's top-left.
 pub type P = [f32; 2];
@@ -29,7 +37,9 @@ pub fn affinity(style: LaceStyle, a: Shape, b: Shape) -> f32 {
         LaceStyle::Vine | LaceStyle::Leaves => 0.3 + 1.7 * round + 0.6 * tail,
         LaceStyle::Roots => 0.4 + 1.2 * round + 1.0 * tail,
         LaceStyle::Thorns | LaceStyle::Barbed => 0.3 + 2.0 * sharp,
-        LaceStyle::Lightning | LaceStyle::Sparks => 0.3 + 1.2 * sharp + 0.6 * straight,
+        LaceStyle::Lightning | LaceStyle::Sparks | LaceStyle::Tesla => {
+            0.3 + 1.2 * sharp + 0.6 * straight
+        }
         LaceStyle::Circuit => 0.2 + 2.0 * straight,
         LaceStyle::Stitch | LaceStyle::Beads | LaceStyle::Rope => 0.5 + 1.0 * straight,
         LaceStyle::Flame => 0.4 + 1.4 * tall + 0.4 * straight,
@@ -38,33 +48,71 @@ pub fn affinity(style: LaceStyle, a: Shape, b: Shape) -> f32 {
 }
 
 /// A balanced rule with mirrored wings and a small, open centre ornament.
-pub fn divider(width: f32, height: f32, style: LaceStyle, variant: u8, shape: [f32; 3]) -> Sprite {
+pub fn divider(width: f32, height: f32, style: LaceStyle, variant: u32, shape: [f32; 3]) -> Sprite {
+    divider_paths(width, height, style, variant, shape).paint()
+}
+/// Continuous geometry shared by Pixel and Vector renderers.
+pub fn divider_paths(
+    width: f32,
+    height: f32,
+    style: LaceStyle,
+    variant: u32,
+    shape: [f32; 3],
+) -> Drawing {
     let y = (height / 2.0).floor() + 0.5;
     if width < 24.0 {
-        return styled(&[[0.5, y], [width - 0.5, y]], style, variant, shape);
+        return styled_paths(&[[0.5, y], [width - 0.5, y]], style, variant, shape);
     }
-    // Mirror the geometry, including its variation, so the centre has visual weight
-    // without an accidental collision between two independently generated patterns.
     let cx = (width / 2.0).floor();
-    let wing_end = cx - 6.5;
+    let mut rng = Rng::new(variant, &[[0.5, y], [width - 0.5, y]]);
+    let gap = 6.5 + rng.unit() * 1.5 + ((width - 48.0) * 0.025).clamp(0.0, 4.0);
+    let wing_end = cx - gap;
     let botanical = matches!(
         style,
         LaceStyle::Vine | LaceStyle::Leaves | LaceStyle::Roots | LaceStyle::Flame
     );
-    let wing = if botanical && width >= 64.0 {
-        cubic(
+    let bend = (height * 0.15).min(2.6) * (if rng.unit() < 0.5 { -1.0 } else { 1.0 });
+    let arch = (variant.wrapping_mul(0x9e3779b9).rotate_left(13) % 5) as usize;
+    let wing = match arch {
+        0 => cubic(
             [0.5, y],
-            [wing_end * 0.3, y - 1.7],
-            [wing_end * 0.7, y - 1.7],
+            [wing_end * 0.25, y + bend],
+            [wing_end * 0.72, y - bend],
             [wing_end, y],
-            24,
-        )
-    } else {
-        vec![[0.5, y], [wing_end, y]]
+            32,
+        ),
+        1 => cubic(
+            [0.5, y],
+            [wing_end * 0.32, y - bend],
+            [wing_end * 0.75, y - bend],
+            [wing_end, y],
+            32,
+        ),
+        2 => vec![
+            [0.5, y],
+            [wing_end * 0.25, y],
+            [wing_end * 0.4, y + bend],
+            [wing_end * 0.7, y + bend],
+            [wing_end * 0.85, y],
+            [wing_end, y],
+        ],
+        3 => (0..=40)
+            .map(|i| {
+                let t = i as f32 / 40.0;
+                [
+                    0.5 + (wing_end - 0.5) * t,
+                    y + (t * std::f32::consts::TAU).sin() * bend * (std::f32::consts::PI * t).sin(),
+                ]
+            })
+            .collect(),
+        _ => vec![[0.5, y], [wing_end, y]],
     };
     let mut wing_shape = shape;
     if botanical {
         wing_shape[1] *= 1.35;
+        if matches!(style, LaceStyle::Leaves | LaceStyle::Roots) {
+            wing_shape[0] = (shape[0] * 1.5).min(height * 0.29);
+        }
     }
     let mut art = drawing(&wing, style, variant, wing_shape);
     art.lines.extend(
@@ -80,57 +128,84 @@ pub fn divider(width: f32, height: f32, style: LaceStyle, variant: u8, shape: [f
             .map(|fill| fill.into_iter().map(|[x, y]| [width - x, y]).collect()),
     );
     let c = [cx + 0.5, y];
-    match style {
-        LaceStyle::Vine | LaceStyle::Leaves | LaceStyle::Roots | LaceStyle::Flame => {
-            // Two almond-shaped petals, with an open counter between them.
+    let radius = (gap - 3.0)
+        .min(height * 0.3)
+        .clamp(2.5, 3.0 + ((width - 48.0) * 0.02).clamp(0.0, 2.0));
+    match arch {
+        0 => {
             for side in [-1.0, 1.0] {
                 art.lines.push(cubic(
-                    [c[0] - 3.0, c[1]],
-                    [c[0] - 1.0, c[1] + side * 4.0],
-                    [c[0] + 1.0, c[1] + side * 4.0],
-                    [c[0] + 3.0, c[1]],
-                    12,
+                    [c[0] - radius, c[1]],
+                    [c[0] - radius * 0.35, c[1] + side * radius],
+                    [c[0] + radius * 0.35, c[1] + side * radius],
+                    [c[0] + radius, c[1]],
+                    16,
                 ));
             }
-            art.lines.push(vec![[c[0], c[1] - 1.0], [c[0], c[1] + 1.0]]);
         }
-        LaceStyle::Beads | LaceStyle::Rope | LaceStyle::Stitch => {
-            art.lines.push(circle(c, 2.7));
+        1 => {
+            art.lines.push(vec![
+                [c[0] - radius, c[1]],
+                [c[0], c[1] - radius],
+                [c[0] + radius, c[1]],
+                [c[0], c[1] + radius],
+                [c[0] - radius, c[1]],
+            ]);
+            art.lines.push(vec![[c[0] - 1.0, c[1]], [c[0] + 1.0, c[1]]]);
+        }
+        2 => {
+            for side in [-1.0, 1.0] {
+                art.lines.push(vec![
+                    [c[0] + side * radius, c[1] - radius * 0.65],
+                    [c[0], c[1]],
+                    [c[0] + side * radius, c[1] + radius * 0.65],
+                ]);
+            }
+        }
+        3 => {
+            art.lines.push(circle(c, radius));
             art.lines.push(vec![c]);
         }
-        _ => art.lines.push(vec![
-            [c[0] - 3.0, c[1]],
-            [c[0], c[1] - 3.0],
-            [c[0] + 3.0, c[1]],
-            [c[0], c[1] + 3.0],
-            [c[0] - 3.0, c[1]],
-        ]),
+        _ => {
+            for side in [-1.0, 1.0] {
+                art.lines.push(cubic(
+                    [c[0], c[1]],
+                    [c[0] + side * radius, c[1] - radius],
+                    [c[0] + side * radius, c[1] + radius],
+                    [c[0], c[1]],
+                    16,
+                ));
+            }
+        }
     }
-    art.paint()
+    art
 }
 
-/// A smooth rising stem with a clean terminal spiral. Only the stem is dressed:
-/// packing more leaves or knots into the tight curl would close its counter.
+/// A seeded growth curve with continuous bend, tip turn and branching traits.
 pub fn flourish(
     cell: [f32; 2],
     x_top: f32,
     style: LaceStyle,
-    variant: u8,
+    variant: u32,
     shape: [f32; 3],
+    recipe: crate::visuals::FlourishSettings,
 ) -> Sprite {
-    let (w, h) = (cell[0], cell[1]);
-    let start = [w * 0.35, x_top + 0.5];
-    let reach = [w * 2.2, -h * 0.45];
-    let path = cubic(
-        start,
-        [start[0], -h * 0.95],
-        [reach[0] - 5.0, reach[1] - 3.75],
-        reach,
-        32,
-    );
+    flourish_paths(cell, x_top, style, variant, shape, recipe).paint()
+}
+
+/// Continuous parameterized flourish, attached at its first stem point.
+pub fn flourish_paths(
+    cell: [f32; 2],
+    x_top: f32,
+    style: LaceStyle,
+    variant: u32,
+    shape: [f32; 3],
+    recipe: crate::visuals::FlourishSettings,
+) -> Drawing {
+    let recipe = recipe.normalized();
+    let seed = if recipe.variation == 0.0 { 0 } else { variant };
+    let paths = flourishes::grow(cell, x_top, seed, recipe);
     let mut stem_shape = shape;
-    // Flourishes are a single gesture; two or three details are enough to identify
-    // the style. Do not fill the whole curve with the straight rule's cadence.
     if style != LaceStyle::Circuit {
         stem_shape[1] *= 1.6;
     }
@@ -140,20 +215,13 @@ pub fn flourish(
     } else if style == LaceStyle::Leaves {
         stem_shape[2] *= 0.45;
     }
-    let mut art = drawing(&path, style, variant, stem_shape);
-    let centre = [reach[0] - 1.8, reach[1] + 2.4];
-    let turn = (-2.4_f32).atan2(1.8);
-    art.lines.push(
-        (0..=24)
-            .map(|i| {
-                let u = i as f32 / 24.0;
-                let angle = turn + u * 1.45 * std::f32::consts::PI;
-                let r = 3.0 * (1.0 - 0.74 * u);
-                [centre[0] + r * angle.cos(), centre[1] + r * angle.sin()]
-            })
-            .collect(),
-    );
-    art.paint()
+    let mut art = Drawing::default();
+    for path in paths {
+        let mut branch = drawing(&path, style, seed, stem_shape);
+        art.lines.append(&mut branch.lines);
+        art.fills.append(&mut branch.fills);
+    }
+    art
 }
 
 /// The first `fraction` of a path's length.
@@ -175,14 +243,94 @@ pub fn truncate(path: &[P], fraction: f32) -> Vec<P> {
     out
 }
 
-#[derive(Default)]
-struct Drawing {
-    lines: Vec<Vec<P>>,
-    fills: Vec<Vec<P>>,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    pub lines: Vec<Vec<P>>,
+    pub fills: Vec<Vec<P>>,
 }
 
 impl Drawing {
-    fn paint(self) -> Sprite {
+    pub fn translate(&mut self, offset: P) {
+        for p in self.lines.iter_mut().chain(&mut self.fills).flatten() {
+            p[0] += offset[0];
+            p[1] += offset[1];
+        }
+    }
+    /// Coverage-preserving raster for thin fading electrical channels.
+    pub(crate) fn paint_smooth(self) -> Sprite {
+        let points: Vec<_> = self.lines.iter().chain(&self.fills).flatten().collect();
+        if points.is_empty() {
+            return self.paint();
+        }
+        let x = points
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min)
+            .floor()
+            - 1.;
+        let y = points
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::INFINITY, f32::min)
+            .floor()
+            - 1.;
+        let w = (points
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max)
+            - x
+            + 2.)
+            .ceil() as u32;
+        let h = (points
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::NEG_INFINITY, f32::max)
+            - y
+            + 2.)
+            .ceil() as u32;
+        if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 2_097_152 {
+            return Sprite {
+                origin: [0, 0],
+                width: 0,
+                height: 0,
+                coverage: Vec::new(),
+            };
+        }
+        let mut pix = tiny_skia::Pixmap::new(w, h).unwrap();
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(255, 255, 255, 255);
+        paint.anti_alias = true;
+        let transform = tiny_skia::Transform::from_translate(-x, -y);
+        for (paths, fill) in [(&self.lines, false), (&self.fills, true)] {
+            for path in paths {
+                let Some(first) = path.first() else {
+                    continue;
+                };
+                let mut b = tiny_skia::PathBuilder::new();
+                b.move_to(first[0], first[1]);
+                for p in &path[1..] {
+                    b.line_to(p[0], p[1]);
+                }
+                if fill {
+                    b.close();
+                }
+                if let Some(p) = b.finish() {
+                    if fill {
+                        pix.fill_path(&p, &paint, tiny_skia::FillRule::Winding, transform, None);
+                    } else {
+                        pix.stroke_path(&p, &paint, &tiny_skia::Stroke::default(), transform, None);
+                    }
+                }
+            }
+        }
+        Sprite {
+            origin: [x as i32, y as i32],
+            width: w,
+            height: h,
+            coverage: pix.pixels().iter().map(|p| p.alpha()).collect(),
+        }
+    }
+    pub(crate) fn paint(self) -> Sprite {
         super::sprite::paint(&self.lines, &self.fills)
     }
 }
@@ -192,7 +340,7 @@ const END: f32 = 2.0;
 
 /// `path` drawn in `style`, its look picked by `variant`. `shape` is the style's size,
 /// spacing and detail, in the ranges `LaceStyle::params` gives.
-pub fn styled(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Sprite {
+pub fn styled(path: &[P], style: LaceStyle, variant: u32, shape: [f32; 3]) -> Sprite {
     // Generate in a local pixel frame. Besides a stable seed, this prevents
     // floating-point rounding at large coordinates from changing pixel contours.
     let origin = path.first().copied().unwrap_or([0.0, 0.0]).map(f32::floor);
@@ -206,7 +354,34 @@ pub fn styled(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Spr
     sprite
 }
 
-fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawing {
+/// The same seeded style before binary pixel sampling.
+pub fn styled_paths(path: &[P], style: LaceStyle, variant: u32, shape: [f32; 3]) -> Drawing {
+    let origin = path.first().copied().unwrap_or([0.0, 0.0]).map(f32::floor);
+    let local: Vec<_> = path
+        .iter()
+        .map(|p| [p[0] - origin[0], p[1] - origin[1]])
+        .collect();
+    let mut art = drawing(&local, style, variant, shape);
+    art.translate(origin);
+    art
+}
+
+/// Tesla uses a slow continuous clock; other styles keep their existing stable recipe.
+pub fn animated_paths(
+    path: &[P],
+    style: LaceStyle,
+    variant: u32,
+    shape: [f32; 3],
+    clock: f64,
+) -> Drawing {
+    if style == LaceStyle::Tesla {
+        tesla::draw(path, variant, shape, clock)
+    } else {
+        styled_paths(path, style, variant, shape)
+    }
+}
+
+fn drawing(path: &[P], style: LaceStyle, variant: u32, shape: [f32; 3]) -> Drawing {
     let [size, spacing, detail] = shape;
     let walk = Walk::new(path);
     let len = walk.len();
@@ -221,42 +396,8 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
     }
     match style {
         LaceStyle::Lines => lines.push(path.to_vec()),
-        LaceStyle::Vine | LaceStyle::Leaves => {
-            let leaves = style == LaceStyle::Leaves;
-            let (height, half_wave) = if leaves {
-                (detail * 0.65, 9.0)
-            } else {
-                (size, spacing * 1.35)
-            };
-            let wave = Wave::new(len, side * height, half_wave);
-            lines.push(walk.samples().map(|s| wave.at(&walk, s)).collect());
-            if !leaves && len >= 10.0 && chance < detail && height > 0.0 {
-                // A few curls, each attached at a crest; long vines no longer have
-                // one arbitrary curl at the left end and none along the rest.
-                let count = (len / 32.0).floor().max(1.0) as usize;
-                for i in 0..count {
-                    let u = (i as f32 + 0.5) / count as f32;
-                    lines.push(tendril(&walk, &wave, u, variant));
-                }
-            }
-            if leaves {
-                for (i, at) in placements(
-                    len,
-                    size * 0.9 + spacing * 0.7,
-                    size * 0.6 + 1.0,
-                    0.15,
-                    &mut rng,
-                )
-                .into_iter()
-                .enumerate()
-                {
-                    let out = if i % 2 == 0 { side } else { -side };
-                    let length = size * (1.08 + 0.13 * (i as f32 * 1.7 + f32::from(variant)).sin());
-                    let (leaf, rib) = leaf(&walk, &wave, at, out, length);
-                    fills.push(leaf);
-                    lines.push(rib);
-                }
-            }
+        LaceStyle::Vine | LaceStyle::Leaves | LaceStyle::Roots => {
+            return botanical::draw(path, style, variant, shape);
         }
         LaceStyle::Thorns => {
             lines.push(path.to_vec());
@@ -279,11 +420,12 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
                 lines.push(vec![base, tip]);
             }
         }
+        LaceStyle::Tesla => return tesla::draw(path, variant, shape, 0.),
         LaceStyle::Lightning => {
             lines.extend(bolt(&walk, side, size, spacing, chance < detail, &mut rng))
         }
         LaceStyle::Stitch => {
-            let step = size * 1.4 + spacing + f32::from(variant) * 0.3;
+            let step = size * 1.4 + spacing + rng.unit() * 1.2;
             if detail >= 0.99 {
                 lines.push(path.to_vec());
             }
@@ -326,7 +468,7 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
             let radius = size + 1.1;
             for at in placements(
                 len,
-                2.0 * radius + spacing * 0.8 + 0.2 + f32::from(variant) * 0.4,
+                2.0 * radius + spacing * 0.8 + 0.2 + (variant % 4) as f32 * 0.4 + rng.unit() * 0.2,
                 radius + 1.0,
                 0.0,
                 &mut rng,
@@ -351,7 +493,7 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
             }
             for at in placements(
                 len,
-                size * 1.2 + spacing * 0.85 + f32::from(variant) * 0.35,
+                size * 1.2 + spacing * 0.85 + rng.unit() * 1.25,
                 size + 1.0,
                 0.0,
                 &mut rng,
@@ -367,38 +509,6 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
                 }
             }
         }
-        LaceStyle::Roots => {
-            let stem = Walk::new(&drift(&walk, side, variant));
-            lines.push(stem.points.clone());
-            for (i, at) in placements(len, size * 0.7 + spacing, size * 0.7 + 1.0, 0.2, &mut rng)
-                .into_iter()
-                .enumerate()
-            {
-                let out = if i % 2 == 0 { side } else { -side };
-                let (p, t) = stem.frame(at / len * stem.len());
-                let n = normal(t);
-                let reach = size * (0.72 + rng.unit() * 0.48);
-                let tip = place(p, t, n, reach * 0.85, out * reach);
-                let branch = cubic(
-                    p,
-                    place(p, t, n, reach * 0.2, out * 0.2),
-                    place(p, t, n, reach * 0.35, out * reach),
-                    tip,
-                    8,
-                );
-                if rng.unit() < detail {
-                    let mid = branch[4];
-                    lines.push(cubic(
-                        mid,
-                        place(mid, t, n, 0.5, out * 0.3),
-                        place(mid, t, n, reach * 0.55, out * 0.15),
-                        place(mid, t, n, reach * 0.7, out * 0.15),
-                        5,
-                    ));
-                }
-                lines.push(branch);
-            }
-        }
         LaceStyle::Sparks => {
             if chance < detail {
                 lines.extend(dashes(&walk, 3.0, 0.25));
@@ -412,7 +522,7 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
                 let (p, _) = walk.at(at);
                 let p = [p[0].floor() + 0.5, p[1].floor() + 0.5];
                 let arm = size.max(1.0)
-                    * if (i + usize::from(variant)) % 3 == 1 {
+                    * if (i + variant as usize) % 3 == 1 {
                         0.6
                     } else {
                         1.0
@@ -440,7 +550,7 @@ fn drawing(path: &[P], style: LaceStyle, variant: u8, shape: [f32; 3]) -> Drawin
                 .enumerate()
             {
                 let (p, _) = walk.at(at);
-                let flow = (i as f32 * 1.2 + f32::from(variant)).sin();
+                let flow = (i as f32 * 1.2 + (variant % 628) as f32 * 0.01).sin();
                 let h = size * (1.0 + flow * detail * 0.5);
                 let lean = side * (0.8 + detail * 1.2 * flow);
                 let tip = [p[0] + lean, p[1] - h];
@@ -524,20 +634,6 @@ fn placements(len: f32, gap: f32, margin: f32, variation: f32, rng: &mut Rng) ->
         .collect()
 }
 
-/// A quiet centre line, with related bends rather than independent pixel noise.
-fn drift(walk: &Walk, side: f32, variant: u8) -> Vec<P> {
-    walk.samples()
-        .map(|s| {
-            let (p, t) = walk.frame(s);
-            let phase = f32::from(variant) * 1.3;
-            let offset = side
-                * (0.42 * (s * 0.39 + phase).sin() + 0.18 * (s * 0.17 - phase).sin())
-                * envelope(s, walk.len());
-            place(p, t, normal(t), 0.0, offset)
-        })
-        .collect()
-}
-
 fn envelope(s: f32, len: f32) -> f32 {
     let u = (s.min(len - s) / 2.5).clamp(0.0, 1.0);
     u * u * (3.0 - 2.0 * u)
@@ -545,7 +641,7 @@ fn envelope(s: f32, len: f32) -> f32 {
 
 /// Strands alternate over and under. A short break in the rear strand preserves
 /// the crossing at bitmap sizes instead of merging both into a solid ladder.
-fn weave(walk: &Walk, size: f32, spacing: f32, braid: bool, variant: u8) -> Vec<Vec<P>> {
+fn weave(walk: &Walk, size: f32, spacing: f32, braid: bool, variant: u32) -> Vec<Vec<P>> {
     let strands = if braid { 3 } else { 2 };
     let period = spacing * 1.5 + size.abs() * 6.0;
     let mut lines = clasps(walk);
@@ -554,7 +650,7 @@ fn weave(walk: &Walk, size: f32, spacing: f32, braid: bool, variant: u8) -> Vec<
         let mut segment = Vec::new();
         for s in walk.samples() {
             let theta =
-                s * std::f32::consts::TAU / period + f32::from(variant % 2) * std::f32::consts::PI;
+                s * std::f32::consts::TAU / period + (variant % 2) as f32 * std::f32::consts::PI;
             let height = (theta + phase).sin();
             let depth = (theta + phase).cos();
             let hidden = (0..strands).filter(|&k| k != strand).any(|k| {
@@ -774,6 +870,8 @@ struct Wave {
     len: f32,
     half_waves: f32,
     amplitude: f32,
+    phase: f32,
+    harmonic: f32,
 }
 
 impl Wave {
@@ -783,7 +881,15 @@ impl Wave {
             len,
             half_waves: (len / half_wave.max(1.0)).round().max(1.0),
             amplitude: if len >= 6.0 { amplitude } else { 0.0 },
+            phase: 0.0,
+            harmonic: 0.0,
         }
+    }
+    fn seeded(len: f32, amplitude: f32, half_wave: f32, rng: &mut Rng) -> Self {
+        let mut wave = Self::new(len, amplitude, half_wave * (0.8 + rng.unit() * 0.45));
+        wave.phase = (rng.unit() - 0.5) * 2.4;
+        wave.harmonic = 0.08 + rng.unit() * 0.25;
+        wave
     }
     fn offset(&self, s: f32) -> f32 {
         if self.len <= 0.0 {
@@ -791,7 +897,12 @@ impl Wave {
         }
         let phase = std::f32::consts::PI * self.half_waves * s / self.len;
         let drift = 0.3 * (s * 0.19).sin() * (std::f32::consts::PI * s / self.len).sin();
-        self.amplitude * (phase + drift).sin() * envelope(s, self.len)
+        let bend = self.phase * (std::f32::consts::PI * s / self.len).sin();
+        let main = (phase + drift + bend).sin();
+        let secondary = (phase * 1.7 + bend).sin();
+        self.amplitude
+            * ((1.0 - self.harmonic) * main + self.harmonic * secondary)
+            * envelope(s, self.len)
     }
     fn at(&self, walk: &Walk, s: f32) -> P {
         let ([x, y], t) = walk.frame(s);
@@ -800,63 +911,6 @@ impl Wave {
     }
 }
 
-/// A curl sprouting from one of the stem's crests, on the crest's outer side.
-fn tendril(walk: &Walk, wave: &Wave, position: f32, variant: u8) -> Vec<P> {
-    let crest = (position * wave.half_waves - 0.5).round().max(0.0);
-    let s = (wave.len * (crest + 0.5) / wave.half_waves).clamp(END + 1.0, wave.len - END - 1.0);
-    let base = wave.at(walk, s);
-    let (_, t) = walk.frame(s);
-    let out = if wave.offset(s) >= 0.0 { 1.0 } else { -1.0 };
-    let n = normal(t);
-    let radius = 1.8;
-    let centre = place(base, t, n, 0.0, out * radius);
-    let start = (base[1] - centre[1]).atan2(base[0] - centre[0]);
-    let turn = if variant & 2 == 0 { 1.0 } else { -1.0 };
-    (0..=16)
-        .map(|i| {
-            let u = i as f32 / 16.0;
-            let angle = start + turn * u * 1.65 * std::f32::consts::PI;
-            let r = radius * (1.0 - 0.55 * u);
-            [centre[0] + r * angle.cos(), centre[1] + r * angle.sin()]
-        })
-        .collect()
-}
-
-/// A leaf at `s` on the `out` side, pointing forward: its outline and its midrib.
-fn leaf(walk: &Walk, wave: &Wave, s: f32, out: f32, length: f32) -> (Vec<P>, Vec<P>) {
-    let base = wave.at(walk, s);
-    let (_, t) = walk.frame(s);
-    let n = normal(t);
-    let d = [
-        t[0] * 0.55 + n[0] * out * 0.84,
-        t[1] * 0.55 + n[1] * out * 0.84,
-    ];
-    let side = normal(d);
-    let half = (length * 0.34).min(1.15);
-    let rim = |u: f32, w: f32| {
-        let bend = out * 0.3 * (std::f32::consts::PI * u).sin();
-        let c = [
-            base[0] + d[0] * length * u + side[0] * bend,
-            base[1] + d[1] * length * u + side[1] * bend,
-        ];
-        [c[0] + side[0] * w, c[1] + side[1] * w]
-    };
-    let steps = 6;
-    let mut outline: Vec<P> = (0..=steps)
-        .map(|i| {
-            let u = i as f32 / steps as f32;
-            rim(u, half * (std::f32::consts::PI * u).sin())
-        })
-        .collect();
-    outline.extend((1..steps).rev().map(|i| {
-        let u = i as f32 / steps as f32;
-        rim(u, -half * (std::f32::consts::PI * u).sin())
-    }));
-    (outline, vec![base, rim(1.0, 0.0)])
-}
-
-/// A bolt with varied segment lengths, kinking `jag` pixels aside near the requested cadence,
-/// with a fork from its middle on longer paths when `fork`.
 fn bolt(walk: &Walk, side: f32, jag: f32, gap: f32, fork: bool, rng: &mut Rng) -> Vec<Vec<P>> {
     let len = walk.len();
     if len < 5.0 {
@@ -905,7 +959,7 @@ fn bolt(walk: &Walk, side: f32, jag: f32, gap: f32, fork: bool, rng: &mut Rng) -
 struct Rng(u64);
 
 impl Rng {
-    fn new(variant: u8, path: &[P]) -> Self {
+    fn new(variant: u32, path: &[P]) -> Self {
         let origin = path.first().copied().unwrap_or([0.0, 0.0]);
         let ends = path
             .iter()
@@ -929,6 +983,131 @@ impl Rng {
 mod tests {
     use super::*;
     use crate::visuals::LaceStyles;
+    #[test]
+    fn procedural_seeds_produce_distinct_geometry_beyond_four_looks() {
+        use std::collections::BTreeSet;
+        for style in [LaceStyle::Vine, LaceStyle::Leaves, LaceStyle::Roots] {
+            let shape = LaceStyles::default_of(style).shape();
+            for role in 0..3 {
+                let make = |seed| match role {
+                    0 => styled(&[[0.5, 6.5], [176.5, 6.5]], style, seed, shape),
+                    1 => divider(176.0, 16.0, style, seed, shape),
+                    _ => flourish([8.0, 16.0], 5.0, style, seed, shape, Default::default()),
+                };
+                let mut forms = BTreeSet::new();
+                for seed in 1..=64 {
+                    let sprite = make(seed);
+                    assert_eq!(sprite, make(seed), "stable {style:?} / {role}");
+                    forms.insert((sprite.origin, sprite.width, sprite.height, sprite.coverage));
+                }
+                assert!(
+                    forms.len() >= 56,
+                    "{style:?} / {role}: {} forms",
+                    forms.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn seeded_dividers_keep_both_endpoints_and_fit_the_blank_row() {
+        for style in LaceStyle::ALL {
+            let shape = LaceStyles::default_of(style).shape();
+            for width in [24.0, 48.0, 176.0] {
+                for seed in 1..=64 {
+                    let rule = divider(width, 16.0, style, seed, shape);
+                    assert!(
+                        rule.lit(0, 8) && rule.lit(width as i32 - 1, 8),
+                        "{style:?} / {width} / {seed}"
+                    );
+                    assert!(
+                        lit(&rule)
+                            .iter()
+                            .all(|&(x, y)| x >= -1 && x <= width as i32 && (-1..=16).contains(&y)),
+                        "{style:?} / {width} / {seed} escaped its row"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "Exports seed variations with the production rasterizer"]
+    fn export_seed_review_sheet() {
+        use crate::{
+            framebuffer::ScreenMapping,
+            graphics::{DrawList, FontEngine},
+            raster::Rasterizer,
+        };
+        use std::{io::Write, sync::Arc};
+        let (w, h) = (1200, 1000);
+        let mut draws = DrawList::default();
+        draws.reset(0xfaf8f0);
+        let mut font = FontEngine::new(16.0);
+        font.draw_string(
+            &mut draws,
+            w,
+            h,
+            16,
+            12,
+            "Same styles and controls; seeds 1-8. Stroke / divider / flourish, 2x",
+            0x39342d,
+        );
+        for (column, style) in [LaceStyle::Vine, LaceStyle::Leaves, LaceStyle::Roots]
+            .into_iter()
+            .enumerate()
+        {
+            let x = 16 + column * 396;
+            let shape = LaceStyles::default_of(style).shape();
+            font.draw_string(&mut draws, w, h, x, 40, style.name(), 0x39342d);
+            for seed in 1..=8 {
+                let y = 72 + (seed as usize - 1) * 114;
+                font.draw_string(&mut draws, w, h, x, y, &format!("{seed:02}"), 0x8b7860);
+                for (dx, dy, sprite) in [
+                    (
+                        0.0,
+                        24.0,
+                        styled(&[[0.5, 6.5], [148.5, 6.5]], style, seed, shape),
+                    ),
+                    (0.0, 64.0, divider(148.0, 16.0, style, seed, shape)),
+                    (
+                        310.0,
+                        56.0,
+                        flourish([8.0, 16.0], 5.0, style, seed, shape, Default::default()),
+                    ),
+                ] {
+                    let sprite = Arc::new(sprite);
+                    let glyph = font.sprite_glyph(&sprite);
+                    draws.push(
+                        [
+                            x as f32 + dx,
+                            y as f32 + dy,
+                            sprite.width as f32 * 2.0,
+                            sprite.height as f32 * 2.0,
+                        ],
+                        [w as f32, h as f32],
+                        0x50613c,
+                        Some(glyph),
+                    );
+                }
+            }
+        }
+        let mut raster = Rasterizer::default();
+        let bytes = raster
+            .render(
+                &draws,
+                w as u32,
+                h as u32,
+                ScreenMapping::new((w as u32, h as u32), None),
+            )
+            .unwrap();
+        let path = std::env::var_os("TEXTED_SEED_SHEET")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("suviy-seeds.ppm"));
+        let mut file = std::fs::File::create(path).unwrap();
+        write!(file, "P6\n{w} {h}\n255\n").unwrap();
+        file.write_all(bytes).unwrap();
+    }
     #[test]
     #[ignore = "Exports a procedural-pattern contact sheet for visual review"]
     fn export_pattern_review_sheet() {
@@ -963,7 +1142,11 @@ mod tests {
                     2.0,
                 ),
                 (532, divider(176.0, 16.0, style, 0, look.shape()), 2.0),
-                (958, flourish([8.0, 16.0], 5.0, style, 0, look.shape()), 3.0),
+                (
+                    958,
+                    flourish([8.0, 16.0], 5.0, style, 0, look.shape(), Default::default()),
+                    3.0,
+                ),
             ] {
                 let sprite = Arc::new(sprite);
                 let glyph = font.sprite_glyph(&sprite);
@@ -1022,7 +1205,7 @@ mod tests {
     }
 
     /// `styled` with the style's default shape.
-    fn dress(path: &[P], style: LaceStyle, variant: u8) -> Sprite {
+    fn dress(path: &[P], style: LaceStyle, variant: u32) -> Sprite {
         styled(path, style, variant, LaceStyles::default_of(style).shape())
     }
 
@@ -1054,7 +1237,7 @@ mod tests {
     #[test]
     fn every_style_still_joins_both_ends() {
         for style in LaceStyle::ALL {
-            for variant in 0..VARIANTS {
+            for variant in 0..REVIEW_SEEDS {
                 let s = dress(&LONG, style, variant);
                 assert!(s.lit(0, 6) && s.lit(16, 6), "{style:?} {variant}");
             }
@@ -1066,7 +1249,7 @@ mod tests {
         let short = [[3.5, 6.5], [5.5, 6.5]];
         let plain = dress(&short, LaceStyle::Lines, 0);
         for style in STYLED {
-            for variant in 0..VARIANTS {
+            for variant in 0..REVIEW_SEEDS {
                 assert_eq!(dress(&short, style, variant), plain, "{style:?}");
             }
         }
@@ -1077,7 +1260,7 @@ mod tests {
         let plain = dress(&LONG, LaceStyle::Lines, 0);
         for style in STYLED {
             assert_eq!(dress(&LONG, style, 2), dress(&LONG, style, 2));
-            let looks: Vec<Sprite> = (0..VARIANTS).map(|v| dress(&LONG, style, v)).collect();
+            let looks: Vec<Sprite> = (0..REVIEW_SEEDS).map(|v| dress(&LONG, style, v)).collect();
             assert!(
                 looks.iter().all(|s| *s != plain),
                 "{style:?} is a plain line"
@@ -1092,7 +1275,7 @@ mod tests {
     #[test]
     fn decorations_stay_within_four_pixels_of_the_path() {
         for style in STYLED {
-            for variant in 0..VARIANTS {
+            for variant in 0..REVIEW_SEEDS {
                 for (x, y) in lit(&dress(&LONG, style, variant)) {
                     assert!(
                         (-1..=17).contains(&x) && (2..=10).contains(&y),
@@ -1114,7 +1297,7 @@ mod tests {
 
     #[test]
     fn leaves_form_bodies_on_both_sides_of_the_stem() {
-        for variant in 0..VARIANTS {
+        for variant in 0..REVIEW_SEEDS {
             let leaves = off_line(&dress(&LONG, LaceStyle::Leaves, variant));
             assert!(leaves.len() >= 8, "{leaves:?}");
             assert!(leaves.iter().any(|p| p.1 <= 4));
@@ -1129,7 +1312,7 @@ mod tests {
             vec![[0.5, 1.5], [4.5, -2.5], [11.5, -1.5], [18.5, 4.5]],
         ];
         for style in LaceStyle::ALL {
-            for variant in 0..VARIANTS {
+            for variant in 0..REVIEW_SEEDS {
                 for path in &paths {
                     let moved: Vec<_> = path.iter().map(|p| [p[0] + 113.0, p[1] - 57.0]).collect();
                     let original = lit(&dress(path, style, variant));
@@ -1174,7 +1357,7 @@ mod tests {
                     .map(|p| p.map_or(0.0, |p| if high { p.high } else { p.low }));
                 for end in [[5.5, 0.5], [24.5, 0.5], [0.5, 24.5], [-16.5, -8.5]] {
                     let path = [[0.5, 0.5], end];
-                    for variant in 0..VARIANTS {
+                    for variant in 0..REVIEW_SEEDS {
                         let sprite = styled(&path, style, variant, shape);
                         assert!(sprite.lit(0, 0), "{style:?} start");
                         assert!(
@@ -1231,8 +1414,22 @@ mod tests {
         // Longer thorns reach farther; a wider gap grows fewer leaves.
         let thorns = |len| styled(&LONG, LaceStyle::Thorns, 0, [len, 3.0, 0.5]);
         assert!(reach(&thorns(3.5)) > reach(&thorns(1.0)));
-        let leaves = |gap| styled(&LONG, LaceStyle::Leaves, 0, [2.5, gap, 1.0]);
-        assert!(count(&leaves(8.0)) < count(&leaves(3.0)));
+        // A full branch gives spacing enough room to affect the number of leaves;
+        // a short ligature can have equal pixel counts after collision rejection.
+        let leaves = |gap| {
+            styled(
+                &[[0.5, 6.5], [64.5, 6.5]],
+                LaceStyle::Leaves,
+                0,
+                [2.5, gap, 1.0],
+            )
+        };
+        assert!(
+            count(&leaves(8.0)) < count(&leaves(3.0)),
+            "sparse {} dense {}",
+            count(&leaves(8.0)),
+            count(&leaves(3.0))
+        );
         // A bolt without forks has less ink, and a smaller jag stays closer to the line.
         let bolt = |jag, forks| styled(&LONG, LaceStyle::Lightning, 1, [jag, 3.0, forks]);
         assert!(count(&bolt(1.25, 0.0)) < count(&bolt(1.25, 1.0)));
@@ -1364,10 +1561,37 @@ mod tests {
     }
 
     #[test]
+    fn flourishes_keep_their_attachment_and_bounds_across_seeds_and_traits() {
+        for style in LaceStyle::ALL {
+            let shape = LaceStyles::default_of(style).shape();
+            for seed in 0..64 {
+                let art = flourish([8.0, 16.0], 5.0, style, seed, shape, Default::default());
+                assert!(art.lit(2, 5), "{style:?} / {seed} detached");
+                assert!(
+                    lit(&art)
+                        .iter()
+                        .all(|&(x, y)| (-6..=37).contains(&x) && (-20..=11).contains(&y)),
+                    "{style:?} / {seed} outside ornament bounds: {:?}",
+                    lit(&art)
+                        .into_iter()
+                        .filter(|&(x, y)| !(-6..=37).contains(&x) || !(-20..=11).contains(&y))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+    #[test]
     fn a_flourish_rises_into_the_row_above_and_curls_right() {
         for style in LaceStyle::ALL {
             let shape = LaceStyles::default_of(style).shape();
-            let f = lit(&flourish([8.0, 16.0], 5.0, style, 0, shape));
+            let f = lit(&flourish(
+                [8.0, 16.0],
+                5.0,
+                style,
+                0,
+                shape,
+                Default::default(),
+            ));
             assert!(f.iter().any(|p| p.1 <= -8), "{style:?} reaches up");
             assert!(
                 f.iter().any(|p| p.0 >= 16),

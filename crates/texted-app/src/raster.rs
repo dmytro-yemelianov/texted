@@ -1,4 +1,4 @@
-//! CPU presentation of the same clipped, binary-mask draw scene used by Metal.
+//! CPU presentation of the same clipped coverage-mask draw scene used by Metal.
 use crate::{framebuffer::ScreenMapping, graphics::DrawList};
 pub(crate) const MAX_PIXELS: usize = 16 * 1024 * 1024;
 #[derive(Default)]
@@ -42,6 +42,7 @@ impl Rasterizer {
             let rgb = color(draw.color);
             for py in top.min(sh)..bottom {
                 for px in left.min(sw)..right {
+                    let mut coverage = 255u8;
                     if let Some(glyph) = &draw.glyph {
                         if glyph.width == 0 || glyph.height == 0 {
                             continue;
@@ -54,18 +55,51 @@ impl Rasterizer {
                             ((u * glyph.width as f32).floor().max(0.) as u32).min(glyph.width - 1);
                         let gy = ((v * glyph.height as f32).floor().max(0.) as u32)
                             .min(glyph.height - 1);
-                        if glyph
-                            .coverage
-                            .get((gy * glyph.width + gx) as usize)
-                            .copied()
-                            .unwrap_or(0)
-                            < 128
-                        {
-                            continue;
-                        }
+                        coverage = if glyph.smooth {
+                            let sx = u * glyph.width as f32 - 0.5;
+                            let sy = v * glyph.height as f32 - 0.5;
+                            let x = sx.floor() as i32;
+                            let y = sy.floor() as i32;
+                            let fx = sx - x as f32;
+                            let fy = sy - y as f32;
+                            let sample = |x: i32, y: i32| {
+                                if x < 0
+                                    || y < 0
+                                    || x >= glyph.width as i32
+                                    || y >= glyph.height as i32
+                                {
+                                    0.0
+                                } else {
+                                    glyph.coverage[(y as u32 * glyph.width + x as u32) as usize]
+                                        as f32
+                                }
+                            };
+                            ((sample(x, y) * (1.0 - fx) + sample(x + 1, y) * fx) * (1.0 - fy)
+                                + (sample(x, y + 1) * (1.0 - fx) + sample(x + 1, y + 1) * fx) * fy)
+                                .round() as u8
+                        } else {
+                            glyph
+                                .coverage
+                                .get((gy * glyph.width + gx) as usize)
+                                .copied()
+                                .unwrap_or(0)
+                        };
+                    }
+                    if coverage == 0 {
+                        continue;
                     }
                     let at = ((py * sw + px) * 3) as usize;
-                    self.source[at..at + 3].copy_from_slice(&rgb);
+                    if coverage == 255 {
+                        self.source[at..at + 3].copy_from_slice(&rgb);
+                    } else {
+                        for (channel, ink) in rgb.iter().enumerate() {
+                            self.source[at + channel] = ((u32::from(*ink) * u32::from(coverage)
+                                + u32::from(self.source[at + channel]) * u32::from(255 - coverage)
+                                + 127)
+                                / 255)
+                                as u8;
+                        }
+                    }
                 }
             }
         }
@@ -99,6 +133,30 @@ impl Rasterizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fractional_coverage_blends_over_the_existing_background() {
+        let mut draws = DrawList::default();
+        draws.reset(0x0000ff);
+        let glyph = std::sync::Arc::new(crate::graphics::CachedGlyph {
+            pen: None,
+            smooth: false,
+            key: crate::graphics::GlyphKey(0, 0),
+            width: 3,
+            height: 1,
+            coverage: vec![0, 128, 255],
+        });
+        draws.push_within(
+            [0.0, 0.0, 3.0, 1.0],
+            [0.0, 0.0, 3.0, 1.0],
+            0xff0000,
+            Some(glyph),
+        );
+        let mut raster = Rasterizer::default();
+        let pixels = raster
+            .render(&draws, 3, 1, ScreenMapping::new((3, 1), None))
+            .unwrap();
+        assert_eq!(pixels, &[0, 0, 255, 128, 0, 127, 255, 0, 0]);
+    }
     use crate::graphics::{draw_rect, FontEngine};
     #[test]
     fn bitmap_masks_keep_exact_colors_at_fractional_scale_and_in_letterboxes() {

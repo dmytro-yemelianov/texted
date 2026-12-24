@@ -14,6 +14,8 @@ pub(crate) fn reveal_for_dialog(window: &Host) {
 #[derive(Debug, Clone)]
 pub enum Action {
     OpenDialog,
+    AutoSave,
+    OpenDirectory(PathBuf),
     OpenPath(PathBuf),
     New,
     Save {
@@ -38,6 +40,7 @@ pub enum Effect {
     None,
     Install {
         document: LoadedDocument,
+        handwriting: Option<texted_buffer::character_ids::SavedCharacterIds>,
         caret: Caret,
         /// Unsaved text restored from the last session.
         draft: bool,
@@ -51,12 +54,13 @@ struct Saved {
     text: Rope,
     format: (TextEncoding, bool),
     disk: Option<DiskStamp>,
+    metadata_error: Option<String>,
 }
 enum SaveFailure {
     Error(String),
     /// Another program replaced the file since it was opened or saved.
     ChangedOnDisk {
-        text: Rope,
+        snapshot: BufferSnapshot,
         path: PathBuf,
     },
 }
@@ -71,15 +75,24 @@ const SAVE_FORMATS: [(TextEncoding, bool); 6] = [
 ];
 enum Job {
     Save(mpsc::Receiver<Result<Saved, SaveFailure>>),
+    AutoSave(mpsc::Receiver<Result<Saved, SaveFailure>>),
     Load {
-        receive: mpsc::Receiver<Result<LoadedDocument, String>>,
+        receive: mpsc::Receiver<
+            Result<
+                (
+                    LoadedDocument,
+                    Option<texted_buffer::character_ids::SavedCharacterIds>,
+                ),
+                String,
+            >,
+        >,
         caret: Caret,
         draft: bool,
     },
     Check(mpsc::Receiver<std::io::Result<DiskStamp>>),
     Conflict {
         ticket: crate::dialog_ui::Ticket,
-        text: Rope,
+        snapshot: BufferSnapshot,
         path: PathBuf,
     },
     ChooseSave {
@@ -104,6 +117,7 @@ pub struct Documents {
     disk: Option<DiskStamp>,
     /// The external version already reported, so a focus change does not repeat it.
     warned: Option<Option<DiskStamp>>,
+    save_problem: Option<crate::diary_ui::SaveState>,
     wake: crate::Wake,
     dialogs: crate::dialog_ui::Client,
     job: Option<Job>,
@@ -127,6 +141,7 @@ impl Documents {
             saved_format: (TextEncoding::Utf8, bom),
             disk: None,
             warned: None,
+            save_problem: None,
             wake,
             dialogs,
             job: None,
@@ -187,7 +202,7 @@ impl Documents {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".into())
+            .unwrap_or_else(|| "Без назви".into())
     }
     /// Accept external lifecycle actions only after a dialog, worker and its continuation finish.
     pub fn is_idle(&self) -> bool {
@@ -196,7 +211,7 @@ impl Documents {
     pub fn locked(&self) -> bool {
         self.job
             .as_ref()
-            .is_some_and(|j| !matches!(j, Job::Save(_) | Job::Check(_)))
+            .is_some_and(|j| !matches!(j, Job::Save(_) | Job::AutoSave(_) | Job::Check(_)))
             || self.next.is_some()
     }
     pub fn title(&self, snapshot: &BufferSnapshot) -> String {
@@ -205,16 +220,30 @@ impl Documents {
             .as_ref()
             .and_then(|p| p.file_name())
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".into());
+            .unwrap_or_else(|| "Без назви".into());
         format!(
-            "{name}{}{} - Texted",
+            "{name}{}{} - Suviy",
             if self.dirty(snapshot) { " *" } else { "" },
             match self.job {
                 Some(Job::Load { .. }) => " (Opening...)",
-                Some(Job::Save(_)) => " (Saving...)",
+                Some(Job::Save(_) | Job::AutoSave(_)) => " (Saving...)",
                 _ => "",
             }
         )
+    }
+    pub fn save_state(&self, snapshot: &BufferSnapshot) -> crate::diary_ui::SaveState {
+        use crate::diary_ui::SaveState as S;
+        match &self.job {
+            Some(Job::Save(_) | Job::AutoSave(_)) => S::Saving,
+            Some(Job::Load { .. }) => S::Loading,
+            Some(Job::Conflict { .. }) => S::Conflict,
+            _ if self.dirty(snapshot) => self.save_problem.unwrap_or(if self.warned.is_some() {
+                S::Conflict
+            } else {
+                S::Unsaved
+            }),
+            _ => S::Saved,
+        }
     }
     pub fn disk(&self) -> Option<DiskStamp> {
         self.disk
@@ -232,6 +261,7 @@ impl Documents {
         self.saved_format = (document.encoding, document.has_bom);
         self.disk = document.disk;
         self.warned = None;
+        self.save_problem = None;
     }
     fn error(&mut self, message: &str) {
         self.next = None;
@@ -252,6 +282,18 @@ impl Documents {
         if self.job.is_some() {
             if self.next.is_none() {
                 self.next = Some(action);
+            }
+            return Effect::None;
+        }
+        if matches!(action, Action::AutoSave) {
+            if let Some(path) = self.path.clone().filter(|_| self.dirty(snapshot)) {
+                if client.submit(Command::BreakUndoGroup).is_err() {
+                    return Effect::Notice(
+                        "Автозбереження відкладено: буфер зайнятий; повторіть через «Зберегти»"
+                            .into(),
+                    );
+                }
+                self.write_job(snapshot.clone(), path, true, true);
             }
             return Effect::None;
         }
@@ -291,7 +333,18 @@ impl Documents {
                 },
                 caret: Caret::Start,
                 draft: false,
+                handwriting: None,
             },
+            Action::OpenDirectory(directory) => {
+                match self
+                    .dialogs
+                    .request(crate::dialog_ui::Kind::Open { directory })
+                {
+                    Ok(ticket) => self.job = Some(Job::ChooseOpen(ticket)),
+                    Err(error) => self.error(&error),
+                }
+                Effect::None
+            }
             Action::OpenDialog => {
                 let directory = self
                     .path
@@ -317,7 +370,7 @@ impl Documents {
             Action::Reopen(encoding) => {
                 match self.path.clone() {
                     Some(path) => self.open(path, Some(encoding), Caret::Start),
-                    None => self.error("Save the document before reading it in another encoding"),
+                    None => self.error("Збережіть документ перед читанням в іншому кодуванні"),
                 }
                 Effect::None
             }
@@ -330,7 +383,7 @@ impl Documents {
                             .and_then(|f| Rope::from_reader(std::io::BufReader::new(f)))
                             .map_err(|e| {
                                 format!(
-                                    "Could not restore unsaved text from {}: {e}",
+                                    "Не вдалося відновити незбережений текст із {}: {e}",
                                     draft.display()
                                 )
                             })?;
@@ -349,13 +402,13 @@ impl Documents {
                 }
                 Effect::None
             }
-            Action::Save { .. } | Action::ReportError(_) => unreachable!(),
+            Action::Save { .. } | Action::ReportError(_) | Action::AutoSave => unreachable!(),
         }
     }
     fn open(&mut self, path: PathBuf, encoding: Option<TextEncoding>, caret: Caret) {
         self.load(caret, false, move || {
             IoManager::open_file_as(&path, encoding)
-                .map_err(|e| format!("Could not open {}: {e}", path.display()))
+                .map_err(|e| format!("Не вдалося відкрити {}: {e}", path.display()))
         });
     }
     fn load(
@@ -372,13 +425,24 @@ impl Documents {
         });
         let wake = self.wake.clone();
         thread::spawn(move || {
-            let _ = tx.send(work());
+            let result = work().map(|document| {
+                let handwriting = if draft {
+                    None
+                } else {
+                    document
+                        .path
+                        .as_deref()
+                        .and_then(crate::handwriting_store::load)
+                };
+                (document, handwriting)
+            });
+            let _ = tx.send(result);
             wake();
         });
     }
     fn save(&mut self, snapshot: &BufferSnapshot, save_as: bool, client: &BufferClient) {
         if client.submit(Command::BreakUndoGroup).is_err() {
-            self.error("Buffer is busy; save was not accepted. Please retry.");
+            self.error("Буфер зайнятий; збереження не прийнято. Спробуйте ще раз.");
             return;
         }
         if save_as || self.path.is_none() {
@@ -397,13 +461,20 @@ impl Documents {
                 Err(error) => self.error(&error),
             }
         } else {
-            self.write(snapshot.content.clone(), self.path.clone().unwrap(), true);
+            self.write(snapshot.clone(), self.path.clone().unwrap(), true);
         }
     }
     /// With `guard`, a save over the open file first checks that no other program replaced it.
-    fn write(&mut self, content: Rope, path: PathBuf, guard: bool) {
+    fn write(&mut self, snapshot: BufferSnapshot, path: PathBuf, guard: bool) {
+        self.write_job(snapshot, path, guard, false);
+    }
+    fn write_job(&mut self, snapshot: BufferSnapshot, path: PathBuf, guard: bool, automatic: bool) {
         let (tx, rx) = mpsc::channel();
-        self.job = Some(Job::Save(rx));
+        self.job = Some(if automatic {
+            Job::AutoSave(rx)
+        } else {
+            Job::Save(rx)
+        });
         let expected = self
             .disk
             .filter(|_| guard && self.path.as_ref() == Some(&path));
@@ -412,28 +483,63 @@ impl Documents {
         let encoding = self.encoding;
         let wake = self.wake.clone();
         thread::spawn(move || {
-            let replaced =
-                expected.is_some_and(|stamp| DiskStamp::of(&path).is_ok_and(|now| now != stamp));
-            let result = if replaced {
-                Err(SaveFailure::ChangedOnDisk {
-                    text: content,
-                    path,
-                })
+            let content = snapshot.content.clone();
+            let replaced = expected.is_some_and(|stamp| match DiskStamp::of(&path) {
+                Ok(now) => now != stamp,
+                Err(_) => automatic,
+            });
+            let result = if automatic && expected.is_none() {
+                Err(SaveFailure::Error(
+                    "Не вдалося перевірити версію файлу; скористайтеся «Зберегти»".into(),
+                ))
+            } else if replaced {
+                Err(SaveFailure::ChangedOnDisk { snapshot, path })
             } else {
-                IoManager::save_rope_as(&path, &content, bom, ending, encoding)
+                let saved = if let Some(expected) = expected {
+                    IoManager::save_rope_as_if_unchanged(
+                        &path, &content, bom, ending, encoding, expected,
+                    )
+                } else {
+                    IoManager::save_rope_as(&path, &content, bom, ending, encoding).map(|()| true)
+                };
+                if matches!(saved, Ok(false)) {
+                    let _ = tx.send(Err(SaveFailure::ChangedOnDisk { snapshot, path }));
+                    wake();
+                    return;
+                }
+                saved
                     .map_err(|e| {
                         let hint = if e.kind() == std::io::ErrorKind::InvalidData {
-                            ". Choose another encoding in Document details (Cmd+Shift+I)"
+                            ". Виберіть інше кодування у відомостях про документ (Cmd+Shift+I)"
                         } else {
                             ""
                         };
-                        SaveFailure::Error(format!("Could not save {}: {e}{hint}", path.display()))
+                        SaveFailure::Error(format!(
+                            "Не вдалося зберегти {}: {e}{hint}",
+                            path.display()
+                        ))
                     })
-                    .map(|()| Saved {
-                        disk: DiskStamp::of(&path).ok(),
-                        path,
-                        text: content,
-                        format: (encoding, bom),
+                    .map(|_| {
+                        // Capture the text version before hashing auxiliary data.
+                        let disk = DiskStamp::of(&path).ok();
+                        let metadata_error = crate::handwriting_store::save(
+                            &path,
+                            &content,
+                            &snapshot.character_ids,
+                        )
+                        .err()
+                        .map(|e| {
+                            format!(
+                                "Текст збережено, але не вдалося зберегти варіанти почерку: {e}"
+                            )
+                        });
+                        Saved {
+                            disk,
+                            metadata_error,
+                            path,
+                            text: content,
+                            format: (encoding, bom),
+                        }
                     })
             };
             let _ = tx.send(result);
@@ -460,36 +566,67 @@ impl Documents {
     pub fn poll(&mut self, snapshot: &BufferSnapshot, client: &BufferClient) -> Effect {
         use crate::dialog_ui::Answer;
         if let Some(job) = self.job.take() {
+            let automatic = matches!(job, Job::AutoSave(_));
             match job {
-                Job::Save(receive) => match receive.try_recv() {
+                Job::Save(receive) | Job::AutoSave(receive) => match receive.try_recv() {
                     Ok(Ok(saved)) => {
                         self.path = Some(saved.path);
                         self.saved_text = saved.text;
                         self.saved_format = saved.format;
                         self.disk = saved.disk;
                         self.warned = None;
+                        self.save_problem = None;
+                        if let Some(error) = saved.metadata_error {
+                            return Effect::Notice(error);
+                        }
                     }
                     Ok(Err(SaveFailure::Error(error))) => {
+                        self.save_problem = Some(crate::diary_ui::SaveState::Error);
+                        if automatic {
+                            return Effect::Notice(format!(
+                                "Помилка автозбереження: {error}; текст лишається у вкладці"
+                            ));
+                        }
                         self.error(&error);
                         return Effect::None;
                     }
-                    Ok(Err(SaveFailure::ChangedOnDisk { text, path })) => {
+                    Ok(Err(SaveFailure::ChangedOnDisk { snapshot, path })) => {
+                        self.save_problem = Some(crate::diary_ui::SaveState::Conflict);
                         let name = self.display_name();
+                        if automatic {
+                            return Effect::Notice(format!("{name} changed outside Suviy; autosave skipped it. Use Save to resolve the conflict"));
+                        }
                         match self
                             .dialogs
                             .request(crate::dialog_ui::Kind::ConfirmOverwrite { name })
                         {
-                            Ok(ticket) => self.job = Some(Job::Conflict { ticket, text, path }),
+                            Ok(ticket) => {
+                                self.job = Some(Job::Conflict {
+                                    ticket,
+                                    snapshot,
+                                    path,
+                                })
+                            }
                             Err(error) => self.error(&error),
                         }
                         return Effect::None;
                     }
                     Err(mpsc::TryRecvError::Empty) => {
-                        self.job = Some(Job::Save(receive));
+                        self.job = Some(if automatic {
+                            Job::AutoSave(receive)
+                        } else {
+                            Job::Save(receive)
+                        });
                         return Effect::None;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        self.error("The save worker stopped before completing");
+                        self.save_problem = Some(crate::diary_ui::SaveState::Error);
+                        if automatic {
+                            return Effect::Notice(
+                                "Автозбереження перервано; текст лишається у вкладці".into(),
+                            );
+                        }
+                        self.error("Збереження перервано");
                         return Effect::None;
                     }
                 },
@@ -498,9 +635,10 @@ impl Documents {
                     caret,
                     draft,
                 } => match receive.try_recv() {
-                    Ok(Ok(document)) => {
+                    Ok(Ok((document, handwriting))) => {
                         return Effect::Install {
                             document,
+                            handwriting,
                             caret,
                             draft,
                         }
@@ -518,7 +656,7 @@ impl Documents {
                         return Effect::None;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        self.error("The file loader stopped before completing");
+                        self.error("Завантаження файлу перервано");
                         return Effect::None;
                     }
                 },
@@ -527,7 +665,7 @@ impl Documents {
                     snapshot: written,
                 } => match ticket.poll() {
                     Some(Answer::Path(path)) => {
-                        self.write(written.content, path, true);
+                        self.write(written, path, true);
                         return Effect::None;
                     }
                     Some(_) => self.next = None,
@@ -582,9 +720,13 @@ impl Documents {
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {}
                 },
-                Job::Conflict { ticket, text, path } => match ticket.poll() {
+                Job::Conflict {
+                    ticket,
+                    snapshot,
+                    path,
+                } => match ticket.poll() {
                     Some(Answer::Save) => {
-                        self.write(text, path, false);
+                        self.write(snapshot, path, false);
                         return Effect::None;
                     }
                     Some(Answer::Discard) => {
@@ -593,7 +735,11 @@ impl Documents {
                     }
                     Some(_) => self.next = None,
                     None => {
-                        self.job = Some(Job::Conflict { ticket, text, path });
+                        self.job = Some(Job::Conflict {
+                            ticket,
+                            snapshot,
+                            path,
+                        });
                         return Effect::None;
                     }
                 },
@@ -613,6 +759,36 @@ mod tests {
     fn dialogs() -> crate::dialog_ui::Client {
         let (client, _) = crate::dialog_ui::channel(Arc::new(|| {}));
         client
+    }
+    #[test]
+    fn saving_and_reopening_passes_the_matching_handwriting_through_io_workers() {
+        let path = scratch_file("handwriting-worker", "мама");
+        let (mut doc, loaded) = opened(&path);
+        let service = texted_app::buffer_service::BufferService::new(|| {});
+        let mut buffer = TextBuffer::from_rope(loaded.content);
+        buffer.insert(0, "Щ\n");
+        let snapshot = buffer.create_snapshot();
+        doc.write(snapshot.clone(), path.clone(), true);
+        let effects = effects_until_idle(&mut doc, &snapshot, &service.client);
+        assert!(effects.is_empty());
+        doc.open(path.clone(), None, Caret::Start);
+        let effects = effects_until_idle(&mut doc, &snapshot, &service.client);
+        let [Effect::Install {
+            document,
+            handwriting: Some(saved),
+            ..
+        }] = &effects[..]
+        else {
+            panic!("opening must return saved handwriting");
+        };
+        assert_eq!(
+            saved
+                .restore(&document.content)
+                .unwrap()
+                .archive(&document.content),
+            snapshot.character_ids.archive(&snapshot.content)
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
     #[test]
     fn actions_wait_for_file_work_and_its_continuation() {
@@ -729,6 +905,9 @@ mod tests {
     }
     fn snapshot_of(content: Rope) -> BufferSnapshot {
         BufferSnapshot {
+            paragraphs: Default::default(),
+            next_paragraph_id: 1,
+            character_ids: texted_buffer::character_ids::CharacterIds::new(content.len_chars()),
             total_bytes: content.len_bytes(),
             total_lines: content.len_lines(),
             content,
@@ -786,7 +965,7 @@ mod tests {
         assert!(
             matches!(
                 &effects[..],
-                [Effect::Install { document, caret: Caret::Keep, draft: false }]
+                [Effect::Install { document, caret: Caret::Keep, draft: false, .. }]
                     if document.content == "one\ntwo\nthree\n"
             ),
             "{} effects",
@@ -842,7 +1021,7 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert_eq!(ui.title(), "Changed on disk");
+        assert_eq!(ui.title(), "Файл змінено на диску");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntheirs\n");
         // The first button overwrites with the editor's version.
         ui.key(&crate::input::KeyInput {

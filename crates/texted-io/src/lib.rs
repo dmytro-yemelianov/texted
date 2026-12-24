@@ -447,6 +447,24 @@ impl IoManager {
     ) -> io::Result<()> {
         Self::save_chunks(path, content.chunks(), has_bom, ending, encoding)
     }
+    /// Returns false when the target changed during encoding; the temporary file is removed.
+    pub fn save_rope_as_if_unchanged<P: AsRef<Path>>(
+        path: P,
+        content: &Rope,
+        has_bom: bool,
+        ending: LineEnding,
+        encoding: TextEncoding,
+        expected: DiskStamp,
+    ) -> io::Result<bool> {
+        Self::save_chunks_guarded(
+            path,
+            content.chunks(),
+            has_bom,
+            ending,
+            encoding,
+            Some(expected),
+        )
+    }
     fn save_chunks<'a, P: AsRef<Path>>(
         path: P,
         chunks: impl Iterator<Item = &'a str>,
@@ -454,6 +472,16 @@ impl IoManager {
         ending: LineEnding,
         encoding: TextEncoding,
     ) -> io::Result<()> {
+        Self::save_chunks_guarded(path, chunks, has_bom, ending, encoding, None).map(|_| ())
+    }
+    fn save_chunks_guarded<'a, P: AsRef<Path>>(
+        path: P,
+        chunks: impl Iterator<Item = &'a str>,
+        has_bom: bool,
+        ending: LineEnding,
+        encoding: TextEncoding,
+        expected: Option<DiskStamp>,
+    ) -> io::Result<bool> {
         let path = resolve_links(path.as_ref())?;
         let path = path.as_path();
         let parent = path
@@ -509,12 +537,15 @@ impl IoManager {
             writer.flush()?;
             writer.get_ref().sync_all()?;
             drop(writer);
+            if expected.is_some_and(|stamp| DiskStamp::of(path).ok() != Some(stamp)) {
+                return Ok(false);
+            }
             fs::rename(&tmp, path)?;
             #[cfg(unix)]
             File::open(parent)?.sync_all()?;
-            Ok(())
+            Ok(true)
         })();
-        if result.is_err() && created {
+        if !matches!(result, Ok(true)) && created {
             let _ = fs::remove_file(&tmp);
         }
         result
@@ -523,6 +554,58 @@ impl IoManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guarded_save_checks_changes_during_encoding_and_removes_its_temp() {
+        let root = std::env::temp_dir().join(format!("suviy-late-save-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("entry.txt");
+        for delete in [false, true] {
+            fs::write(&path, "original").unwrap();
+            let expected = DiskStamp::of(&path).unwrap();
+            let chunks = std::iter::once_with(|| {
+                if delete {
+                    fs::remove_file(&path).unwrap();
+                } else {
+                    let external = root.join("external.txt");
+                    fs::write(&external, "external edit during encoding").unwrap();
+                    fs::rename(external, &path).unwrap();
+                }
+                "unsaved local draft"
+            });
+            assert!(!IoManager::save_chunks_guarded(
+                &path,
+                chunks,
+                false,
+                LineEnding::Lf,
+                TextEncoding::Utf8,
+                Some(expected)
+            )
+            .unwrap());
+            if delete {
+                assert!(!path.exists());
+                assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+            } else {
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    "external edit during encoding"
+                );
+                assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+            }
+        }
+        fs::write(&path, "original").unwrap();
+        let expected = DiskStamp::of(&path).unwrap();
+        assert!(IoManager::save_rope_as_if_unchanged(
+            &path,
+            &Rope::from_str("saved"),
+            false,
+            LineEnding::Lf,
+            TextEncoding::Utf8,
+            expected
+        )
+        .unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "saved");
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn failed_atomic_rename_cleans_only_its_own_temp_file() {
         let parent = std::env::temp_dir().join(format!("texted-io-failure-{}", std::process::id()));

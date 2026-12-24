@@ -12,8 +12,7 @@ pub(crate) struct Frame {
     pub layout: ViewportLayout,
     pub config: ViewportConfig,
     pub text_height: usize,
-    pub gutter_w: f32,
-    pub text_start_x: usize,
+
     pub line_digits: usize,
     pub cur_line: usize,
     pub cur_col: usize,
@@ -26,6 +25,9 @@ pub(crate) struct Viewport {
     pub line_numbers: bool,
     /// Room before the text in pixels, from the Visuals panel inset.
     pub text_inset: f32,
+    pub typewriter: bool,
+    pub writing_columns: u16,
+    pub initials: texted_layout::initial::Settings,
     pub current: Option<Frame>,
     pub bar: Option<Scrollbar>,
     pub caret: bool,
@@ -33,6 +35,8 @@ pub(crate) struct Viewport {
     pub snap: bool,
     pub horizontal: HorizontalScroll,
     vertical_remainder: f64,
+    follow_caret: bool,
+    top_padding_rows: usize,
 }
 impl Viewport {
     pub fn new(wake: impl Fn() + Send + 'static) -> Self {
@@ -42,6 +46,9 @@ impl Viewport {
             wrap: true,
             line_numbers: true,
             text_inset: 0.0,
+            typewriter: false,
+            writing_columns: 76,
+            initials: Default::default(),
             current: None,
             bar: None,
             caret: true,
@@ -49,20 +56,32 @@ impl Viewport {
             snap: false,
             horizontal: HorizontalScroll::new(wake),
             vertical_remainder: 0.0,
+            follow_caret: true,
+            top_padding_rows: 0,
         }
     }
     pub fn input(&mut self, snap: bool) {
         self.caret = true;
         self.blink = Instant::now();
         self.snap |= snap;
+        if snap {
+            self.follow_caret = true;
+        }
     }
     pub fn reset(&mut self) {
         self.top_line = 0;
         self.top_wrap_row = 0;
+        self.top_padding_rows = 0;
         self.current = None;
         self.horizontal.reset();
         self.bar = None;
         self.input(true);
+    }
+    /// Keep the paper still under a pointer gesture. Typing/navigation resumes
+    /// caret following through input(true) after the edit completes.
+    pub fn pause_follow(&mut self) {
+        self.snap = false;
+        self.follow_caret = false;
     }
     pub fn point(&self, x: f32, y: f32) -> (usize, usize) {
         self.current.as_ref().map_or((self.top_line, 0), |f| {
@@ -85,25 +104,65 @@ impl Viewport {
         if !self.wrap {
             let (h, v) = crate::horizontal_scroll::wheel_axes(dx, dy, shift);
             dy = v;
-            self.horizontal
-                .wheel(-h, font.char_width_px, frame.config.columns());
+            self.horizontal.wheel(
+                -h,
+                if font.is_vector() {
+                    1.0
+                } else {
+                    font.char_width_px
+                },
+                if font.is_vector() {
+                    (frame.config.width_px - frame.config.text_x() - 8.0).max(1.0) as usize
+                } else {
+                    frame.config.columns()
+                },
+            );
         }
         self.vertical_remainder -= dy / f64::from(font.line_height_px);
         let rows = self.vertical_remainder.trunc() as i32;
         self.vertical_remainder -= f64::from(rows);
         if rows != 0 {
             let mut config = frame.config;
-            config.scroll_rows(snapshot, rows);
+            if self.typewriter {
+                if rows > 0 {
+                    let blank = self.top_padding_rows.min(rows as usize);
+                    self.top_padding_rows -= blank;
+                    config.scroll_rows_counted_with(snapshot, rows - blank as i32, font.measurer());
+                } else {
+                    let moved = config.scroll_rows_counted_with(snapshot, rows, font.measurer());
+                    let target =
+                        (frame.text_height as f32 / font.line_height_px).floor() as usize / 2;
+                    self.top_padding_rows =
+                        (self.top_padding_rows + rows.unsigned_abs() as usize - moved).min(target);
+                }
+            } else {
+                config.scroll_rows_counted_with(snapshot, rows, font.measurer());
+            }
             self.top_line = config.top_line;
             self.top_wrap_row = config.top_wrap_row;
         }
         self.snap = false;
+        self.follow_caret = false;
     }
     pub fn scroll_press(&mut self, x: f32, y: f32) -> bool {
         if let (Some(bar), Some(frame)) = (self.bar, self.current.as_ref()) {
             if bar.contains(x, y) {
-                self.horizontal.press(bar, x, frame.config.columns());
+                self.horizontal.press(
+                    bar,
+                    x,
+                    if self.current.as_ref().is_some_and(|f| {
+                        f.layout
+                            .visible_lines
+                            .first()
+                            .is_some_and(|r| r.carets.is_some())
+                    }) {
+                        (frame.config.width_px - frame.config.text_x() - 8.0).max(1.0) as usize
+                    } else {
+                        frame.config.columns()
+                    },
+                );
                 self.snap = false;
+                self.follow_caret = false;
                 return true;
             }
         }
@@ -134,36 +193,61 @@ impl Viewport {
                 self.top_line = cur_line.saturating_sub(visible_rows.saturating_sub(2));
             }
         }
-        let (gutter_w, text_start_x, line_digits) =
-            compute_gutter_metrics(snap.total_lines, self.line_numbers, font.char_width_px);
+        let (gutter_w, _, line_digits) = compute_gutter_metrics(
+            snap.total_lines,
+            self.line_numbers && !self.typewriter,
+            font.char_width_px,
+        );
+        let inset = if self.typewriter {
+            self.text_inset
+                .max(
+                    (width as f32
+                        - (f32::from(self.writing_columns.clamp(32, 120)) * font.char_width_px
+                            + 18.0))
+                        * 0.5,
+                )
+                .max((width as f32 * 0.04).max(16.0))
+                .min(((width as f32 - font.char_width_px) * 0.5).max(0.0))
+        } else {
+            self.text_inset
+        };
         let mut config = ViewportConfig {
-            width_px: width as f32,
+            width_px: width as f32 - if self.typewriter { inset } else { 0.0 },
             height_px: text_height as f32,
             line_height_px: font.line_height_px,
             char_width_px: font.char_width_px,
             top_line: self.top_line,
             top_wrap_row: self.top_wrap_row,
-            left_col: if self.wrap {
+            left_px: if !self.wrap && font.is_vector() {
+                self.horizontal.first_col as f32
+            } else {
+                0.0
+            },
+            left_col: if self.wrap || font.is_vector() {
                 0
             } else {
                 self.horizontal.first_col
             },
             word_wrap: self.wrap,
-            show_line_numbers: self.line_numbers,
+            show_line_numbers: self.line_numbers && !self.typewriter,
             line_number_gutter_width_px: gutter_w,
-            text_inset_px: self.text_inset,
+            text_inset_px: inset.round(),
+            text_top_px: 0.0,
+            initials: self.initials,
         };
         config.top_line = config.top_line.min(snap.total_lines - 1);
         if !self.wrap {
             config.top_wrap_row = 0;
         }
         if self.wrap {
-            if self.snap {
-                let caret_row = config.wrap_rows(snap, cur_line).row_of(cur_col);
+            if self.snap && !(self.typewriter && self.follow_caret) {
+                let caret_row = config
+                    .wrap_rows_with(snap, cur_line, font.measurer())
+                    .row_of(cur_col);
                 if cur_line == config.top_line && caret_row < config.top_wrap_row {
                     config.top_wrap_row = caret_row;
                 }
-                let probe = LayoutEngine::compute_layout(snap, &config, None);
+                let probe = LayoutEngine::compute_layout_with(snap, &config, None, font.measurer());
                 if probe.caret_rect.y < 0.0 {
                     config.top_line = cur_line;
                     config.top_wrap_row = caret_row.saturating_sub(visible_rows.saturating_sub(2));
@@ -171,6 +255,31 @@ impl Viewport {
             }
             self.horizontal.reset();
             self.bar = None;
+        } else if font.is_vector() {
+            let columns = (config.width_px - config.text_x() - 8.0).max(1.0) as usize;
+            let longest = (config.top_line
+                ..(config.top_line + visible_rows + 1).min(snap.total_lines))
+                .map(|line| font.line_width(snap, line))
+                .fold(0.0_f32, f32::max);
+            self.horizontal
+                .refresh_width(longest.ceil() as usize, columns);
+            if snap_horizontal {
+                let text = snap.line(cur_line);
+                let caret = if text.len_chars() <= texted_layout::WORD_WRAP_LIMIT {
+                    let metrics = font.measurer().unwrap().measure(&text.to_string());
+                    metrics.carets[cur_col.min(metrics.carets.len() - 1)]
+                } else {
+                    cur_col as f32 * font.measurer().unwrap().maximum_advance()
+                };
+                self.horizontal.ensure_caret(caret.ceil() as usize, columns);
+            }
+            config.left_px = self.horizontal.first_col as f32;
+            self.bar = self.horizontal.scrollbar(
+                config.text_x(),
+                text_height as f32,
+                columns as f32,
+                columns,
+            );
         } else {
             self.horizontal
                 .refresh(snap, config.top_line, visible_rows + 1, config.columns());
@@ -181,21 +290,35 @@ impl Viewport {
             self.bar = self.horizontal.scrollbar(
                 config.text_x(),
                 text_height as f32,
-                (width as f32 - config.text_x()).max(0.0),
+                (config.width_px - config.text_x()).max(0.0),
                 config.columns(),
             );
         }
+        let target_rows = visible_rows / 2;
+        if self.typewriter && self.follow_caret {
+            config.top_line = cur_line;
+            config.top_wrap_row = config
+                .wrap_rows_with(snap, cur_line, font.measurer())
+                .row_of(cur_col);
+            let moved =
+                config.scroll_rows_counted_with(snap, -(target_rows as i32), font.measurer());
+            self.top_padding_rows = target_rows - moved;
+        }
+        self.top_padding_rows = if self.typewriter {
+            self.top_padding_rows.min(target_rows)
+        } else {
+            0
+        };
+        config.text_top_px = self.top_padding_rows as f32 * font.line_height_px;
         self.top_line = config.top_line;
         self.top_wrap_row = config.top_wrap_row;
         self.snap = false;
         let now = Instant::now();
-        let layout = LayoutEngine::compute_layout(snap, &config, None);
+        let layout = LayoutEngine::compute_layout_with(snap, &config, None, font.measurer());
         Frame {
             layout,
             config,
             text_height,
-            gutter_w,
-            text_start_x,
             line_digits,
             cur_line,
             cur_col,
@@ -220,8 +343,34 @@ pub(crate) fn edge_rows(
     drawn: &[VisibleLine],
     margin: usize,
 ) -> [Vec<VisibleLine>; 2] {
+    edge_rows_with(snap, config, drawn, margin, None)
+}
+pub(crate) fn edge_rows_with(
+    snap: &BufferSnapshot,
+    config: &ViewportConfig,
+    drawn: &[VisibleLine],
+    margin: usize,
+    metrics: Option<&dyn texted_layout::measured::TextMeasurer>,
+) -> [Vec<VisibleLine>; 2] {
     // Wrap row `wrap` of `line`, as `compute_layout` builds it.
     let row = |line: usize, wrap: usize, y_px: f32| {
+        if metrics.is_some() || config.initials.lines > 0 {
+            let local = ViewportConfig {
+                top_line: line,
+                top_wrap_row: wrap,
+                text_top_px: 0.,
+                height_px: config.line_height_px,
+                ..*config
+            };
+            let mut row = LayoutEngine::compute_layout_with(snap, &local, None, metrics)
+                .visible_lines
+                .remove(0);
+            if let Some(cap) = &mut row.initial {
+                cap.rect.y += y_px;
+            }
+            row.y_px = y_px;
+            return row;
+        }
         let rows = config.wrap_rows(snap, line);
         let text = snap.line(line);
         let len = text.len_chars();
@@ -232,7 +381,9 @@ pub(crate) fn edge_rows(
             (config.left_col, end)
         };
         VisibleLine {
+            initial: None,
             line_index: line,
+            carets: None,
             is_continuation: wrap > 0,
             continues: wrap + 1 < rows.count(),
             start_col: start,
@@ -244,12 +395,14 @@ pub(crate) fn edge_rows(
     // Which wrap row of its line a drawn row is; without wrapping every line is one row.
     let wrap_of = |l: &VisibleLine| {
         if config.word_wrap {
-            config.wrap_rows(snap, l.line_index).row_of(l.start_col)
+            config
+                .wrap_rows_with(snap, l.line_index, metrics)
+                .row_of(l.start_col)
         } else {
             0
         }
     };
-    let count = |line: usize| config.wrap_rows(snap, line).count();
+    let count = |line: usize| config.wrap_rows_with(snap, line, metrics).count();
     let before = |(line, wrap): (usize, usize)| match wrap {
         0 if line == 0 => None,
         0 => Some((line - 1, count(line - 1) - 1)),
@@ -312,6 +465,154 @@ pub(crate) fn lace_rows<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typewriter_zoom_width_and_initials_keep_the_caret_centered_and_clickable() {
+        use crate::appearance::{Appearance, EditorRender, Typography, VectorTypography};
+        let text = format!(
+            "2026-11-14\n\n{}\n\nЄдність.",
+            "Їжак office і щоденник. ".repeat(80)
+        );
+        let mut buffer = texted_buffer::TextBuffer::from_string(text);
+        for mode in [EditorRender::Pixel, EditorRender::Vector] {
+            for zoom in [50, 100, 250, 500] {
+                let font = FontEngine::with_editor_settings(&Appearance {
+                    editor_render: mode,
+                    vector_typography: VectorTypography {
+                        zoom_percent: zoom,
+                        ..Default::default()
+                    },
+                    typography: Typography {
+                        zoom_percent: zoom,
+                        ..Default::default()
+                    },
+                    pixel_typography: Typography {
+                        zoom_percent: zoom,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                });
+                for (width, height) in [(320, 220), (640, 220), (1100, 700)] {
+                    for lines in [0, 3] {
+                        for (line, col) in [(2, 0), (2, 450), (4, 8)] {
+                            let snap = buffer.create_snapshot();
+                            buffer.set_cursor_offset(snap.line_col_to_offset(line, col));
+                            let snap = buffer.create_snapshot();
+                            let mut view = Viewport::new(|| {});
+                            view.typewriter = true;
+                            view.initials = texted_layout::initial::Settings {
+                                lines,
+                                every_paragraph: true,
+                                em_px: if mode == EditorRender::Vector {
+                                    32. * f32::from(zoom) / 100.
+                                } else {
+                                    font.line_height_px
+                                },
+                                ..Default::default()
+                            };
+                            view.input(true);
+                            let frame = view.prepare(&snap, &font, width, height);
+                            let target = ((height as f32 / font.line_height_px).floor() as usize
+                                / 2) as f32
+                                * font.line_height_px;
+                            assert!(
+                                (frame.layout.caret_rect.y - target).abs() < 0.1,
+                                "{mode:?} {zoom}% {width}x{height} initial{lines} {line}:{col}"
+                            );
+                            assert!(!frame.layout.visible_lines.is_empty());
+                            let point = [frame.layout.caret_rect.x, frame.layout.caret_rect.y + 2.];
+                            view.current = Some(frame);
+                            assert_eq!(
+                                view.point(point[0], point[1]),
+                                snap.offset_to_line_col(snap.cursor_offset),
+                                "{mode:?} {zoom}% {width}x{height} initial{lines}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn typewriter_virtual_paper_scrolls_one_row_and_recenters_after_resize() {
+        let mut buffer = texted_buffer::TextBuffer::from_string(
+            "Перший рядок\nДругий рядок\nТретій рядок".into(),
+        );
+        let font = FontEngine::new(16.0);
+        let mut view = Viewport::new(|| {});
+        view.typewriter = true;
+        view.input(true);
+        let snapshot = buffer.create_snapshot();
+        let first = view.prepare(&snapshot, &font, 1200, 800);
+        let initial = first.layout.caret_rect.y;
+        assert!(initial > 0.0);
+        view.current = Some(first);
+        view.wheel(
+            0.0,
+            -f64::from(font.line_height_px),
+            false,
+            &snapshot,
+            &font,
+        );
+        let down = view.prepare(&snapshot, &font, 1200, 800);
+        assert!((down.layout.visible_lines[0].y_px - (initial - font.line_height_px)).abs() < 0.1);
+        let point = [down.layout.caret_rect.x, down.layout.caret_rect.y + 2.0];
+        view.current = Some(down);
+        assert_eq!(view.point(point[0], point[1]), (0, 0));
+        view.wheel(0.0, f64::from(font.line_height_px), false, &snapshot, &font);
+        let up = view.prepare(&snapshot, &font, 1200, 800);
+        assert!((up.layout.caret_rect.y - initial).abs() < 0.1);
+        buffer.insert(0, &"Довший рядок для прокручування.\n".repeat(100));
+        buffer.set_cursor_offset(buffer.total_bytes());
+        view.input(true);
+        let snapshot = buffer.create_snapshot();
+        let resized = view.prepare(&snapshot, &font, 700, 400);
+        let target = ((resized.text_height as f32 / font.line_height_px).floor() as usize / 2)
+            as f32
+            * font.line_height_px;
+        assert!((resized.layout.caret_rect.y - target).abs() < 0.1);
+        assert!(resized
+            .layout
+            .visible_lines
+            .iter()
+            .all(|row| row.y_px + font.line_height_px <= resized.text_height as f32));
+        view.wrap = false;
+        view.input(true);
+        let unwrapped = view.prepare(&snapshot, &font, 700, 400);
+        assert!(!unwrapped.config.word_wrap);
+    }
+    #[test]
+    fn typewriter_centers_empty_and_deep_wrapped_carets_with_inverse_hits() {
+        let mut buffer = texted_buffer::TextBuffer::from_string("Їжак починає щоденник.".into());
+        let font = FontEngine::new(16.0);
+        let mut viewport = Viewport::new(|| {});
+        viewport.typewriter = true;
+        viewport.writing_columns = 60;
+        for deep in [false, true] {
+            if deep {
+                buffer.insert(
+                    0,
+                    &"Ще один рядок у щоденнику, з довгим продовженням. ".repeat(250),
+                );
+            }
+            buffer.set_cursor_offset(buffer.total_bytes());
+            let snapshot = buffer.create_snapshot();
+            viewport.input(true);
+            let frame = viewport.prepare(&snapshot, &font, 1200, 800);
+            let target =
+                ((800.0 / font.line_height_px).floor() as usize / 2) as f32 * font.line_height_px;
+            assert!((frame.layout.caret_rect.y - target).abs() < 1.0);
+            assert!(!frame.config.show_line_numbers);
+            assert!(frame.config.columns() <= 60);
+            assert!(frame.config.text_x() > 100.0);
+            let x = frame.layout.caret_rect.x;
+            let y = frame.layout.caret_rect.y + 2.0;
+            viewport.current = Some(frame);
+            assert_eq!(
+                viewport.point(x, y),
+                snapshot.offset_to_line_col(snapshot.cursor_offset)
+            );
+        }
+    }
     #[test]
     fn lace_at_the_window_edges_does_not_depend_on_the_rows_beyond_them() {
         use crate::lace::{

@@ -7,3 +7,5 @@ license.workspace = true
 [dependencies]
 texted-kernel = { path = "../texted-kernel" }
 texted-buffer = { path = "../texted-buffer" }
+unicode-segmentation = "1.13.3"
+serde = { version = "1.0.229", features = ["derive"] }

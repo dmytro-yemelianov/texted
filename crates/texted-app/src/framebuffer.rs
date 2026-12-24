@@ -38,8 +38,8 @@ impl Framebuffer {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Auto => "Auto (theme)",
-            Self::Native => "Native",
+            Self::Auto => "Авто (тема)",
+            Self::Native => "Рідна",
             Self::Vga => "VGA 640x480",
             Self::Ega => "EGA 640x350",
             Self::AtariSt => "ST 320x200",
@@ -89,6 +89,10 @@ pub struct ScreenMapping {
     /// The theme's tube and background colour, which monochrome effects and matrix gaps use.
     pub phosphor: Phosphor,
     pub background: u32,
+    pub backdrop: crate::visuals::Background,
+    /// Source-normalized editor and excluded settings rectangles (x, y, width, height).
+    pub backdrop_rect: [f32; 4],
+    pub backdrop_exclusion: [f32; 4],
 }
 impl ScreenMapping {
     pub fn new(window: (u32, u32), resolution: Option<(u32, u32)>) -> Self {
@@ -103,6 +107,9 @@ impl ScreenMapping {
                 effect_pixel: 1.0,
                 phosphor: Phosphor::Color,
                 background: 0,
+                backdrop: Default::default(),
+                backdrop_rect: [0.; 4],
+                backdrop_exclusion: [0.; 4],
             };
         };
         // Fill one window dimension, preserving the source aspect to physical-pixel precision.
@@ -127,6 +134,9 @@ impl ScreenMapping {
             effect_pixel: 1.0,
             phosphor: Phosphor::Color,
             background: 0,
+            backdrop: Default::default(),
+            backdrop_rect: [0.; 4],
+            backdrop_exclusion: [0.; 4],
         }
     }
     /// Effects for the window backend; native and limited-resolution screens both get them.

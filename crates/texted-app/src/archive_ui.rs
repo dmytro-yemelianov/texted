@@ -3,7 +3,7 @@ use super::{draw_box, draw_rect, label, ornament::Layout, DrawList, FontEngine, 
 use crate::lace::archive::{self, Settings};
 
 pub(super) fn layout(w: usize, h: usize, compact: bool, position: Option<(f32, f32)>) -> Layout {
-    Layout::for_gallery(w, h, compact, position, archive::patterns().len(), 6)
+    Layout::for_gallery(w, h, compact, position, archive::patterns().len(), 7)
 }
 pub(super) fn cards(layout: &Layout, editing: u16) -> Vec<(u16, Rect)> {
     if layout.wide {
@@ -181,14 +181,14 @@ impl Previews {
             palette.panel_border,
         );
         let heading = if cells {
-            "Preview: window / Kitty".into()
+            "Перегляд: вікно / Kitty".into()
         } else if let Some(reason) = unavailable {
-            format!("Preview only: {reason}")
+            format!("Лише перегляд: {reason}")
         } else {
             format!(
                 "{} / #{editing:03}{}",
                 settings.arrangement.name(),
-                if active { "" } else { " / Preview" }
+                if active { "" } else { " / Перегляд" }
             )
         };
         let heading_h = if r.h >= if compact { 28 } else { 48 } {
@@ -237,15 +237,15 @@ impl Previews {
             let y = p.rect.y + p.row_top + p.rows * p.step + 14;
             for (i, text) in [
                 format!(
-                    "{}; Hough (2025), PDF p. {}.",
+                    "{}; Hough (2025), PDF с. {}.",
                     match settings.arrangement {
-                        archive::Arrangement::Repeat => "Original repeat",
-                        archive::Arrangement::Spaced => "Generated spacing",
-                        archive::Arrangement::Balanced => "Generated balance",
+                        archive::Arrangement::Repeat => "Оригінальний рапорт",
+                        archive::Arrangement::Spaced => "Генеративні інтервали",
+                        archive::Arrangement::Balanced => "Генеративний баланс",
                     },
                     archive::pattern(editing).pdf_page
                 ),
-                "Narrow or framed bands keep the original repeat.".to_owned(),
+                "Вузькі смуги й рамки зберігають оригінальний рапорт.".to_owned(),
             ]
             .iter()
             .enumerate()

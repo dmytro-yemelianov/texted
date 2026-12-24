@@ -28,6 +28,18 @@ pub(crate) enum Kind {
     Save {
         path: PathBuf,
     },
+    ProjectOpen {
+        directory: PathBuf,
+    },
+    ProjectSave {
+        path: PathBuf,
+    },
+    PdfSave {
+        path: PathBuf,
+    },
+    CompositionName {
+        value: String,
+    },
     ConfirmSave {
         name: String,
     },
@@ -42,6 +54,7 @@ pub(crate) enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Path(PathBuf),
+    Text(String),
     Save,
     Discard,
     Cancel,
@@ -71,7 +84,7 @@ impl Client {
         let (reply, receive) = mpsc::sync_channel(1);
         self.send
             .try_send(Request { kind, reply })
-            .map_err(|_| "Dialog queue is unavailable".to_owned())?;
+            .map_err(|_| "Черга діалогів недоступна".to_owned())?;
         (self.wake)();
         Ok(Ticket(receive))
     }
@@ -90,6 +103,7 @@ type Inspection = (
     mpsc::Receiver<Result<PathResult, String>>,
     bool,
     EditContext,
+    Option<String>,
 );
 struct Active {
     request: Request,
@@ -100,9 +114,11 @@ struct Active {
     entries: Vec<Entry>,
     error: String,
     checking: Option<Inspection>,
+    entries_context: Option<EditContext>,
     replace: Option<PathBuf>,
     serial: u64,
     position: Option<(usize, usize)>,
+    completion: Option<(Instant, PathBuf, String, EditContext)>,
 }
 struct Geometry {
     rect: Rect,
@@ -214,8 +230,8 @@ impl DialogUi {
     pub fn command_label(&self) -> &'static str {
         let labels = self.labels();
         let focus = self.active.as_ref().map_or(0, |a| {
-            if self.path_mode() {
-                a.focus.saturating_sub(2)
+            if self.entry_mode() {
+                a.focus.saturating_sub(if self.path_mode() { 2 } else { 1 })
             } else {
                 a.focus
             }
@@ -224,32 +240,55 @@ impl DialogUi {
     }
     pub fn title(&self) -> &'static str {
         match self.active.as_ref().map(|a| &a.request.kind) {
-            Some(Kind::Open { .. }) => "Open file",
-            Some(Kind::Save { .. }) => "Save file",
-            Some(Kind::ConfirmSave { .. }) => "Save changes?",
-            Some(Kind::ConfirmOverwrite { .. }) => "Changed on disk",
-            Some(Kind::Error { .. }) => "Texted",
+            Some(Kind::Open { .. }) => "Відкрити файл",
+            Some(Kind::Save { .. }) => "Зберегти файл",
+            Some(Kind::ProjectOpen { .. }) => "Відкрити проєкт видання",
+            Some(Kind::ProjectSave { .. }) => "Зберегти проєкт видання",
+            Some(Kind::PdfSave { .. }) => "Експортувати PDF",
+            Some(Kind::CompositionName { .. }) => "Зберегти композицію",
+            Some(Kind::ConfirmSave { .. }) => "Зберегти зміни?",
+            Some(Kind::ConfirmOverwrite { .. }) => "Файл змінено на диску",
+            Some(Kind::Error { .. }) => "Suviy",
             None => "",
         }
     }
     fn path_mode(&self) -> bool {
         self.active.as_ref().is_some_and(|a| {
-            matches!(a.request.kind, Kind::Open { .. } | Kind::Save { .. }) && a.replace.is_none()
+            matches!(
+                a.request.kind,
+                Kind::Open { .. }
+                    | Kind::Save { .. }
+                    | Kind::ProjectOpen { .. }
+                    | Kind::ProjectSave { .. }
+                    | Kind::PdfSave { .. }
+            ) && a.replace.is_none()
         })
+    }
+    fn name_mode(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|a| matches!(a.request.kind, Kind::CompositionName { .. }))
+    }
+    fn entry_mode(&self) -> bool {
+        self.path_mode() || self.name_mode()
     }
     fn labels(&self) -> Vec<&'static str> {
         let Some(a) = &self.active else {
             return vec![];
         };
         if a.replace.is_some() {
-            return vec!["Replace", "Back"];
+            return vec!["Замінити", "Назад"];
         }
         match a.request.kind {
-            Kind::ConfirmSave { .. } => vec!["Save", "Discard", "Cancel"],
-            Kind::ConfirmOverwrite { .. } => vec!["Overwrite", "Reload", "Cancel"],
+            Kind::ConfirmSave { .. } => vec!["Зберегти", "Не зберігати", "Скасувати"],
+            Kind::ConfirmOverwrite { .. } => vec!["Перезаписати", "Перечитати", "Скасувати"],
             Kind::Error { .. } => vec!["OK"],
-            Kind::Open { .. } => vec!["Open", "Cancel"],
-            Kind::Save { .. } => vec!["Save", "Cancel"],
+            Kind::Open { .. } => vec!["Відкрити", "Скасувати"],
+            Kind::Save { .. } => vec!["Зберегти", "Скасувати"],
+            Kind::ProjectOpen { .. } => vec!["Відкрити", "Скасувати"],
+            Kind::ProjectSave { .. } | Kind::PdfSave { .. } | Kind::CompositionName { .. } => {
+                vec!["Зберегти", "Скасувати"]
+            }
         }
     }
     fn geometry(&self, size: (usize, usize), compact: bool) -> Geometry {
@@ -267,17 +306,27 @@ impl DialogUi {
             if let Ok(request) = self.receive.try_recv() {
                 self.serial += 1;
                 let initial = match &request.kind {
-                    Kind::Open { directory } => format!("{}/", directory.display()),
-                    Kind::Save { path } => path.to_string_lossy().into_owned(),
+                    Kind::Open { directory } | Kind::ProjectOpen { directory } => {
+                        format!("{}/", directory.display())
+                    }
+                    Kind::Save { path } | Kind::ProjectSave { path } | Kind::PdfSave { path } => {
+                        path.to_string_lossy().into_owned()
+                    }
+                    Kind::CompositionName { value } => value.clone(),
                     _ => String::new(),
                 };
                 let directory = match &request.kind {
-                    Kind::Open { directory } => Some(directory.clone()),
-                    Kind::Save { path } => Some(
-                        path.parent()
-                            .unwrap_or(std::path::Path::new("."))
-                            .to_owned(),
-                    ),
+                    Kind::Open { directory } | Kind::ProjectOpen { directory } => {
+                        Some(directory.clone())
+                    }
+                    Kind::Save { path } | Kind::ProjectSave { path } | Kind::PdfSave { path } => {
+                        Some(
+                            path.parent()
+                                .filter(|parent| !parent.as_os_str().is_empty())
+                                .unwrap_or(std::path::Path::new("."))
+                                .to_owned(),
+                        )
+                    }
                     _ => None,
                 };
                 let mut field = EditorModel::new(ropey::Rope::from_str(&initial));
@@ -291,9 +340,11 @@ impl DialogUi {
                     entries: vec![],
                     error: String::new(),
                     checking: None,
+                    entries_context: None,
                     replace: None,
                     serial: self.serial,
                     position: None,
+                    completion: None,
                 });
                 if let Some(directory) = directory {
                     self.check(directory, false, false);
@@ -302,31 +353,50 @@ impl DialogUi {
             }
         }
         if let Some(a) = &mut self.active {
-            if let Some((receive, replace_field, context)) = &a.checking {
-                let changed_field = *context != field_context(a);
+            if let Some((receive, replace_field, context, completion_prefix)) = a.checking.take() {
+                let changed_field = context != field_context(a);
                 match receive.try_recv() {
                     Ok(result) => {
-                        let replace_field = *replace_field;
-                        a.checking = None;
-                        if replace_field && changed_field {
-                            a.error = "Path changed; press Enter to use the current path".into();
+                        if changed_field && replace_field {
+                            a.error = "Шлях змінився; Enter — використати поточний".into();
+                        } else if changed_field {
+                            // A late directory listing must never replace suggestions for newer text.
                         } else {
                             match result {
                                 Ok(PathResult::Directory(path, entries, truncated)) => {
-                                    a.entries = entries;
+                                    a.entries_context = Some(context);
+                                    a.entries = if let Some(prefix) = &completion_prefix {
+                                        entries
+                                            .into_iter()
+                                            .filter(|entry| starts_with_folded(&entry.name, prefix))
+                                            .collect()
+                                    } else {
+                                        entries
+                                    };
                                     a.selected = 0;
                                     a.first = 0;
                                     if replace_field {
                                         set_field(a, format!("{}/", path.display()));
+                                        a.entries_context = Some(field_context(a));
                                     }
-                                    a.error = if truncated {
-                                        "More entries: type the full path to reach them".into()
+                                    a.error = if !a.entries.is_empty() {
+                                        String::new()
+                                    } else if completion_prefix.is_some() {
+                                        "Шляхів не знайдено".into()
+                                    } else if truncated {
+                                        "Є інші файли: введіть повний шлях".into()
                                     } else {
                                         String::new()
                                     };
                                 }
                                 Ok(PathResult::File(path, exists)) => {
-                                    if matches!(a.request.kind, Kind::Save { .. }) && exists {
+                                    if matches!(
+                                        a.request.kind,
+                                        Kind::Save { .. }
+                                            | Kind::ProjectSave { .. }
+                                            | Kind::PdfSave { .. }
+                                    ) && exists
+                                    {
                                         a.replace = Some(path);
                                         a.focus = 0;
                                     } else {
@@ -339,13 +409,24 @@ impl DialogUi {
                         changed = true;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        a.checking = None;
-                        a.error = "File inspection stopped".into();
+                        a.error = "Перевірку файлів зупинено".into();
                         changed = true;
                     }
-                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Empty) => {
+                        a.checking = Some((receive, replace_field, context, completion_prefix));
+                    }
                 }
             }
+        }
+        let due = self.active.as_mut().and_then(|a| {
+            let current = field_context(a);
+            a.completion
+                .take()
+                .filter(|(at, _, _, context)| *at <= Instant::now() && *context == current)
+        });
+        if let Some((_, directory, prefix, context)) = due {
+            self.check_with_context(directory, false, false, Some(prefix), context);
+            changed = true;
         }
         if let Some(done) = self.clipboard.poll() {
             if let Some(a) = &mut self.active {
@@ -360,6 +441,7 @@ impl DialogUi {
                                     backward: true,
                                     unit: texted_app::commands::DeleteUnit::Character,
                                 });
+                                schedule_completion(a);
                             }
                             Err(error) => a.error = error,
                             _ => {}
@@ -391,8 +473,14 @@ impl DialogUi {
     }
     pub fn navigate(&mut self, forward: bool) {
         if let Some(a) = &mut self.active {
-            if matches!(a.request.kind, Kind::Open { .. } | Kind::Save { .. })
-                && a.replace.is_none()
+            if matches!(
+                a.request.kind,
+                Kind::Open { .. }
+                    | Kind::Save { .. }
+                    | Kind::ProjectOpen { .. }
+                    | Kind::ProjectSave { .. }
+                    | Kind::PdfSave { .. }
+            ) && a.replace.is_none()
             {
                 a.focus = 1;
                 if !a.entries.is_empty() {
@@ -435,8 +523,32 @@ impl DialogUi {
                     [Answer::Save, Answer::Discard, Answer::Cancel][a.focus.min(2)].clone();
                 self.finish(answer);
             }
+            Kind::CompositionName { value } => {
+                if a.focus == 2 {
+                    self.finish(Answer::Cancel);
+                } else {
+                    let text = a.field.buffer.create_snapshot().content.to_string();
+                    // A library update may introduce a built-in whose name was
+                    // already used by the custom recipe being edited.
+                    let identity = if !value.is_empty()
+                        && text.trim().to_lowercase() == value.trim().to_lowercase()
+                    {
+                        crate::publication_styles::custom_identity(&text)
+                    } else {
+                        crate::publication_styles::identity(&text)
+                    };
+                    match identity {
+                        Ok((name, _)) => self.finish(Answer::Text(name)),
+                        Err(error) => a.error = error,
+                    }
+                }
+            }
             Kind::Error { .. } => self.finish(Answer::Ok),
-            Kind::Open { .. } | Kind::Save { .. } => {
+            Kind::Open { .. }
+            | Kind::Save { .. }
+            | Kind::ProjectOpen { .. }
+            | Kind::ProjectSave { .. }
+            | Kind::PdfSave { .. } => {
                 if a.focus == 3 {
                     self.cancel();
                     return;
@@ -452,16 +564,34 @@ impl DialogUi {
                 if text.is_empty() {
                     return;
                 }
-                let save = matches!(a.request.kind, Kind::Save { .. });
+                a.completion = None;
+                let save = matches!(
+                    a.request.kind,
+                    Kind::Save { .. } | Kind::ProjectSave { .. } | Kind::PdfSave { .. }
+                );
                 self.check(expand_path(&text), true, save);
             }
         }
     }
     fn check(&mut self, path: PathBuf, submit: bool, save: bool) {
+        let Some(context) = self.active.as_ref().map(field_context) else {
+            return;
+        };
+        self.check_with_context(path, submit, save, None, context);
+    }
+    fn check_with_context(
+        &mut self,
+        path: PathBuf,
+        submit: bool,
+        save: bool,
+        completion_prefix: Option<String>,
+        context: EditContext,
+    ) {
         let (send, receive) = mpsc::channel();
         let wake = self.wake.clone();
         if let Some(a) = &mut self.active {
-            a.checking = Some((receive, submit, field_context(a)));
+            a.checking = Some((receive, submit, context, completion_prefix));
+            a.completion = None;
         }
         thread::spawn(move || {
             let result = inspect_path(path, submit, save);
@@ -471,8 +601,15 @@ impl DialogUi {
     }
     pub fn insert(&mut self, text: &str) {
         if let Some(a) = &mut self.active {
-            if !matches!(a.request.kind, Kind::Open { .. } | Kind::Save { .. })
-                || a.replace.is_some()
+            if !matches!(
+                a.request.kind,
+                Kind::Open { .. }
+                    | Kind::Save { .. }
+                    | Kind::ProjectOpen { .. }
+                    | Kind::ProjectSave { .. }
+                    | Kind::PdfSave { .. }
+                    | Kind::CompositionName { .. }
+            ) || a.replace.is_some()
             {
                 return;
             }
@@ -491,14 +628,24 @@ impl DialogUi {
                     .total_bytes
                     .saturating_sub(removed)
                     .saturating_add(text.len())
-                    > 4096
+                    > if matches!(a.request.kind, Kind::CompositionName { .. }) {
+                        120
+                    } else {
+                        4096
+                    }
             {
-                a.error = "A file path must be one line and at most 4096 bytes".into();
+                a.error = if matches!(a.request.kind, Kind::CompositionName { .. }) {
+                    "Введіть один рядок, до 120 байтів UTF-8"
+                } else {
+                    "Шлях має бути одним рядком, до 4096 байтів"
+                }
+                .into();
                 return;
             }
             a.focus = 0;
             let _ = a.field.apply(EditorCommand::Insert(text.into()));
             a.error.clear();
+            schedule_completion(a);
         }
     }
     pub fn key(&mut self, input: &KeyInput<'_>) {
@@ -511,11 +658,26 @@ impl DialogUi {
             return;
         }
         let path = self.path_mode();
-        let count = if path { 4 } else { self.labels().len() };
+        let count = if path {
+            4
+        } else if self.name_mode() {
+            3
+        } else {
+            self.labels().len()
+        };
         if *input.logical == Key::Named(NamedKey::Tab) {
+            if path && !input.modifiers.shift_key() && self.complete_path() {
+                return;
+            }
             if let Some(a) = &mut self.active {
                 a.focus = (a.focus as i32 + if input.modifiers.shift_key() { -1 } else { 1 })
                     .rem_euclid(count as i32) as usize;
+            }
+            return;
+        }
+        if self.name_mode() {
+            if let Some(intent) = input::decode(input, SearchContext::default()) {
+                self.intent(intent);
             }
             return;
         }
@@ -544,8 +706,67 @@ impl DialogUi {
             self.intent(intent);
         }
     }
+    fn complete_path(&mut self) -> bool {
+        let Some(a) = &mut self.active else {
+            return false;
+        };
+        if a.focus > 1
+            || a.entries.is_empty()
+            || a.replace.is_some()
+            || a.entries_context != Some(field_context(a))
+        {
+            return false;
+        }
+        let text = a.field.buffer.create_snapshot().content.to_string();
+        let (directory, prefix) = completion_scope(&text);
+        let matching: Vec<_> = a
+            .entries
+            .iter()
+            .filter(|entry| starts_with_folded(&entry.name, &prefix))
+            .collect();
+        if matching.is_empty() {
+            return false;
+        }
+        let name = if a.focus == 1 {
+            a.entries
+                .get(a.selected)
+                .map(|entry| entry.name.clone())
+                .unwrap_or_default()
+        } else {
+            common_prefix(
+                &matching
+                    .iter()
+                    .map(|entry| entry.name.as_str())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let name = if name.chars().count() <= prefix.chars().count() {
+            matching[a.selected.min(matching.len() - 1)].name.clone()
+        } else {
+            name
+        };
+        let directory_entry = matching
+            .iter()
+            .any(|entry| entry.name == name && entry.directory)
+            || (matching.len() == 1 && matching[0].directory);
+        let mut path = directory.join(&name).to_string_lossy().into_owned();
+        if directory_entry && !path.ends_with(std::path::MAIN_SEPARATOR) {
+            path.push(std::path::MAIN_SEPARATOR);
+        }
+        set_field(a, path);
+        let context = field_context(a);
+        let current = a.field.buffer.create_snapshot().content.to_string();
+        let (directory, prefix) = completion_scope(&current);
+        a.completion = Some((
+            Instant::now() + Duration::from_millis(20),
+            directory,
+            prefix,
+            context,
+        ));
+        true
+    }
     pub fn menu_state(&self) -> crate::menus::MenuState {
-        let editable = self.path_mode();
+        let editable = self.entry_mode();
         let field = self.active.as_ref().map(|a| &a.field);
         crate::menus::MenuState {
             editable,
@@ -560,7 +781,7 @@ impl DialogUi {
         }
     }
     pub fn intent(&mut self, intent: Intent) {
-        if !self.path_mode() {
+        if !self.entry_mode() {
             return;
         }
         match intent {
@@ -591,6 +812,7 @@ impl DialogUi {
                 if let Some(a) = &mut self.active {
                     a.focus = 0;
                     let _ = a.field.apply(other);
+                    schedule_completion(a);
                 }
             }
             _ => {}
@@ -627,7 +849,7 @@ impl DialogUi {
         let g = self.geometry(size, compact);
         if self.drag.is_some() {
             Shape::Grabbing
-        } else if self.path_mode() && g.field.contains(x, y) {
+        } else if self.entry_mode() && g.field.contains(x, y) {
             Shape::Text
         } else if g.buttons.iter().any(|r| r.contains(x, y))
             || g.close.contains(x, y)
@@ -642,6 +864,7 @@ impl DialogUi {
     }
     pub fn click(&mut self, size: (usize, usize), compact: bool, x: f32, y: f32) {
         let path = self.path_mode();
+        let entry = self.entry_mode();
         let g = self.geometry(size, compact);
         if g.close.contains(x, y) {
             self.cancel();
@@ -649,12 +872,16 @@ impl DialogUi {
         }
         if let Some(button) = g.buttons.iter().position(|r| r.contains(x, y)) {
             if let Some(a) = &mut self.active {
-                a.focus = if path { 2 + button } else { button };
+                a.focus = if entry {
+                    (if path { 2 } else { 1 }) + button
+                } else {
+                    button
+                };
             }
             self.accept();
             return;
         }
-        if path && g.field.contains(x, y) {
+        if entry && g.field.contains(x, y) {
             if let Some(a) = &mut self.active {
                 a.focus = 0;
             }
@@ -700,6 +927,7 @@ impl DialogUi {
             .push(texted_app::cell_grid::CellCommand::HideCursor);
         let labels = self.labels();
         let path = self.path_mode();
+        let entry = self.entry_mode();
         let g = self.geometry(size, compact);
         let title = self.title();
         let a = self.active.as_mut().unwrap();
@@ -725,11 +953,19 @@ impl DialogUi {
             p.text,
         );
         font.draw_string(list, w, h, g.close.x, g.close.y, "x", p.status_text);
-        if path {
+        if entry {
             let status = if a.checking.is_some() {
-                "Reading directory..."
+                "Читання теки…"
             } else {
                 &a.error
+            };
+            let action = if matches!(
+                a.request.kind,
+                Kind::Save { .. } | Kind::ProjectSave { .. } | Kind::PdfSave { .. }
+            ) {
+                "зберегти"
+            } else {
+                "відкрити"
             };
             font.draw_string(
                 list,
@@ -737,7 +973,11 @@ impl DialogUi {
                 h,
                 g.rect.x + 2 * g.cw,
                 g.rect.y + 2 * g.ch,
-                status,
+                if !path && status.is_empty() {
+                    "Однакова назва замінить збережену композицію"
+                } else {
+                    status
+                },
                 p.status_accent,
             );
             draw_box(
@@ -791,6 +1031,19 @@ impl DialogUi {
                 &text,
                 p.text,
             );
+            font.draw_string(
+                list,
+                g.field.x + g.field.w,
+                h,
+                g.field.x,
+                g.rect.y + 6 * g.ch,
+                &if path {
+                    format!("Tab: доповнити · ↑↓: вибрати · Enter: {action}")
+                } else {
+                    "Лише назва; текст документа не зберігається".into()
+                },
+                p.status_text,
+            );
             if a.focus == 0 {
                 let x = g.field.x + g.cw + (col - first) * g.cw;
                 list.cells.push(texted_app::cell_grid::CellCommand::Cursor {
@@ -805,7 +1058,13 @@ impl DialogUi {
             if a.selected >= a.first + rows {
                 a.first = a.selected + 1 - rows;
             }
-            for (row, entry) in a.entries.iter().skip(a.first).take(rows).enumerate() {
+            for (row, entry) in a
+                .entries
+                .iter()
+                .skip(a.first)
+                .take(if path { rows } else { 0 })
+                .enumerate()
+            {
                 let selected = a.selected == a.first + row && a.focus == 1;
                 let y = g.list.y + row * g.ch;
                 if selected {
@@ -828,13 +1087,15 @@ impl DialogUi {
             }
         } else {
             let message = if let Some(path) = &a.replace {
-                format!("{} already exists. Replace it?", path.display())
+                format!("{} уже існує. Замінити?", path.display())
             } else {
                 match &a.request.kind {
-                    Kind::ConfirmSave { name } => format!("Save changes to {name} before closing?"),
-                    Kind::ConfirmOverwrite { name } => format!(
-                        "{name} changed on disk since it was opened. Replace it with your version?"
-                    ),
+                    Kind::ConfirmSave { name } => {
+                        format!("Зберегти зміни в {name} перед закриттям?")
+                    }
+                    Kind::ConfirmOverwrite { name } => {
+                        format!("{name} змінено на диску після відкриття. Замінити вашою версією?")
+                    }
                     Kind::Error { message } => message.clone(),
                     _ => String::new(),
                 }
@@ -859,8 +1120,8 @@ impl DialogUi {
             }
         }
         for (index, (rect, label)) in g.buttons.iter().zip(labels).enumerate() {
-            let selected = if path {
-                a.focus == 2 + index
+            let selected = if entry {
+                a.focus == (if path { 2 } else { 1 }) + index
             } else {
                 a.focus == index
             };
@@ -896,6 +1157,20 @@ fn set_field(active: &mut Active, text: String) {
     active.field = EditorModel::new(ropey::Rope::from_str(&text));
     active.field.buffer.set_cursor_offset(text.len());
     active.focus = 0;
+    active.entries_context = Some(field_context(active));
+}
+fn schedule_completion(active: &mut Active) {
+    if matches!(active.request.kind, Kind::CompositionName { .. }) {
+        return;
+    }
+    let current = active.field.buffer.create_snapshot().content.to_string();
+    let (directory, prefix) = completion_scope(&current);
+    active.completion = Some((
+        Instant::now() + Duration::from_millis(100),
+        directory,
+        prefix,
+        field_context(active),
+    ));
 }
 fn field_context(active: &Active) -> EditContext {
     let snapshot = active.field.buffer.create_snapshot();
@@ -923,6 +1198,41 @@ fn expand_path(text: &str) -> PathBuf {
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     }
+}
+fn completion_scope(text: &str) -> (PathBuf, String) {
+    if text.ends_with('/') || text.ends_with('\\') {
+        return (expand_path(text), String::new());
+    }
+    let path = expand_path(text);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_owned();
+    let prefix = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    (parent, prefix)
+}
+fn starts_with_folded(value: &str, prefix: &str) -> bool {
+    value.to_lowercase().starts_with(&prefix.to_lowercase())
+}
+fn common_prefix(names: &[&str]) -> String {
+    let Some(first) = names.first() else {
+        return String::new();
+    };
+    let mut prefix: Vec<char> = first.chars().collect();
+    for name in names.iter().skip(1) {
+        for (index, (left, right)) in prefix.iter().zip(name.chars()).enumerate() {
+            if left.to_lowercase().to_string() != right.to_lowercase().to_string() {
+                prefix.truncate(index);
+                break;
+            }
+        }
+        prefix.truncate(prefix.len().min(name.chars().count()));
+    }
+    prefix.into_iter().collect()
 }
 fn inspect_path(path: PathBuf, submit: bool, save: bool) -> Result<PathResult, String> {
     if path.is_dir() {
@@ -956,12 +1266,54 @@ fn inspect_path(path: PathBuf, submit: bool, save: bool) -> Result<PathResult, S
         let exists = path.exists();
         Ok(PathResult::File(path, exists))
     } else {
-        Err(format!("Cannot open {}", path.display()))
+        Err(format!("Не вдалося відкрити {}", path.display()))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn composition_names_are_editable_validated_and_never_schedule_file_completion() {
+        let (client, mut ui) = channel(Arc::new(|| {}));
+        let ticket = client
+            .request(Kind::CompositionName {
+                value: String::new(),
+            })
+            .unwrap();
+        ui.poll();
+        assert!(ui.menu_state().editable);
+        assert!(!ui.path_mode());
+        ui.insert("Вірш");
+        ui.accept();
+        assert!(ticket.poll().is_none());
+        assert!(ui.active.as_ref().unwrap().error.contains("reserved"));
+        set_field(ui.active.as_mut().unwrap(), String::new());
+        ui.insert("  Мій сад  ");
+        assert!(ui.active.as_ref().unwrap().completion.is_none());
+        assert!(ui.active.as_ref().unwrap().checking.is_none());
+        ui.insert("\n");
+        assert!(!ui.active.as_ref().unwrap().error.is_empty());
+        ui.accept();
+        assert_eq!(ticket.poll(), Some(Answer::Text("Мій сад".into())));
+        let ticket = client
+            .request(Kind::CompositionName {
+                value: "Мій сад".into(),
+            })
+            .unwrap();
+        ui.poll();
+        let size = (980, 700);
+        let cancel = ui.geometry(size, false).buttons[1];
+        ui.click(size, false, (cancel.x + 2) as f32, (cancel.y + 2) as f32);
+        assert_eq!(ticket.poll(), Some(Answer::Cancel));
+        let ticket = client
+            .request(Kind::CompositionName {
+                value: "Літопис".into(),
+            })
+            .unwrap();
+        ui.poll();
+        ui.accept();
+        assert_eq!(ticket.poll(), Some(Answer::Text("Літопис".into())));
+    }
     #[test]
     fn a_changed_path_rejects_a_late_submission_result() {
         let (client, mut ui) = channel(Arc::new(|| {}));
@@ -974,13 +1326,13 @@ mod tests {
         let (send, receive) = mpsc::channel();
         let a = ui.active.as_mut().unwrap();
         let context = field_context(a);
-        a.checking = Some((receive, true, context));
+        a.checking = Some((receive, true, context, None));
         ui.insert("changed");
         send.send(Ok(PathResult::File(PathBuf::from("stale.txt"), false)))
             .unwrap();
         ui.poll();
         assert_eq!(ticket.poll(), None);
-        assert!(ui.active.as_ref().unwrap().error.contains("Path changed"));
+        assert!(ui.active.as_ref().unwrap().error.contains("Шлях змінився"));
     }
     #[test]
     fn confirmation_tickets_cancel_and_complete_without_native_ui() {

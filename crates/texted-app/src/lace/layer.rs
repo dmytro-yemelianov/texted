@@ -194,9 +194,9 @@ fn cell_hash(line: usize, doc_col: usize, rel: Relation) -> u64 {
 
 /// Which of a style's looks a connection takes: its place in the document and the
 /// pattern setting, so it stays put while scrolling and editing elsewhere.
-pub fn variant(line: usize, doc_col: usize, rel: Relation, seed: u32) -> u8 {
+pub fn variant(line: usize, doc_col: usize, rel: Relation, seed: u32) -> u32 {
     let h = splitmix64(cell_hash(line, doc_col, rel) ^ u64::from(seed) ^ 0x7ace);
-    (h % u64::from(super::style::VARIANTS)) as u8
+    (h ^ (h >> 32)) as u32
 }
 
 /// An ornament in empty space: a divider on a blank row between paragraphs, or a
@@ -254,9 +254,9 @@ pub fn pick_spot(
 }
 
 /// `variant` for an empty-space ornament.
-pub fn spot_variant(line: usize, doc_col: usize, kind: SpotKind, seed: u32) -> u8 {
+pub fn spot_variant(line: usize, doc_col: usize, kind: SpotKind, seed: u32) -> u32 {
     let h = splitmix64(spot_hash(line, doc_col, kind) ^ u64::from(seed) ^ 0x7ace);
-    (h % u64::from(super::style::VARIANTS)) as u8
+    (h ^ (h >> 32)) as u32
 }
 
 fn spot_hash(line: usize, doc_col: usize, kind: SpotKind) -> u64 {
@@ -351,6 +351,11 @@ impl<'a> Grid<'a> {
 
     /// The in-row ligatures of row `r`.
     fn in_row(&self, r: usize) -> Chosen {
+        // Zero is a real off position for letter connections. Paragraph ornaments
+        // are selected independently, so quiet designs do not need pair tables.
+        if self.s.density <= 0.0 {
+            return Chosen::default();
+        }
         let chars = self.chars(r);
         let mut missing = BTreeSet::new();
         let mut cands = Vec::new();
@@ -400,6 +405,9 @@ impl<'a> Grid<'a> {
     /// rows' in-row ligatures claimed (`claims[0]` above, `claims[1]` below) and
     /// their own.
     fn between(&self, r: usize, claims: [&Claims; 2]) -> Chosen {
+        if self.s.density <= 0.0 {
+            return Chosen::default();
+        }
         let mut missing = BTreeSet::new();
         let mut cands = Vec::new();
         for c in 0..self.chars(r).len() {
@@ -756,18 +764,16 @@ mod tests {
     }
     #[test]
     fn a_connection_s_look_follows_its_place_in_the_document() {
-        use crate::lace::style::VARIANTS;
-        let looks: Vec<u8> = (0..64).map(|col| variant(3, col, Relation::H, 1)).collect();
-        assert!(looks.iter().all(|&v| v < VARIANTS));
-        let kinds: BTreeSet<u8> = looks.iter().copied().collect();
-        assert_eq!(kinds.len(), usize::from(VARIANTS), "every look appears");
+        let looks: Vec<u32> = (0..64).map(|col| variant(3, col, Relation::H, 1)).collect();
+        let kinds: BTreeSet<u32> = looks.iter().copied().collect();
+        assert!(kinds.len() > 60, "full seeds retain document-place variety");
         assert_eq!(
             looks,
             (0..64)
                 .map(|col| variant(3, col, Relation::H, 1))
                 .collect::<Vec<_>>()
         );
-        let other: Vec<u8> = (0..64).map(|col| variant(3, col, Relation::H, 2)).collect();
+        let other: Vec<u32> = (0..64).map(|col| variant(3, col, Relation::H, 2)).collect();
         assert_ne!(looks, other, "the pattern setting changes the looks too");
     }
     use crate::bitmap_fonts::face;
@@ -1350,6 +1356,39 @@ mod tests {
                 .count()
         };
         assert!(full > a.len(), "{full} vs {}", a.len());
+    }
+
+    #[test]
+    fn zero_density_removes_all_connections_and_requests_no_pairs() {
+        let rows = [
+            Row {
+                line: 0,
+                start_col: 0,
+                text: "staff fifth office",
+            },
+            Row {
+                line: 1,
+                start_col: 0,
+                text: "staff fifth office",
+            },
+        ];
+        let mut t = tables();
+        let off = settings(0.0, 1);
+        let fresh = select(&rows, &t, &off);
+        assert!(fresh.placed.is_empty() && fresh.missing.is_empty());
+        let (full, _) = settle(&mut t, &rows, &settings(1.0, 1));
+        assert!(full.placed.iter().any(|p| p.rel == Relation::H));
+        let mut selector = Selector::default();
+        assert!(!selector
+            .select(&rows, &t, &settings(1.0, 1))
+            .placed
+            .is_empty());
+        let quiet = selector.select(&rows, &t, &off);
+        assert!(quiet.placed.is_empty() && quiet.missing.is_empty());
+        assert!(!selector
+            .select(&rows, &t, &settings(1.0, 1))
+            .placed
+            .is_empty());
     }
 
     #[test]

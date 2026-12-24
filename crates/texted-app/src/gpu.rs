@@ -77,6 +77,7 @@ struct Painter {
     viewport_bind: wgpu::BindGroup,
     atlas_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    smooth_sampler: wgpu::Sampler,
     pages: Vec<AtlasPage>,
     glyphs: HashMap<GlyphKey, Region>,
     instances: Vec<Instance>,
@@ -134,6 +135,12 @@ impl Painter {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -181,6 +188,12 @@ impl Painter {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
+        let smooth_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("smooth outline masks"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let instance_capacity = 4096;
         let instance_buffer = Self::buffer(&device, instance_capacity);
         Self {
@@ -191,6 +204,7 @@ impl Painter {
             viewport_bind,
             atlas_layout,
             sampler,
+            smooth_sampler,
             pages: Vec::new(),
             glyphs: HashMap::new(),
             instances: Vec::new(),
@@ -255,6 +269,10 @@ impl Painter {
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.smooth_sampler),
                 },
             ],
         });
@@ -355,10 +373,14 @@ impl Painter {
                 (0, [0.5 / ATLAS_SIZE as f32; 4])
             };
             let index = self.instances.len() as u32;
+            let mut ink = color(draw.color, self.srgb);
+            if draw.glyph.as_ref().is_some_and(|g| g.smooth) {
+                ink[3] = -1.0;
+            }
             self.instances.push(Instance {
                 rect: draw.rect,
                 uv,
-                color: color(draw.color, self.srgb),
+                color: ink,
             });
             if let Some(batch) = self.batches.last_mut().filter(|b| b.page == page) {
                 batch.instances.end = index + 1;
@@ -387,7 +409,7 @@ impl Painter {
     fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: u32) {
         let c = color(clear, self.srgb);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Texted frame"),
+            label: Some("Suviy frame"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
@@ -437,7 +459,7 @@ fn instance() -> wgpu::Instance {
 async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
     adapter
         .request_device(&wgpu::DeviceDescriptor {
-            label: Some("Texted GPU"),
+            label: Some("Suviy GPU"),
             required_features: wgpu::Features::empty(),
             required_limits: wgpu::Limits::default(),
             ..Default::default()
@@ -504,7 +526,7 @@ impl Renderer {
             return Err(format!("GPU pipeline validation failed: {error}"));
         }
         surface.configure(&device, &config);
-        eprintln!("Texted renderer: {description}");
+        eprintln!("Suviy renderer: {description}");
         Ok(Self {
             surface,
             config,
@@ -560,10 +582,10 @@ impl Renderer {
             self.painter
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Texted frame"),
+                    label: Some("Suviy frame"),
                 });
         // Native screens take the extra pass only while an effect is on.
-        if mapping.pixelated || !mapping.effects.is_neutral() {
+        if mapping.pixelated || !mapping.effects.is_neutral() || mapping.backdrop.enabled() {
             self.presenter.set_effects(&self.painter.queue, &mapping);
             let source = self.presenter.source(&self.painter.device, mapping.source);
             self.painter.encode(&mut encoder, source, list.clear);
@@ -825,6 +847,14 @@ mod tests {
     #[test]
     #[ignore = "Requires a real Metal GPU; run explicitly on a Mac"]
     fn metal_renders_clipping_binary_masks_and_paint_order() {
+        metal_masks(false);
+    }
+    #[test]
+    #[ignore = "Requires a real Metal GPU; run explicitly on a Mac"]
+    fn metal_renders_smooth_masks_with_interpolated_coverage() {
+        metal_masks(true);
+    }
+    fn metal_masks(smooth: bool) {
         pollster::block_on(async {
             let adapter = instance()
                 .request_adapter(&wgpu::RequestAdapterOptions::default())
@@ -840,6 +870,20 @@ mod tests {
             crate::graphics::draw_rect(&mut list, 64, 32, 8, 8, 8, 8, 0x00ff00);
             let mut font = crate::graphics::FontEngine::new(18.0);
             font.draw_string(&mut list, 64, 12, 20, 0, "їA", 0xffffff);
+            if smooth {
+                let sprite = Arc::new(crate::lace::sprite::Sprite {
+                    origin: [0, 0],
+                    width: 1,
+                    height: 1,
+                    coverage: vec![128],
+                });
+                list.push_within(
+                    [36.0, 20.0, 8.0, 8.0],
+                    [0.0, 0.0, 64.0, 32.0],
+                    0xffffff,
+                    Some(font.smooth_sprite_glyph(&sprite)),
+                );
+            }
             painter.prepare(&list, 64, 32).unwrap();
             let warm_entries = painter.glyphs.len();
             let warm_pages = painter.pages.len();
@@ -902,6 +946,9 @@ mod tests {
             assert_eq!(&pixels[at..at + 4], &[0, 255, 0, 255]);
             for y in 12..32 {
                 for x in 20..64 {
+                    if smooth && (36..44).contains(&x) && (20..28).contains(&y) {
+                        continue;
+                    }
                     let at = (y * 64 + x) * 4;
                     assert_eq!(
                         &pixels[at..at + 4],
@@ -914,12 +961,20 @@ mod tests {
                 pixels.chunks_exact(4).any(|p| p == [255, 255, 255, 255]),
                 "native bitmap glyphs render opaque white pixels"
             );
-            assert!(
-                pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 255]
-                    || p == [0, 255, 0, 255]
-                    || p == [255, 255, 255, 255]),
-                "binary masks must never introduce antialiased edge colors"
-            );
+            if smooth {
+                assert!(pixels.chunks_exact(4).any(|p| p[0] == 255
+                    && p[1] > 0
+                    && p[1] < 128
+                    && p[1] == p[2]
+                    && p[3] == 255));
+            } else {
+                assert!(
+                    pixels.chunks_exact(4).all(|p| p == [255, 0, 0, 255]
+                        || p == [0, 255, 0, 255]
+                        || p == [255, 255, 255, 255]),
+                    "binary masks must never introduce antialiased edge colors"
+                );
+            }
             // Simulate a full cache: a live frame must never have its atlas coordinates evicted.
             let retained_key = list
                 .draws
@@ -1095,5 +1150,49 @@ mod tests {
             mismatches += usize::from(actual != expected);
         }
         assert_eq!(mismatches, 0);
+    }
+    #[test]
+    #[ignore = "Requires a real Metal GPU; run explicitly on a Mac"]
+    fn metal_backgrounds_move_only_on_paper_inside_the_editor() {
+        use texted_app::{
+            framebuffer::ScreenMapping,
+            visuals::{Background, BackgroundMode},
+        };
+        for bg in [0x18202a, 0xe8e4d8] {
+            for mode in [
+                BackgroundMode::Aurora,
+                BackgroundMode::Water,
+                BackgroundMode::Mist,
+            ] {
+                let mut m = ScreenMapping::new((64, 64), Some((8, 8)));
+                m.background = bg;
+                m.backdrop = Background {
+                    mode,
+                    strength: 80,
+                    speed: 50,
+                };
+                m.backdrop_rect = [0., 0.25, 1., 0.75];
+                m.backdrop_exclusion = [0.25, 0.25, 0.25, 0.25];
+                let a = present_effects(m, bg);
+                m.effect_time = 16.;
+                let b = present_effects(m, bg);
+                assert_ne!(a, b, "{mode:?} must animate on {bg:x}");
+                let rgb = [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8];
+                for (x, y) in [(4, 4), (20, 20)] {
+                    let i = (y * 64 + x) * 4;
+                    assert_eq!(&a[i..i + 3], &rgb, "chrome and settings must remain flat");
+                    assert_eq!(&a[i..i + 4], &b[i..i + 4]);
+                }
+                let ink = present_effects(m, 0xcc8855);
+                assert!(
+                    ink.chunks_exact(4).all(|p| p[..3] == [0xcc, 0x88, 0x55]),
+                    "foreground must never flicker"
+                );
+                m.backdrop.strength = 0;
+                assert!(present_effects(m, bg)
+                    .chunks_exact(4)
+                    .all(|p| p[..3] == rgb));
+            }
+        }
     }
 }

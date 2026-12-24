@@ -2,16 +2,20 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>uk</string>
+	<key>CFBundleLocalizations</key>
+	<array><string>uk</string></array>
 	<key>CFBundleName</key>
-	<string>Texted</string>
+	<string>Suviy</string>
 	<key>CFBundleDisplayName</key>
-	<string>Texted</string>
+	<string>Suviy</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.texted.editor</string>
 	<key>CFBundleExecutable</key>
-	<string>texted</string>
+	<string>suviy</string>
 	<key>CFBundleIconFile</key>
-	<string>Texted.icns</string>
+	<string>Suviy.icns</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -39,7 +43,7 @@
 				<string>public.source-code</string>
 			</array>
 			<key>CFBundleTypeIconFile</key>
-			<string>Texted.icns</string>
+			<string>Suviy.icns</string>
 		</dict>
 	</array>
 </dict>
