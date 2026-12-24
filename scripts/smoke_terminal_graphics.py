@@ -104,6 +104,7 @@ def smoke(binary, pixel_mouse=True):
             drain()
             count = uploaded
             send(b"\x1b[20~")  # F9: shared Appearance
+            send(b"\x1b[6~")  # Page Down: from Palette to the Text section with the font list
             if pixel_mouse:
                 wait(lambda: b"\x1b[?1016h" in output,"pixel mouse enabled")
                 send(b"\x1b[<0;301;185M\x1b[<0;301;185m")
