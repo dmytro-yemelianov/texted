@@ -484,7 +484,14 @@ impl Documents {
         let wake = self.wake.clone();
         thread::spawn(move || {
             let content = snapshot.content.clone();
-            let replaced = expected.is_some_and(|stamp| match DiskStamp::of(&path) {
+            // Held until the new stamp is read, so an MCP append is either seen by the check
+            // below or lands after this save and shows up as a later change on disk.
+            // Volumes without file locks still save.
+            let _lock = crate::journal::lock_entry(&path).ok().flatten();
+            let now = DiskStamp::of(&path);
+            // A manual save recreates a file that is gone; only a different file is a conflict.
+            let missing = matches!(&now, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+            let replaced = expected.is_some_and(|stamp| match now {
                 Ok(now) => now != stamp,
                 Err(_) => automatic,
             });
@@ -497,7 +504,12 @@ impl Documents {
             } else {
                 let saved = if let Some(expected) = expected {
                     IoManager::save_rope_as_if_unchanged(
-                        &path, &content, bom, ending, encoding, expected,
+                        &path,
+                        &content,
+                        bom,
+                        ending,
+                        encoding,
+                        (!missing).then_some(expected),
                     )
                 } else {
                     IoManager::save_rope_as(&path, &content, bom, ending, encoding).map(|()| true)
@@ -952,6 +964,56 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_diary_save_waits_for_an_append_and_then_reports_the_conflict() {
+        let dir = std::env::temp_dir().join(format!("suviy-diary-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = crate::journal::prepare(&dir, "2026-11-14").unwrap();
+        let service = texted_app::buffer_service::BufferService::new(|| {});
+        let (mut doc, loaded) = opened(&path);
+        let mut buffer = TextBuffer::from_rope(loaded.content);
+        buffer.insert(0, "з редактора ");
+        let snap = buffer.create_snapshot();
+        let lock = crate::journal::lock_entry(&path).unwrap();
+        let effect = doc.handle(Action::AutoSave, &snap, &service.client);
+        assert!(matches!(effect, Effect::None));
+        rewrite(&path, "2026-11-14\n\nз MCP\n");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!doc.is_idle(), "the save must wait for the lock");
+        drop(lock);
+        let effects = effects_until_idle(&mut doc, &snap, &service.client);
+        assert!(matches!(&effects[..], [Effect::Notice(_)]));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "2026-11-14\n\nз MCP\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_manual_save_recreates_a_file_deleted_by_another_program() {
+        let path = scratch_file("recreate", "original");
+        let service = texted_app::buffer_service::BufferService::new(|| {});
+        let (mut doc, loaded) = opened(&path);
+        let mut buffer = TextBuffer::from_rope(loaded.content);
+        buffer.insert(0, "Їжак ");
+        let snap = buffer.create_snapshot();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            doc.handle(Action::Save { save_as: false }, &snap, &service.client),
+            Effect::None
+        ));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while matches!(doc.job, Some(Job::Save(_))) {
+            assert!(std::time::Instant::now() < deadline, "save never finished");
+            let _ = doc.poll(&snap, &service.client);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(doc.is_idle(), "saving must not ask about a conflict");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Їжак original");
+        assert!(!doc.dirty(&snap));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
     #[test]
     fn a_clean_document_changed_on_disk_is_reloaded() {

@@ -279,21 +279,28 @@ impl SuviyServer {
     }
 
     #[tool(
-        description = "Validate and write a portable .textedpub project containing UTF-8 text and A4 page settings."
+        description = "Validate and write a portable .textedpub project containing UTF-8 text and A4 page settings. The path must end in .textedpub; an existing file is replaced only if it is a valid project, keeping its saved handwriting. Omit paragraphs_json to keep the existing paragraph roles, or pass [] to clear them."
     )]
     async fn write_publication_project(
         &self,
         Parameters(params): Parameters<ProjectPayload>,
     ) -> String {
+        let jobs = self.publication_jobs.clone();
         tokio::task::spawn_blocking(move || {
+            let _guard = jobs
+                .try_lock()
+                .map_err(|_| "Another publication operation is running".to_owned())?;
             let settings =
                 publication_settings(params.settings_json.as_deref(), params.style_id.as_deref())?;
             let snapshot = publication_snapshot(&params.text, params.paragraphs_json.as_deref())?;
-            publication_project::save_annotated(
+            publication_project::update(
                 PathBuf::from(params.path).as_path(),
                 &params.text,
                 settings,
-                &snapshot.paragraphs,
+                params
+                    .paragraphs_json
+                    .is_some()
+                    .then(|| snapshot.paragraphs.to_vec()),
             )
         })
         .await
@@ -668,5 +675,59 @@ mod tests {
             PublicationSettings::default()
         );
         assert!(publication_settings(Some("{\"version\":999}"), None).is_err());
+    }
+    fn payload(path: &std::path::Path, text: &str) -> Parameters<ProjectPayload> {
+        Parameters(ProjectPayload {
+            path: path.to_string_lossy().into_owned(),
+            text: text.into(),
+            settings_json: None,
+            paragraphs_json: None,
+            style_id: None,
+        })
+    }
+    #[tokio::test]
+    async fn rewriting_a_project_keeps_its_handwriting_and_never_replaces_other_files() {
+        let dir = std::env::temp_dir().join(format!("suviy-mcp-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = SuviyServer::default();
+        let path = dir.join("book.textedpub");
+        let mut buffer = texted_buffer::TextBuffer::from_string("мама".into());
+        buffer.insert(0, "Щ");
+        let original = buffer.create_snapshot();
+        publication_project::save_snapshot(&path, &original, Default::default()).unwrap();
+
+        let result = server
+            .write_publication_project(payload(&path, "Щмама"))
+            .await;
+        assert_eq!(result, "Publication project saved");
+        let same = publication_project::load(&path).unwrap();
+        assert_eq!(
+            same.handwriting,
+            Some(original.character_ids.archive(&original.content))
+        );
+
+        let result = server
+            .write_publication_project(payload(&path, "Щмама!"))
+            .await;
+        assert_eq!(result, "Publication project saved");
+        let edited = publication_project::load(&path)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        for at in 0..5 {
+            assert_eq!(edited.character_ids.get(at), original.character_ids.get(at));
+        }
+
+        for name in ["notes.txt", "plain.textedpub"] {
+            let other = dir.join(name);
+            std::fs::write(&other, "не проєкт").unwrap();
+            let result = server
+                .write_publication_project(payload(&other, "нове"))
+                .await;
+            assert!(result.starts_with("Error"), "{result}");
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "не проєкт");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

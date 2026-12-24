@@ -142,36 +142,60 @@ pub fn read(root: &Path, day: &str) -> Result<String, String> {
     }
     Ok(text)
 }
+/// Holds a diary directory's writer lock until dropped.
+pub struct WriterLock(#[allow(dead_code)] fs::File);
+/// Serializes writers of a dated entry. The directory is locked rather than the entry,
+/// because saves replace the entry by rename and a lock on its old inode protects nothing.
+/// Returns None for files that are not dated entries.
+pub fn lock_entry(path: &Path) -> Result<Option<WriterLock>, String> {
+    if !dated(path) {
+        return Ok(None);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let directory = fs::File::open(parent).map_err(|e| e.to_string())?;
+        while unsafe { libc::flock(directory.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted {
+                return Err(format!("Could not lock the diary: {error}"));
+            }
+        }
+        Ok(Some(WriterLock(directory)))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(None)
+    }
+}
+fn dated(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(valid_day)
+        && path.extension().is_some_and(|s| s == "txt")
+}
 pub fn append(root: &Path, day: &str, text: &str) -> Result<PathBuf, String> {
     if text.len() > 1024 * 1024 {
         return Err("Append is limited to 1 MiB".into());
     }
     let path = prepare(root, day)?;
+    // Open only after locking: a save may have just replaced the file.
+    let _lock = lock_entry(&path)?;
     let mut file = OpenOptions::new()
         .append(true)
         .open(&path)
         .map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err("Could not lock the diary entry".into());
-        }
-    }
     file.write_all(text.as_bytes())
         .and_then(|_| file.sync_all())
         .map_err(|e| e.to_string())?;
     Ok(path)
 }
 pub fn managed(path: &Path) -> bool {
-    directory().is_ok_and(|root| {
-        path.parent() == Some(root.as_path())
-            && path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .is_some_and(valid_day)
-            && path.extension().is_some_and(|s| s == "txt")
-    })
+    directory().is_ok_and(|root| path.parent() == Some(root.as_path()) && dated(path))
 }
 
 #[cfg(test)]
@@ -217,6 +241,34 @@ mod tests {
             assert_eq!(after.matches(&format!("Запис {i}\n")).count(), 1);
         }
         assert!(prepare(&root, "../bad").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn an_append_waits_for_a_save_and_writes_to_the_replaced_file() {
+        let root = std::env::temp_dir().join(format!("suviy-diary-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let day = "2026-11-14";
+        let path = prepare(&root, day).unwrap();
+        let lock = lock_entry(&path).unwrap().expect("dated entries lock");
+        let (done, finished) = std::sync::mpsc::channel();
+        let writer = {
+            let root = root.clone();
+            std::thread::spawn(move || {
+                append(&root, day, "з MCP\n").unwrap();
+                done.send(()).unwrap();
+            })
+        };
+        assert!(finished
+            .recv_timeout(std::time::Duration::from_millis(150))
+            .is_err());
+        let replacement = root.join("replacement");
+        fs::write(&replacement, "збережено\n").unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        drop(lock);
+        writer.join().unwrap();
+        assert_eq!(read(&root, day).unwrap(), "збережено\nз MCP\n");
+        assert!(lock_entry(&root.join("notes.txt")).unwrap().is_none());
         fs::remove_dir_all(root).unwrap();
     }
 }

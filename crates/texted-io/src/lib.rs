@@ -448,13 +448,14 @@ impl IoManager {
         Self::save_chunks(path, content.chunks(), has_bom, ending, encoding)
     }
     /// Returns false when the target changed during encoding; the temporary file is removed.
+    /// An `expected` of None means the target must still be missing.
     pub fn save_rope_as_if_unchanged<P: AsRef<Path>>(
         path: P,
         content: &Rope,
         has_bom: bool,
         ending: LineEnding,
         encoding: TextEncoding,
-        expected: DiskStamp,
+        expected: Option<DiskStamp>,
     ) -> io::Result<bool> {
         Self::save_chunks_guarded(
             path,
@@ -480,7 +481,7 @@ impl IoManager {
         has_bom: bool,
         ending: LineEnding,
         encoding: TextEncoding,
-        expected: Option<DiskStamp>,
+        expected: Option<Option<DiskStamp>>,
     ) -> io::Result<bool> {
         let path = resolve_links(path.as_ref())?;
         let path = path.as_path();
@@ -537,7 +538,7 @@ impl IoManager {
             writer.flush()?;
             writer.get_ref().sync_all()?;
             drop(writer);
-            if expected.is_some_and(|stamp| DiskStamp::of(path).ok() != Some(stamp)) {
+            if expected.is_some_and(|stamp| DiskStamp::of(path).ok() != stamp) {
                 return Ok(false);
             }
             fs::rename(&tmp, path)?;
@@ -561,7 +562,7 @@ mod tests {
         let path = root.join("entry.txt");
         for delete in [false, true] {
             fs::write(&path, "original").unwrap();
-            let expected = DiskStamp::of(&path).unwrap();
+            let expected = Some(DiskStamp::of(&path).unwrap());
             let chunks = std::iter::once_with(|| {
                 if delete {
                     fs::remove_file(&path).unwrap();
@@ -593,7 +594,7 @@ mod tests {
             }
         }
         fs::write(&path, "original").unwrap();
-        let expected = DiskStamp::of(&path).unwrap();
+        let expected = Some(DiskStamp::of(&path).unwrap());
         assert!(IoManager::save_rope_as_if_unchanged(
             &path,
             &Rope::from_str("saved"),

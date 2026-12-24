@@ -184,6 +184,42 @@ pub fn save_annotated(
 ) -> Result<(), String> {
     save_data(path, text, settings, paragraphs, None)
 }
+/// Writes a project for an external client. Handwriting, and roles when `paragraphs` is
+/// None, are carried over from the project being replaced. Any other file is refused.
+pub fn update(
+    path: &Path,
+    text: &str,
+    settings: publication::Settings,
+    paragraphs: Option<Vec<ParagraphMark>>,
+) -> Result<(), String> {
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("textedpub"))
+    {
+        return Err("Use a path ending in .textedpub".into());
+    }
+    let previous = match fs::symlink_metadata(path) {
+        Ok(_) => {
+            let project =
+                load(path).map_err(|e| format!("Refusing to replace an existing file: {e}"))?;
+            let snapshot = project.snapshot()?;
+            Some((project, snapshot))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let Some((project, old)) = previous else {
+        return save_annotated(path, text, settings, &paragraphs.unwrap_or_default());
+    };
+    let new = ropey::Rope::from_str(text);
+    let paragraphs = paragraphs
+        .unwrap_or_else(|| texted_buffer::paragraphs::carry(&old.paragraphs, &old.content, &new));
+    let handwriting = project.handwriting.is_some().then(|| {
+        let (edit, inserted) = texted_buffer::paragraphs::minimal_edit(&old.content, &new);
+        old.character_ids.replace(edit, inserted).archive(&new)
+    });
+    save_data(path, text, settings, &paragraphs, handwriting)
+}
 pub fn save_snapshot(
     path: &Path,
     snapshot: &BufferSnapshot,

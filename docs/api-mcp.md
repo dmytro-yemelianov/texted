@@ -59,6 +59,9 @@ Tools (19):
   source-bound roles and per-section variants in a project.
 - `read_publication_project` / `write_publication_project` read and atomically
   write self-contained `.textedpub` files with the GUI's size/version checks.
+  Writing requires a `.textedpub` path and replaces an existing file only when it
+  is a valid project. Saved handwriting is kept; paragraph roles are kept when
+  `paragraphs_json` is omitted and cleared by `[]`.
 
 - `export_publication_pdf` takes `path`, `text` and `settings_json`, and returns
   `{ "path": "…", "report": { "pages": 2, "bytes": 105252, "unsupported_clusters": 0 } }`.

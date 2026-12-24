@@ -99,6 +99,20 @@ impl FileFlow {
                             "Файл змінено поза Сувоєм; збережені ролі абзаців пропущено".into(),
                         );
                     }
+                } else if document.path.is_some() && document.path == self.documents.path {
+                    // The same file reread: roles live only in this tab, so bring them along.
+                    let previous = &p.snapshot;
+                    paragraphs = texted_buffer::paragraphs::carry(
+                        &previous.paragraphs,
+                        &previous.content,
+                        &document.content,
+                    );
+                    let lost = previous.paragraphs.len() - paragraphs.len();
+                    if lost > 0 {
+                        self.notice = Some(format!(
+                            "Файл змінено поза Сувоєм; втрачено ролі абзаців: {lost}"
+                        ));
+                    }
                 }
                 let mut sequence = submit(
                     client,
@@ -209,5 +223,64 @@ mod tests {
             crate::dialog_ui::channel(Arc::new(|| {})).0,
         );
         assert!(!flow.documents.dirty(&p.snapshot));
+    }
+    #[test]
+    fn rereading_a_file_keeps_paragraph_roles_and_reports_lost_ones() {
+        use texted_buffer::paragraphs::{ParagraphRole, ParagraphStyle};
+        let dir = std::env::temp_dir().join(format!("suviy-roles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chapter.txt");
+        std::fs::write(&path, "Вступ\n\nРозділ\n\nКінець\n").unwrap();
+        let service = texted_app::buffer_service::BufferService::new(|| {});
+        let client = &service.client;
+        let mut flow = FileFlow::new(
+            client.latest().snapshot.content.clone(),
+            Arc::new(|| {}),
+            crate::dialog_ui::channel(Arc::new(|| {})).0,
+        );
+        let settle = |flow: &mut FileFlow| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                flow.poll(client, false).unwrap();
+                if flow.idle() && client.latest().completed_through >= client.barrier() {
+                    return;
+                }
+                assert!(std::time::Instant::now() < deadline, "never settled");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        flow.enqueue(Action::OpenPath(path.clone())).unwrap();
+        settle(&mut flow);
+        client
+            .submit(Command::ParagraphStyle {
+                context: client.latest().context(),
+                at: 7,
+                style: Some(ParagraphStyle {
+                    role: ParagraphRole::Section,
+                    new_page: true,
+                    seed: None,
+                }),
+            })
+            .unwrap_or_else(|_| panic!("rejected"));
+        settle(&mut flow);
+        assert_eq!(client.latest().snapshot.paragraphs.len(), 1);
+        for (text, start) in [
+            ("Вступ\n\nРозділ\n\nКінець\n", Some(7)),
+            ("Довший вступ\n\nРозділ\n\nКінець\n", Some(14)),
+            ("Довший вступ\n\nКінець\n", None),
+        ] {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::write(&path, text).unwrap();
+            flow.notice = None;
+            flow.check_disk();
+            settle(&mut flow);
+            let snapshot = client.latest().snapshot.clone();
+            assert_eq!(snapshot.content.to_string(), text);
+            let starts: Vec<_> = snapshot.paragraphs.iter().map(|m| m.range.start).collect();
+            assert_eq!(starts, Vec::from_iter(start));
+            assert_eq!(flow.notice.is_some(), start.is_none());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

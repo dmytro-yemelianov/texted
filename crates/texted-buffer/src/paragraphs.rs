@@ -99,6 +99,55 @@ pub fn validate(text: &Rope, marks: &[ParagraphMark]) -> Result<(), String> {
     }
     Ok(())
 }
+/// The smallest single edit turning `old` into `new`: the replaced scalar range and
+/// the number of scalars that take its place.
+pub fn minimal_edit(old: &Rope, new: &Rope) -> (Range<usize>, usize) {
+    let (a, b) = (old.len_chars(), new.len_chars());
+    let shortest = a.min(b);
+    let prefix = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let suffix = old
+        .chars_at(a)
+        .reversed()
+        .zip(new.chars_at(b).reversed())
+        .take(shortest - prefix)
+        .take_while(|(x, y)| x == y)
+        .count();
+    (prefix..a - suffix, b - suffix - prefix)
+}
+/// Moves roles from `old` to `new`, a rewritten version of the same document.
+/// A role is dropped when its paragraph's beginning was replaced, never moved to other text.
+pub fn carry(marks: &[ParagraphMark], old: &Rope, new: &Rope) -> Vec<ParagraphMark> {
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let (edit, inserted) = minimal_edit(old, new);
+    let mut result: Vec<ParagraphMark> = Vec::with_capacity(marks.len());
+    for mark in marks {
+        let start = if mark.range.start >= edit.end {
+            mark.range.start - edit.end + edit.start + inserted
+        } else if mark.range.start < edit.start {
+            mark.range.start
+        } else {
+            continue;
+        };
+        let Some(span) = range(new, start) else {
+            continue;
+        };
+        if result.last().is_some_and(|p| p.range == span) {
+            continue;
+        }
+        result.push(ParagraphMark {
+            fingerprint: fingerprint(new, span.clone()),
+            range: span,
+            ..mark.clone()
+        });
+    }
+    result
+}
 /// Tracks sparse anchors through one or many edits without collecting every replacement.
 struct Tracked {
     mark: ParagraphMark,
@@ -384,5 +433,35 @@ mod tests {
                 b.redo();
             }
         }
+    }
+    #[test]
+    fn rewritten_text_carries_roles_only_to_their_own_paragraphs() {
+        let old = Rope::from_str("Вступ\n\nРозділ\n\nКінець\n");
+        let mut b = TextBuffer::from_rope(old.clone());
+        for at in [0, 7, 15] {
+            b.set_paragraph_style(at, Some(section())).unwrap();
+        }
+        let roles = marks(&b);
+        let starts = |text: &str| {
+            let new = Rope::from_str(text);
+            let carried = carry(&roles, &old, &new);
+            validate(&new, &carried).unwrap();
+            carried
+                .iter()
+                .map(|m| (m.id, m.range.start))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(carry(&roles, &old, &old), roles);
+        assert_eq!(
+            starts("Вступ\n\nРозділ перший\n\nКінець\n"),
+            [(1, 0), (2, 7), (3, 22)]
+        );
+        assert_eq!(
+            starts("Нове\n\nВступ\n\nРозділ\n\nКінець\n"),
+            [(1, 6), (2, 13), (3, 21)]
+        );
+        assert_eq!(starts("Вступ\n\nКінець\n"), [(1, 0), (3, 7)]);
+        assert!(starts("Zovsim inshe").is_empty());
+        assert!(starts("").is_empty());
     }
 }
