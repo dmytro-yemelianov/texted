@@ -13,6 +13,8 @@ pub enum PlanError {
 }
 pub struct ReplacementPlan {
     pub content: Rope,
+    pub character_ids: crate::character_ids::CharacterIds,
+    pub paragraphs: std::sync::Arc<Vec<crate::paragraphs::ParagraphMark>>,
     pub cursor: usize,
     pub count: usize,
 }
@@ -106,10 +108,14 @@ pub fn plan_with(
         return Err(PlanError::Capacity);
     }
     let mut builder = RopeBuilder::new();
+    let mut identities = snapshot.character_ids.builder();
+    let mut previous_scalar = 0;
     let mut previous = 0;
     let original_cursor = snapshot.cursor_offset;
     let mut cursor = original_cursor as i128;
     let mut failure = None;
+    let mut roles = crate::paragraphs::Tracker::new(&snapshot.paragraphs, &snapshot.content);
+    let mut scalar_delta: i128 = 0;
     let mut apply = |a, b| -> Result<(), PlanError> {
         append_slice(
             &mut builder,
@@ -117,6 +123,20 @@ pub fn plan_with(
             &cancelled,
         )?;
         append(&mut builder, replacement, &cancelled)?;
+        let ca = snapshot.content.byte_to_char(a);
+        let cb = snapshot.content.byte_to_char(b);
+        let inserted = replacement.chars().count();
+        identities.keep(previous_scalar..ca);
+        identities.insert(inserted);
+        previous_scalar = cb;
+        roles.edit(
+            (ca as i128 + scalar_delta) as usize,
+            (cb as i128 + scalar_delta) as usize,
+            inserted,
+            snapshot.content.char_to_line(ca),
+            snapshot.content.char_to_line(cb),
+        );
+        scalar_delta += inserted as i128 - (cb - ca) as i128;
         previous = b;
         if all {
             if original_cursor >= b {
@@ -159,8 +179,14 @@ pub fn plan_with(
     if cancelled() {
         return Err(PlanError::Cancelled);
     }
+    identities.keep(previous_scalar..snapshot.content.len_chars());
+    let character_ids = identities.finish();
+    let content = builder.finish();
+    let paragraphs = roles.finish(&content);
     Ok(Some(ReplacementPlan {
-        content: builder.finish(),
+        character_ids,
+        content,
+        paragraphs,
         cursor: cursor.max(0) as usize,
         count,
     }))

@@ -15,6 +15,9 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.coverage.capacity() + 2 * std::mem::size_of::<usize>()
+    }
     pub fn lit(&self, x: i32, y: i32) -> bool {
         let (dx, dy) = (x - self.origin[0], y - self.origin[1]);
         dx >= 0
@@ -29,20 +32,47 @@ impl Sprite {
 /// top-left corner (so y is `<= 0` inside the cell), at `k` units per font pixel.
 pub fn rasterize(path: &[V2], k: f32) -> Sprite {
     let px: Vec<[f32; 2]> = path.iter().map(|p| [p[0] / k, -p[1] / k]).collect();
+    paint(&[px], &[])
+}
+
+/// Polylines one pixel wide and filled polygons, both in font pixels (x right, y
+/// down); a pixel is filled when its centre lies inside a polygon.
+pub fn paint(lines: &[Vec<[f32; 2]>], fills: &[Vec<[f32; 2]>]) -> Sprite {
     let mut lit: BTreeSet<(i32, i32)> = BTreeSet::new();
-    if let [only] = px.as_slice() {
-        lit.insert((only[1].floor() as i32, only[0].floor() as i32));
+    for px in lines {
+        if let [only] = px.as_slice() {
+            lit.insert((only[1].floor() as i32, only[0].floor() as i32));
+        }
+        for w in px.windows(2) {
+            let (p, q) = (w[0], w[1]);
+            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+            let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as u32;
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                lit.insert((
+                    (p[1] + dy * t).floor() as i32,
+                    (p[0] + dx * t).floor() as i32,
+                ));
+            }
+        }
     }
-    for w in px.windows(2) {
-        let (p, q) = (w[0], w[1]);
-        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
-        let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as u32;
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            lit.insert((
-                (p[1] + dy * t).floor() as i32,
-                (p[0] + dx * t).floor() as i32,
-            ));
+    for polygon in fills {
+        let xs = polygon.iter().map(|p| p[0]);
+        let ys = polygon.iter().map(|p| p[1]);
+        let (x0, x1) = (
+            xs.clone().fold(f32::MAX, f32::min),
+            xs.fold(f32::MIN, f32::max),
+        );
+        let (y0, y1) = (
+            ys.clone().fold(f32::MAX, f32::min),
+            ys.fold(f32::MIN, f32::max),
+        );
+        for y in y0.floor() as i32..=y1.floor() as i32 {
+            for x in x0.floor() as i32..=x1.floor() as i32 {
+                if inside(polygon, [x as f32 + 0.5, y as f32 + 0.5]) {
+                    lit.insert((y, x));
+                }
+            }
         }
     }
     let (Some(y0), Some(y1)) = (lit.iter().map(|p| p.0).min(), lit.iter().map(|p| p.0).max())
@@ -69,6 +99,22 @@ pub fn rasterize(path: &[V2], k: f32) -> Sprite {
     }
 }
 
+/// Even-odd point in polygon.
+fn inside(polygon: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let mut odd = false;
+    let n = polygon.len();
+    for i in 0..n {
+        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                odd = !odd;
+            }
+        }
+    }
+    odd
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +136,14 @@ mod tests {
         for i in 0..=10 {
             assert!(s.lit(i, i), "{i}");
         }
+    }
+
+    #[test]
+    fn polygons_fill_the_pixels_whose_centres_they_cover() {
+        let square = vec![[1.0, 1.0], [4.0, 1.0], [4.0, 3.0], [1.0, 3.0]];
+        let s = paint(&[], &[square]);
+        assert_eq!((s.origin, s.width, s.height), ([1, 1], 3, 2));
+        assert!(s.coverage.iter().all(|&c| c == 255));
     }
 
     #[test]

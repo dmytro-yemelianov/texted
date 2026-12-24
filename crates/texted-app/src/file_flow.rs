@@ -10,6 +10,7 @@ pub(crate) struct FileFlow {
     pub documents: Documents,
     queue: VecDeque<Action>,
     install: Option<u64>,
+    restore: Option<crate::session_store::RestoredTab>,
     pub reset: bool,
     /// A status-line message from file work, taken by the app.
     pub notice: Option<String>,
@@ -20,6 +21,7 @@ impl FileFlow {
             documents: Documents::new(content, None, false, LineEnding::Lf, wake, dialogs),
             queue: VecDeque::new(),
             install: None,
+            restore: None,
             reset: false,
             notice: None,
         }
@@ -38,7 +40,7 @@ impl FileFlow {
     }
     pub fn enqueue(&mut self, action: Action) -> Result<(), String> {
         if self.queue.len() >= 16 {
-            return Err("File action queue is full; request was not accepted".into());
+            return Err("Черга дій із файлами заповнена; запит не прийнято".into());
         }
         self.queue.push_back(action);
         Ok(())
@@ -65,6 +67,11 @@ impl FileFlow {
         let mut effect = self.documents.poll(&p.snapshot, client);
         if matches!(effect, Effect::None) {
             if let Some(action) = self.next_ready(&p, client.barrier(), transferring) {
+                self.restore = if let Action::Restore(tab) = &action {
+                    Some(tab.clone())
+                } else {
+                    None
+                };
                 effect = self.documents.handle(action, &p.snapshot, client);
             }
         }
@@ -73,6 +80,7 @@ impl FileFlow {
             Effect::Close => return Ok(true),
             Effect::Install {
                 document,
+                mut handwriting,
                 caret,
                 draft,
             } => {
@@ -81,7 +89,39 @@ impl FileFlow {
                     Caret::Keep => Some(p.snapshot.offset_to_line_col(p.snapshot.cursor_offset)),
                     Caret::At(line, col) => Some((line, col)),
                 };
-                let mut sequence = submit(client, Command::Load(document.content.clone()))?;
+                let mut paragraphs = Vec::new();
+                if let Some(tab) = self.restore.take() {
+                    handwriting = tab.handwriting.map(|saved| *saved).or(handwriting);
+                    if tab.draft.is_some() || tab.disk == document.disk {
+                        paragraphs = tab.paragraphs;
+                    } else if !tab.paragraphs.is_empty() {
+                        self.notice = Some(
+                            "Файл змінено поза Сувоєм; збережені ролі абзаців пропущено".into(),
+                        );
+                    }
+                } else if document.path.is_some() && document.path == self.documents.path {
+                    // The same file reread: roles live only in this tab, so bring them along.
+                    let previous = &p.snapshot;
+                    paragraphs = texted_buffer::paragraphs::carry(
+                        &previous.paragraphs,
+                        &previous.content,
+                        &document.content,
+                    );
+                    let lost = previous.paragraphs.len() - paragraphs.len();
+                    if lost > 0 {
+                        self.notice = Some(format!(
+                            "Файл змінено поза Сувоєм; втрачено ролі абзаців: {lost}"
+                        ));
+                    }
+                }
+                let mut sequence = submit(
+                    client,
+                    Command::LoadAnnotated {
+                        content: document.content.clone(),
+                        paragraphs,
+                        handwriting,
+                    },
+                )?;
                 if let Some((line, col)) = place {
                     let line = line.min(document.content.len_lines().saturating_sub(1));
                     let caret = texted_app::selection::SelectionState::caret(line, col);
@@ -183,5 +223,64 @@ mod tests {
             crate::dialog_ui::channel(Arc::new(|| {})).0,
         );
         assert!(!flow.documents.dirty(&p.snapshot));
+    }
+    #[test]
+    fn rereading_a_file_keeps_paragraph_roles_and_reports_lost_ones() {
+        use texted_buffer::paragraphs::{ParagraphRole, ParagraphStyle};
+        let dir = std::env::temp_dir().join(format!("suviy-roles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chapter.txt");
+        std::fs::write(&path, "Вступ\n\nРозділ\n\nКінець\n").unwrap();
+        let service = texted_app::buffer_service::BufferService::new(|| {});
+        let client = &service.client;
+        let mut flow = FileFlow::new(
+            client.latest().snapshot.content.clone(),
+            Arc::new(|| {}),
+            crate::dialog_ui::channel(Arc::new(|| {})).0,
+        );
+        let settle = |flow: &mut FileFlow| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                flow.poll(client, false).unwrap();
+                if flow.idle() && client.latest().completed_through >= client.barrier() {
+                    return;
+                }
+                assert!(std::time::Instant::now() < deadline, "never settled");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        flow.enqueue(Action::OpenPath(path.clone())).unwrap();
+        settle(&mut flow);
+        client
+            .submit(Command::ParagraphStyle {
+                context: client.latest().context(),
+                at: 7,
+                style: Some(ParagraphStyle {
+                    role: ParagraphRole::Section,
+                    new_page: true,
+                    seed: None,
+                }),
+            })
+            .unwrap_or_else(|_| panic!("rejected"));
+        settle(&mut flow);
+        assert_eq!(client.latest().snapshot.paragraphs.len(), 1);
+        for (text, start) in [
+            ("Вступ\n\nРозділ\n\nКінець\n", Some(7)),
+            ("Довший вступ\n\nРозділ\n\nКінець\n", Some(14)),
+            ("Довший вступ\n\nКінець\n", None),
+        ] {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::write(&path, text).unwrap();
+            flow.notice = None;
+            flow.check_disk();
+            settle(&mut flow);
+            let snapshot = client.latest().snapshot.clone();
+            assert_eq!(snapshot.content.to_string(), text);
+            let starts: Vec<_> = snapshot.paragraphs.iter().map(|m| m.range.start).collect();
+            assert_eq!(starts, Vec::from_iter(start));
+            assert_eq!(flow.notice.is_some(), start.is_none());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

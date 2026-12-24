@@ -192,6 +192,100 @@ fn cell_hash(line: usize, doc_col: usize, rel: Relation) -> u64 {
         .fold(0, |h, v| splitmix64(h ^ v))
 }
 
+/// Which of a style's looks a connection takes: its place in the document and the
+/// pattern setting, so it stays put while scrolling and editing elsewhere.
+pub fn variant(line: usize, doc_col: usize, rel: Relation, seed: u32) -> u32 {
+    let h = splitmix64(cell_hash(line, doc_col, rel) ^ u64::from(seed) ^ 0x7ace);
+    (h ^ (h >> 32)) as u32
+}
+
+/// An ornament in empty space: a divider on a blank row between paragraphs, or a
+/// flourish rising from a paragraph's first letter into the blank row above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    /// Index into the displayed rows; `col` is the absolute document column.
+    pub row: usize,
+    pub col: usize,
+    pub kind: SpotKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpotKind {
+    /// A rule `cells` wide.
+    Divider {
+        cells: u16,
+    },
+    Flourish,
+}
+
+/// The cell a connection from `(row, col)` reaches: right, across `n` blanks, below,
+/// or diagonally below.
+pub fn second_cell(row: usize, col: usize, rel: Relation) -> Option<(usize, usize)> {
+    Some(match rel {
+        Relation::H => (row, col + 1),
+        Relation::S(n) => (row, col + 1 + usize::from(n)),
+        Relation::V => (row + 1, col),
+        Relation::Dr => (row + 1, col + 1),
+        Relation::Dl => (row + 1, col.checked_sub(1)?),
+    })
+}
+
+/// Which of the styles that are on a connection takes, with chances in proportion to
+/// their weights, from its place and the pattern setting; `None` when none is on.
+pub fn pick(
+    line: usize,
+    doc_col: usize,
+    rel: Relation,
+    seed: u32,
+    weights: &[(crate::visuals::LaceStyle, f32)],
+) -> Option<crate::visuals::LaceStyle> {
+    pick_by(cell_hash(line, doc_col, rel), seed, weights)
+}
+
+/// `pick` for an empty-space ornament at a place, apart from connections there.
+pub fn pick_spot(
+    line: usize,
+    doc_col: usize,
+    kind: SpotKind,
+    seed: u32,
+    weights: &[(crate::visuals::LaceStyle, f32)],
+) -> Option<crate::visuals::LaceStyle> {
+    pick_by(spot_hash(line, doc_col, kind), seed, weights)
+}
+
+/// `variant` for an empty-space ornament.
+pub fn spot_variant(line: usize, doc_col: usize, kind: SpotKind, seed: u32) -> u32 {
+    let h = splitmix64(spot_hash(line, doc_col, kind) ^ u64::from(seed) ^ 0x7ace);
+    (h ^ (h >> 32)) as u32
+}
+
+fn spot_hash(line: usize, doc_col: usize, kind: SpotKind) -> u64 {
+    let code = match kind {
+        SpotKind::Divider { .. } => 0xd1,
+        SpotKind::Flourish => 0xf1,
+    };
+    [line as u64, doc_col as u64, code]
+        .into_iter()
+        .fold(0x5907, |h, v| splitmix64(h ^ v))
+}
+
+fn pick_by(
+    cell: u64,
+    seed: u32,
+    weights: &[(crate::visuals::LaceStyle, f32)],
+) -> Option<crate::visuals::LaceStyle> {
+    let total: f32 = weights.iter().map(|w| w.1).sum();
+    let h = splitmix64(cell ^ u64::from(seed) ^ 0x5717e);
+    let mut at = ((h >> 11) as f64 / (1u64 << 53) as f64) as f32 * total;
+    for &(style, weight) in weights {
+        if at < weight {
+            return Some(style);
+        }
+        at -= weight;
+    }
+    weights.last().map(|w| w.0)
+}
+
 /// splitmix64 folded over (line, document column, relation, entry index, seed),
 /// continued from the cell's part, in [0, 1).
 fn unit_hash(cell: u64, entry: usize, seed: u32) -> f64 {
@@ -257,6 +351,11 @@ impl<'a> Grid<'a> {
 
     /// The in-row ligatures of row `r`.
     fn in_row(&self, r: usize) -> Chosen {
+        // Zero is a real off position for letter connections. Paragraph ornaments
+        // are selected independently, so quiet designs do not need pair tables.
+        if self.s.density <= 0.0 {
+            return Chosen::default();
+        }
         let chars = self.chars(r);
         let mut missing = BTreeSet::new();
         let mut cands = Vec::new();
@@ -306,6 +405,9 @@ impl<'a> Grid<'a> {
     /// rows' in-row ligatures claimed (`claims[0]` above, `claims[1]` below) and
     /// their own.
     fn between(&self, r: usize, claims: [&Claims; 2]) -> Chosen {
+        if self.s.density <= 0.0 {
+            return Chosen::default();
+        }
         let mut missing = BTreeSet::new();
         let mut cands = Vec::new();
         for c in 0..self.chars(r).len() {
@@ -637,6 +739,43 @@ fn run(rows: &[Row], tables: &Tables, s: &Settings) -> (Selection, usize) {
 mod tests {
     use super::*;
     use crate::appearance::FontFamily;
+
+    #[test]
+    fn styles_are_picked_in_proportion_to_their_weights() {
+        use crate::visuals::LaceStyle::{Lightning, Lines, Thorns, Vine};
+        let count = |weights: &[(crate::visuals::LaceStyle, f32)], style| {
+            (0..4000)
+                .filter(|&col| pick(col / 80, col % 80, Relation::H, 1, weights) == Some(style))
+                .count()
+        };
+        assert_eq!(count(&[(Lines, 1.0)], Lines), 4000);
+        assert_eq!(pick(0, 0, Relation::V, 1, &[]), None);
+        let even = [(Vine, 1.0), (Thorns, 1.0)];
+        let vines = count(&even, Vine);
+        assert!((1700..2300).contains(&vines), "{vines} of 4000");
+        assert_eq!(vines + count(&even, Thorns), 4000);
+        let rare = count(&[(Vine, 1.0), (Lightning, 0.1)], Lightning);
+        assert!((200..550).contains(&rare), "{rare} of 4000");
+        // The same place picks the same style.
+        assert_eq!(
+            pick(7, 3, Relation::Dr, 4, &even),
+            pick(7, 3, Relation::Dr, 4, &even)
+        );
+    }
+    #[test]
+    fn a_connection_s_look_follows_its_place_in_the_document() {
+        let looks: Vec<u32> = (0..64).map(|col| variant(3, col, Relation::H, 1)).collect();
+        let kinds: BTreeSet<u32> = looks.iter().copied().collect();
+        assert!(kinds.len() > 60, "full seeds retain document-place variety");
+        assert_eq!(
+            looks,
+            (0..64)
+                .map(|col| variant(3, col, Relation::H, 1))
+                .collect::<Vec<_>>()
+        );
+        let other: Vec<u32> = (0..64).map(|col| variant(3, col, Relation::H, 2)).collect();
+        assert_ne!(looks, other, "the pattern setting changes the looks too");
+    }
     use crate::bitmap_fonts::face;
     use crate::lace::vectorize::FaceMetrics;
     use std::collections::BTreeMap;
@@ -1217,6 +1356,39 @@ mod tests {
                 .count()
         };
         assert!(full > a.len(), "{full} vs {}", a.len());
+    }
+
+    #[test]
+    fn zero_density_removes_all_connections_and_requests_no_pairs() {
+        let rows = [
+            Row {
+                line: 0,
+                start_col: 0,
+                text: "staff fifth office",
+            },
+            Row {
+                line: 1,
+                start_col: 0,
+                text: "staff fifth office",
+            },
+        ];
+        let mut t = tables();
+        let off = settings(0.0, 1);
+        let fresh = select(&rows, &t, &off);
+        assert!(fresh.placed.is_empty() && fresh.missing.is_empty());
+        let (full, _) = settle(&mut t, &rows, &settings(1.0, 1));
+        assert!(full.placed.iter().any(|p| p.rel == Relation::H));
+        let mut selector = Selector::default();
+        assert!(!selector
+            .select(&rows, &t, &settings(1.0, 1))
+            .placed
+            .is_empty());
+        let quiet = selector.select(&rows, &t, &off);
+        assert!(quiet.placed.is_empty() && quiet.missing.is_empty());
+        assert!(!selector
+            .select(&rows, &t, &settings(1.0, 1))
+            .placed
+            .is_empty());
     }
 
     #[test]

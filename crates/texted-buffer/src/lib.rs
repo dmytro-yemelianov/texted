@@ -1,11 +1,15 @@
 //! Persistent UTF-8 rope buffer with shared snapshots and bounded transaction history.
 use ropey::{Rope, RopeSlice};
+pub mod character_ids;
+pub mod paragraphs;
+use character_ids::CharacterIds;
 pub mod replacement;
 pub mod search;
 pub mod word;
 use std::{
     collections::VecDeque,
     fmt,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -13,11 +17,16 @@ const HISTORY_LIMIT: usize = 1000;
 #[derive(Clone, Debug)]
 struct Revision {
     text: Rope,
+    character_ids: CharacterIds,
     cursor: usize,
+    paragraphs: Arc<Vec<paragraphs::ParagraphMark>>,
 }
 #[derive(Clone, Debug)]
 pub struct TextBuffer {
     text: Rope,
+    character_ids: CharacterIds,
+    paragraphs: Arc<Vec<paragraphs::ParagraphMark>>,
+    next_paragraph_id: u64,
     cursor_offset: usize,
     undo_stack: VecDeque<Revision>,
     redo_stack: Vec<Revision>,
@@ -44,7 +53,10 @@ impl TextBuffer {
     }
     pub fn from_rope(text: Rope) -> Self {
         Self {
+            character_ids: CharacterIds::new(text.len_chars()),
             text,
+            paragraphs: Arc::new(Vec::new()),
+            next_paragraph_id: 1,
             cursor_offset: 0,
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
@@ -53,11 +65,86 @@ impl TextBuffer {
             history_suspended: false,
         }
     }
+    /// Clone text and role bindings for background editing, without copying history.
+    pub fn from_snapshot(snapshot: &BufferSnapshot) -> Self {
+        let mut buffer = Self::from_rope(snapshot.content.clone());
+        buffer.character_ids = snapshot.character_ids.clone();
+        buffer.paragraphs = snapshot.paragraphs.clone();
+        buffer.next_paragraph_id = snapshot.next_paragraph_id;
+        buffer.cursor_offset = snapshot.cursor_offset;
+        buffer
+    }
+    /// Restore presentation identity without creating an undo step.
+    pub fn restore_character_ids(
+        &mut self,
+        saved: &character_ids::SavedCharacterIds,
+    ) -> Result<(), String> {
+        self.character_ids = saved.restore(&self.text)?;
+        Ok(())
+    }
+    /// Restore paired project/session metadata without creating an undo step.
+    pub fn restore_paragraphs(
+        &mut self,
+        marks: Vec<paragraphs::ParagraphMark>,
+    ) -> Result<(), String> {
+        paragraphs::validate(&self.text, &marks)?;
+        self.next_paragraph_id = self
+            .next_paragraph_id
+            .max(marks.iter().map(|p| p.id + 1).max().unwrap_or(1));
+        self.paragraphs = Arc::new(marks);
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+    /// Set or clear an explicit role at a Unicode scalar position. Undo restores it.
+    pub fn set_paragraph_style(
+        &mut self,
+        at: usize,
+        style: Option<paragraphs::ParagraphStyle>,
+    ) -> Result<(), String> {
+        if at > self.text.len_chars() {
+            return Err("Paragraph offset is outside the document".into());
+        }
+        let span = paragraphs::range(&self.text, at).ok_or("Select a nonblank paragraph")?;
+        let index = self.paragraphs.iter().position(|p| p.range == span);
+        if index.and_then(|i| self.paragraphs.get(i)).map(|p| p.style) == style {
+            return Ok(());
+        }
+        if index.is_none()
+            && (self.paragraphs.len() >= paragraphs::MAX_MARKS
+                || self.next_paragraph_id > paragraphs::MAX_ID)
+        {
+            return Err("Too many paragraph roles".into());
+        }
+        self.checkpoint();
+        let marks = Arc::make_mut(&mut self.paragraphs);
+        match (index, style) {
+            (Some(i), Some(style)) => marks[i].style = style,
+            (Some(i), None) => {
+                marks.remove(i);
+            }
+            (None, Some(style)) => {
+                marks.push(paragraphs::ParagraphMark {
+                    id: self.next_paragraph_id,
+                    fingerprint: paragraphs::fingerprint(&self.text, span.clone()),
+                    range: span,
+                    style,
+                });
+                self.next_paragraph_id += 1;
+                marks.sort_by_key(|p| p.range.start);
+            }
+            (None, None) => {}
+        }
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
     pub fn break_undo_group(&mut self) {
         self.typing = None;
     }
     pub fn load_document(&mut self, text: Rope) {
+        self.character_ids = CharacterIds::new(text.len_chars());
         self.text = text;
+        self.paragraphs = Arc::new(Vec::new());
+        self.next_paragraph_id = 1;
         self.cursor_offset = 0;
         self.undo_stack.clear();
         self.redo_stack.clear();
@@ -91,7 +178,9 @@ impl TextBuffer {
         }
         self.undo_stack.push_back(Revision {
             text: self.text.clone(),
+            character_ids: self.character_ids.clone(),
             cursor: self.cursor_offset,
+            paragraphs: self.paragraphs.clone(),
         });
         self.redo_stack.clear();
         self.typing = None;
@@ -113,7 +202,9 @@ impl TextBuffer {
         }
         let before = Revision {
             text: self.text.clone(),
+            character_ids: self.character_ids.clone(),
             cursor: self.cursor_offset,
+            paragraphs: self.paragraphs.clone(),
         };
         self.history_suspended = true;
         self.typing = None;
@@ -130,7 +221,7 @@ impl TextBuffer {
                 std::panic::resume_unwind(panic);
             }
         };
-        if !self.text.is_instance(&before.text) {
+        if !self.text.is_instance(&before.text) || self.paragraphs != before.paragraphs {
             if self.undo_stack.len() == HISTORY_LIMIT {
                 self.undo_stack.pop_front();
             }
@@ -140,7 +231,9 @@ impl TextBuffer {
         result
     }
     fn roll_back(&mut self, before: Revision) {
+        self.character_ids = before.character_ids;
         self.text = before.text;
+        self.paragraphs = before.paragraphs;
         self.cursor_offset = before.cursor;
         self.typing = None;
         self.revision = self.revision.wrapping_add(1);
@@ -148,11 +241,23 @@ impl TextBuffer {
     fn replace_range_raw(&mut self, start: usize, end: usize, text: &str) {
         let a = self.text.byte_to_char(self.clamp_byte(start));
         let b = self.text.byte_to_char(self.clamp_byte(end));
+        let mut tracker = paragraphs::Tracker::new(&self.paragraphs, &self.text);
+        tracker.edit(
+            a,
+            b,
+            text.chars().count(),
+            self.text.char_to_line(a),
+            self.text.char_to_line(b),
+        );
+        self.character_ids = self.character_ids.replace(a..b, text.chars().count());
         if a < b {
             self.text.remove(a..b);
         }
         if !text.is_empty() {
             self.text.insert(a, text);
+        }
+        if !self.paragraphs.is_empty() {
+            self.paragraphs = tracker.finish(&self.text);
         }
         self.cursor_offset = self.text.char_to_byte(a + text.chars().count());
         self.revision = self.revision.wrapping_add(1);
@@ -192,9 +297,13 @@ impl TextBuffer {
         if let Some(r) = self.undo_stack.pop_back() {
             self.redo_stack.push(Revision {
                 text: self.text.clone(),
+                character_ids: self.character_ids.clone(),
                 cursor: self.cursor_offset,
+                paragraphs: self.paragraphs.clone(),
             });
+            self.character_ids = r.character_ids;
             self.text = r.text;
+            self.paragraphs = r.paragraphs;
             self.cursor_offset = r.cursor;
             self.revision = self.revision.wrapping_add(1);
             true
@@ -207,9 +316,13 @@ impl TextBuffer {
         if let Some(r) = self.redo_stack.pop() {
             self.undo_stack.push_back(Revision {
                 text: self.text.clone(),
+                character_ids: self.character_ids.clone(),
                 cursor: self.cursor_offset,
+                paragraphs: self.paragraphs.clone(),
             });
+            self.character_ids = r.character_ids;
             self.text = r.text;
+            self.paragraphs = r.paragraphs;
             self.cursor_offset = r.cursor;
             self.revision = self.revision.wrapping_add(1);
             true
@@ -434,9 +547,11 @@ impl TextBuffer {
             _ => 0,
         }
     }
-    fn install_replacement(&mut self, plan: replacement::ReplacementPlan) {
+    pub fn install_replacement(&mut self, plan: replacement::ReplacementPlan) {
         self.checkpoint();
+        self.character_ids = plan.character_ids;
         self.text = plan.content;
+        self.paragraphs = plan.paragraphs;
         self.cursor_offset = self.clamp_byte(plan.cursor);
         self.revision = self.revision.wrapping_add(1);
     }
@@ -451,7 +566,10 @@ impl TextBuffer {
             return false;
         }
         self.checkpoint();
+        self.character_ids = edited.character_ids;
         self.text = edited.content;
+        self.paragraphs = edited.paragraphs;
+        self.next_paragraph_id = self.next_paragraph_id.max(edited.next_paragraph_id);
         self.cursor_offset = self.clamp_byte(edited.cursor_offset);
         self.revision = self.revision.wrapping_add(1);
         true
@@ -459,6 +577,9 @@ impl TextBuffer {
     pub fn create_snapshot(&self) -> BufferSnapshot {
         BufferSnapshot {
             content: self.text.clone(),
+            character_ids: self.character_ids.clone(),
+            paragraphs: self.paragraphs.clone(),
+            next_paragraph_id: self.next_paragraph_id,
             total_bytes: self.total_bytes(),
             total_lines: self.total_lines(),
             cursor_offset: self.cursor_offset,
@@ -472,6 +593,9 @@ fn is_word(c: char) -> bool {
 #[derive(Clone, Debug)]
 pub struct BufferSnapshot {
     pub content: Rope,
+    pub character_ids: CharacterIds,
+    pub paragraphs: Arc<Vec<paragraphs::ParagraphMark>>,
+    pub next_paragraph_id: u64,
     pub total_bytes: usize,
     pub total_lines: usize,
     pub cursor_offset: usize,

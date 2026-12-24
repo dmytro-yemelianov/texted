@@ -1,16 +1,18 @@
-# Building and delivering Texted
+# Building and delivering Suviy
 
 ## Download
 
 Public builds are delivered from [GitHub Releases](https://github.com/dmytro-yemelianov/texted/releases).
 Each macOS release contains a universal application for Apple Silicon and Intel:
 
-- `Texted-VERSION-macOS-universal.dmg`: open and drag Texted into Applications.
-- `Texted-VERSION-macOS-universal.zip`: the same `Texted.app`, preserving executable permissions.
+- `Suviy-VERSION-macOS-universal.dmg`: open and drag Suviy into Applications.
+- `Suviy-VERSION-macOS-universal.zip`: the same `Suviy.app`, preserving executable permissions.
 - `.json`: build provenance, version, source commit, toolchain, architectures and distribution metadata.
 - `.sha256`: checksums for the three files above.
 
 The build deployment target is macOS 11.0. The workflows execute native tests on macOS 15 on both architectures; older OS versions are not tested by CI. Package metadata records the current ad-hoc signature.
+
+The application is now **Сувій / Suviy**. New bundles are `Suviy.app`; historical releases below retain their original Texted names. The bundle identifier, user-data directory, `.textedpub` format and legacy executable aliases are preserved for compatibility.
 
 ## v0.3.0 preview
 
@@ -75,12 +77,12 @@ The tagged source is tested and packaged again before publication. A mismatched 
 
 ## Terminal executable in development packages
 
-Packages since v0.3.0 include `Contents/MacOS/texted-tui` as a universal executable, verified after ZIP restoration. The GUI executable also accepts `--terminal`. To run an installed build:
+Packages since v0.3.0 include `Contents/MacOS/suviy-tui` as a universal executable, verified after ZIP restoration. The GUI executable also accepts `--terminal`. To run an installed build:
 
 ```sh
-/Applications/Texted.app/Contents/MacOS/texted-tui path/to/file.txt
+/Applications/Suviy.app/Contents/MacOS/suviy-tui path/to/file.txt
 ```
 
 Both modes share the application controller, cell scene, tab state, command panel and in-app dialogs. See [terminal delivery](terminal-cell-grid.md) for controls and the JSON format.
 
-Terminal builds support `--render=auto|kitty|ansi`, including Texted bitmap fonts and 10% zoom through Kitty graphics. CI also runs the graphics PTY peer in both pixel-mouse and cell-mouse modes; see [graphics delivery](terminal-graphics.md).
+Terminal builds support `--render=auto|kitty|ansi`, including Suviy bitmap fonts and 10% zoom through Kitty graphics. CI also runs the graphics PTY peer in both pixel-mouse and cell-mouse modes; see [graphics delivery](terminal-graphics.md).

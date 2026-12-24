@@ -1,0 +1,37 @@
+{
+  "format": "texted-publication",
+  "version": 1,
+  "text": "Літери й переплетення\n\nЇжак прокидається, коли ранкове світло торкається сторінки. У кожної літери є свій простір: штрихи зближуються, діакритика знаходить точне місце, а слова зберігають ритм.\n\nЄдність літери й орнаменту виникає в місцях перетину. Одна гілка проходить позаду штриха, інша виходить наперед. Листя росте там, де залишається вільний папір.\n\nҐанок дивиться на сад. Поряд лежить щоденник — сторінка за сторінкою, день за днем. Ми пишемо звичайний текст, а композиція надає йому книжкової форми.\n\nAVATAR · office · affine · flower · café · café · Їжак\n",
+  "settings": {
+    "typography": {
+      "kerning": true,
+      "ligatures": true,
+      "leading_percent": 160,
+      "paragraph_gap_percent": 35,
+      "indent_em": 1
+    },
+    "opening": "illuminated",
+    "closing_ornament": true,
+    "render_mode": "vector",
+    "version": 1,
+    "margin_mm": 22,
+    "font_points": 12,
+    "initial_lines": 3,
+    "initial_every_paragraph": true,
+    "initial_art": {
+      "pattern": "interlaced",
+      "palette": "forest",
+      "seed": 31,
+      "pixels": {
+        "version": 1,
+        "grid": "medium",
+        "detail": "automatic",
+        "dither": 25
+      }
+    },
+    "border": true,
+    "opening_divider": false,
+    "frame_style": "botanical",
+    "font": "spleen_8x16"
+  }
+}

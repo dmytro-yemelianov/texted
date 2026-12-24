@@ -38,8 +38,8 @@ impl Framebuffer {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Auto => "Auto (theme)",
-            Self::Native => "Native",
+            Self::Auto => "Авто (тема)",
+            Self::Native => "Рідна",
             Self::Vga => "VGA 640x480",
             Self::Ega => "EGA 640x350",
             Self::AtariSt => "ST 320x200",
@@ -57,10 +57,10 @@ impl Framebuffer {
                 Theme::ModernDark | Theme::ModernLight => None,
                 Theme::Vga => Self::Vga.resolve(theme),
                 Theme::Ega => Self::Ega.resolve(theme),
-                Theme::Atari => Self::AtariSt.resolve(theme),
+                Theme::Atari | Theme::AtariSt => Self::AtariSt.resolve(theme),
                 Theme::Commander => Self::DosText.resolve(theme),
                 Theme::C64 => Self::C64.resolve(theme),
-                Theme::ZxSpectrum => Self::ZxSpectrum.resolve(theme),
+                Theme::ZxSpectrum | Theme::ZxBlue => Self::ZxSpectrum.resolve(theme),
                 Theme::Amber | Theme::GreenCrt => Self::MonoText.resolve(theme),
                 Theme::MacSystem2 => Self::MacSystem2.resolve(theme),
                 Theme::GameBoy => Self::GameBoy.resolve(theme),
@@ -89,6 +89,10 @@ pub struct ScreenMapping {
     /// The theme's tube and background colour, which monochrome effects and matrix gaps use.
     pub phosphor: Phosphor,
     pub background: u32,
+    pub backdrop: crate::visuals::Background,
+    /// Source-normalized editor and excluded settings rectangles (x, y, width, height).
+    pub backdrop_rect: [f32; 4],
+    pub backdrop_exclusion: [f32; 4],
 }
 impl ScreenMapping {
     pub fn new(window: (u32, u32), resolution: Option<(u32, u32)>) -> Self {
@@ -103,6 +107,9 @@ impl ScreenMapping {
                 effect_pixel: 1.0,
                 phosphor: Phosphor::Color,
                 background: 0,
+                backdrop: Default::default(),
+                backdrop_rect: [0.; 4],
+                backdrop_exclusion: [0.; 4],
             };
         };
         // Fill one window dimension, preserving the source aspect to physical-pixel precision.
@@ -127,6 +134,9 @@ impl ScreenMapping {
             effect_pixel: 1.0,
             phosphor: Phosphor::Color,
             background: 0,
+            backdrop: Default::default(),
+            backdrop_rect: [0.; 4],
+            backdrop_exclusion: [0.; 4],
         }
     }
     /// Effects for the window backend; native and limited-resolution screens both get them.
@@ -143,7 +153,7 @@ impl ScreenMapping {
         self
     }
     fn bent(self) -> bool {
-        self.effects.curvature > 0.0
+        self.effects.curvature > 0.001
     }
     pub fn scale(self) -> (f32, f32) {
         (
@@ -171,41 +181,85 @@ impl ScreenMapping {
         ((x - dx as f32) / w as f32, (y - dy as f32) / h as f32)
     }
     pub fn to_source_clamped(self, (x, y): (f32, f32)) -> (f32, f32) {
-        let (sx, sy) = self.scale();
-        let (mut px, mut py) = (
-            (x - self.destination.0 as f32) / sx,
-            (y - self.destination.1 as f32) / sy,
-        );
+        let (mut u, mut v) = self.screen_fraction((x, y));
         if self.bent() {
-            let (u, v) = self
-                .effects
-                .bend(self.screen_fraction((x, y)), self.effect_time);
-            (px, py) = (u * self.source.0 as f32, v * self.source.1 as f32);
+            (u, v) = self.effects.bend((u, v), self.effect_time);
+        }
+        for offset in self.signal_offsets(v) {
+            u = (u + offset).clamp(0.0, 1.0);
         }
         (
-            px.clamp(0.0, self.source.0 as f32 - 0.001),
-            py.clamp(0.0, self.source.1 as f32 - 0.001),
+            (u * self.source.0 as f32).clamp(0.0, self.source.0 as f32 - 0.001),
+            (v * self.source.1 as f32).clamp(0.0, self.source.1 as f32 - 0.001),
+        )
+    }
+    fn signal_offsets(self, v: f32) -> [f32; 2] {
+        self.effects.signal_offsets(
+            v,
+            self.effect_time,
+            self.destination.3 as f32 / self.effect_pixel,
         )
     }
     pub fn to_window(self, (x, y): (f32, f32)) -> (f32, f32) {
-        let (sx, sy) = self.scale();
-        if self.bent() {
-            let (u, v) = self.effects.unbend(
-                (x / self.source.0 as f32, y / self.source.1 as f32),
-                self.effect_time,
-            );
-            let (dx, dy, w, h) = self.destination;
-            return (dx as f32 + u * w as f32, dy as f32 + v * h as f32);
+        let (mut u, mut v) = (x / self.source.0 as f32, y / self.source.1 as f32);
+        // At a clamped edge several screen points sample the same source point. Choose
+        // the boundary representative; interior points have an exact inverse.
+        for offset in self.signal_offsets(v).into_iter().rev() {
+            if offset != 0.0 {
+                u = (u - offset).clamp(0.0, 1.0);
+            }
         }
-        (
-            self.destination.0 as f32 + x * sx,
-            self.destination.1 as f32 + y * sy,
-        )
+        if self.bent() {
+            (u, v) = self.effects.unbend((u, v), self.effect_time);
+        }
+        let (dx, dy, w, h) = self.destination;
+        (dx as f32 + u * w as f32, dy as f32 + v * h as f32)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signal_displacement_round_trips_in_native_and_letterboxed_canvases() {
+        let mut shifted = [false; 2];
+        for resolution in [None, Some((640, 480)), Some((160, 144))] {
+            for time in [0.0, 1.0, 6.25, 12.5, 19.3, 599.0] {
+                for (jitter, antenna_hum, curvature) in
+                    [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 1.0)]
+                {
+                    let mapping = ScreenMapping::new((1024, 700), resolution).with_effects(
+                        VisualEffects {
+                            jitter,
+                            antenna_hum,
+                            curvature,
+                            ..VisualEffects::NEUTRAL
+                        },
+                        time,
+                        2.0,
+                    );
+                    for y in 1..20 {
+                        let point = (
+                            mapping.source.0 as f32 * 0.51,
+                            mapping.source.1 as f32 * (y as f32 + 0.25) / 21.0,
+                        );
+                        let screen = mapping.to_window(point);
+                        let back = mapping.to_source(screen).unwrap();
+                        assert!(
+                            (back.0 - point.0).abs() < 0.02 && (back.1 - point.1).abs() < 0.02,
+                            "{point:?} -> {screen:?} -> {back:?}"
+                        );
+                        for (seen, offset) in shifted
+                            .iter_mut()
+                            .zip(mapping.signal_offsets(point.1 / mapping.source.1 as f32))
+                        {
+                            *seen |= offset.abs() > 0.0001;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(shifted, [true, true]);
+    }
     #[test]
     fn retro_profiles_are_bounded_and_native_is_a_real_bypass() {
         for theme in Theme::ALL {

@@ -96,13 +96,13 @@ pub(crate) fn selection_label(
         SelectionMode::Stream => {
             let (a, b) = selection.offsets(snapshot);
             Some(format!(
-                "{} selected",
+                "Виділено: {}",
                 snapshot.content.byte_to_char(b) - snapshot.content.byte_to_char(a)
             ))
         }
         SelectionMode::Block => {
             let (a, b, c, d) = selection.block();
-            Some(format!("{} rows x {} cols", b - a + 1, d - c))
+            Some(format!("{} рядків × {} стовпців", b - a + 1, d - c))
         }
         SelectionMode::None => None,
     }
@@ -111,7 +111,7 @@ fn help_lines(text: &str, columns: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let last = lines.last_mut().unwrap();
-        if !last.is_empty() && last.len() + 1 + word.len() > columns {
+        if !last.is_empty() && last.chars().count() + 1 + word.chars().count() > columns {
             lines.push(word.into());
         } else {
             if !last.is_empty() {
@@ -150,22 +150,22 @@ impl PanelHelp {
         let next = if self.details && l.close.contains(x, y) {
             Some(Tip {
                 rect: l.close,
-                text: "Close document details (Esc)".into(),
+                text: "Закрити відомості про документ (Esc)".into(),
             })
         } else if self.details && l.wrap.contains(x, y) {
             Some(Tip {
                 rect: l.wrap,
-                text: "Toggle line wrapping".into(),
+                text: "Увімкнути або вимкнути перенесення рядків".into(),
             })
         } else if self.details && l.encoding.contains(x, y) {
             Some(Tip {
                 rect: l.encoding,
-                text: "Change the encoding the next save writes".into(),
+                text: "Змінити кодування для наступного збереження".into(),
             })
         } else if self.details && l.reread.contains(x, y) {
             Some(Tip {
                 rect: l.reread,
-                text: "Read the file again in another encoding".into(),
+                text: "Перечитати файл в іншому кодуванні".into(),
             })
         } else {
             command
@@ -249,19 +249,19 @@ impl PanelHelp {
             );
             let word = m
                 .words
-                .map_or_else(|| "Counting words...".into(), |n| format!("{n} words"));
+                .map_or_else(|| "Підрахунок слів…".into(), |n| format!("Слів: {n}"));
             let lines = [
-                "Document details".into(),
+                "Відомості про документ".into(),
                 format!(
-                    "{word} · {} chars{}",
+                    "{word} · Символів: {}{}",
                     m.snap.content.len_chars(),
                     selection_label(m.snap, m.selection)
                         .map_or(String::new(), |s| format!(" · {s}"))
                 ),
-                format!("Line {}  ·  Column {}", m.cur_line + 1, m.cur_col + 1),
-                format!("Text: {} bytes", m.snap.total_bytes),
+                format!("Рядок {} · Стовпець {}", m.cur_line + 1, m.cur_col + 1),
+                format!("Текст: {} байтів", m.snap.total_bytes),
                 format!(
-                    "Line endings: {}",
+                    "Кінці рядків: {}",
                     if m.ending == LineEnding::Crlf {
                         "Windows (CRLF)"
                     } else {
@@ -291,13 +291,13 @@ impl PanelHelp {
                 c.gutter_text,
             );
             let reread = m.reread.map_or_else(
-                || "Reread: save the file first".to_owned(),
-                |name| format!("Reread as {name} (click)"),
+                || "Спершу збережіть файл".to_owned(),
+                |name| format!("Перечитати як {name} (натисніть)"),
             );
             for (rect, text, color) in [
                 (
                     l.encoding,
-                    format!("Encoding: {} (change)", m.format),
+                    format!("Кодування: {} (змінити)", m.format),
                     c.status_accent,
                 ),
                 (
@@ -327,9 +327,9 @@ impl PanelHelp {
                 l.wrap.x + 2,
                 l.wrap.y + 3,
                 if m.word_wrap {
-                    "Wrap lines: On  (click to change)"
+                    "Перенесення: увімк. (змінити)"
                 } else {
-                    "Wrap lines: Off (click to change)"
+                    "Перенесення: вимк. (змінити)"
                 },
                 c.status_accent,
             );
@@ -381,15 +381,18 @@ mod tests {
     use super::*;
     #[test]
     fn help_wraps_for_small_framebuffers_without_losing_words() {
-        let text = "Document statistics and details (Cmd+Shift+I)";
+        let text = "Статистика документа й відомості про текст (Cmd+Shift+I)";
         let lines = help_lines(text, 28);
         assert_eq!(lines.join(" "), text);
-        assert!(lines.iter().all(|l| l.len() <= 28));
+        assert!(lines.iter().all(|l| l.chars().count() <= 28));
     }
     #[test]
     fn selection_count_is_unicode_characters_not_utf8_bytes() {
         let text = ropey::Rope::from_str("АїB");
         let snapshot = texted_buffer::BufferSnapshot {
+            paragraphs: Default::default(),
+            next_paragraph_id: 1,
+            character_ids: texted_buffer::character_ids::CharacterIds::new(text.len_chars()),
             total_bytes: text.len_bytes(),
             total_lines: text.len_lines(),
             content: text,
@@ -405,7 +408,7 @@ mod tests {
         };
         assert_eq!(
             selection_label(&snapshot, &selection).as_deref(),
-            Some("2 selected")
+            Some("Виділено: 2")
         );
     }
     #[test]

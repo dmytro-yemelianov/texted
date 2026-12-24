@@ -42,6 +42,16 @@ impl Published {
 pub enum Command {
     Edit(EditorCommand),
     Load(ropey::Rope),
+    LoadAnnotated {
+        content: ropey::Rope,
+        paragraphs: Vec<texted_buffer::paragraphs::ParagraphMark>,
+        handwriting: Option<texted_buffer::character_ids::SavedCharacterIds>,
+    },
+    ParagraphStyle {
+        context: EditContext,
+        at: usize,
+        style: Option<texted_buffer::paragraphs::ParagraphStyle>,
+    },
     BreakUndoGroup,
     Replace {
         query: String,
@@ -102,7 +112,11 @@ impl BufferClient {
         if admission.pending >= PENDING_LIMIT {
             return Err(SubmitError::Busy(command));
         }
-        let document = admission.document + u64::from(matches!(command, Command::Load(_)));
+        let document = admission.document
+            + u64::from(matches!(
+                command,
+                Command::Load(_) | Command::LoadAnnotated { .. }
+            ));
         let sequence = admission.next;
         match self.commands.try_send(Envelope {
             sequence,
@@ -306,14 +320,32 @@ impl Actor {
         }
     }
     fn accept(&mut self, e: Envelope) {
-        if let Command::Load(content) = e.command {
+        let command = match e.command {
+            Command::Load(content) => Command::LoadAnnotated {
+                content,
+                paragraphs: Vec::new(),
+                handwriting: None,
+            },
+            other => other,
+        };
+        if let Command::LoadAnnotated {
+            content,
+            paragraphs,
+            handwriting,
+        } = command
+        {
             if let Some(active) = &self.active {
                 active.cancel.store(true, Ordering::Release);
             }
             self.document = e.document;
             self.model.buffer.load_document(content);
+            if let Some(saved) = handwriting {
+                // Stale auxiliary data must never prevent loading the user's text.
+                let _ = self.model.buffer.restore_character_ids(&saved);
+            }
+            let result = self.model.buffer.restore_paragraphs(paragraphs);
             self.model.selection = SelectionState::default();
-            self.finish(e.sequence, Ok(()));
+            self.finish(e.sequence, result);
             return;
         }
         if e.document != self.document {
@@ -323,7 +355,7 @@ impl Actor {
             );
             return;
         }
-        match e.command {
+        match command {
             Command::Edit(command) if self.model.estimated_work(&command) >= BULK_THRESHOLD => {
                 self.start_work(e.sequence, Command::Edit(command))
             }
@@ -332,6 +364,14 @@ impl Actor {
                     self.model.apply(command)
                 }))
                 .unwrap_or_else(|_| Err("Editing command failed".into()));
+                self.finish(e.sequence, result);
+            }
+            Command::ParagraphStyle { context, at, style } => {
+                let result = if self.context() == context {
+                    self.model.buffer.set_paragraph_style(at, style)
+                } else {
+                    Err("Paragraph role skipped: document changed".into())
+                };
                 self.finish(e.sequence, result);
             }
             Command::BreakUndoGroup => {
@@ -374,7 +414,7 @@ impl Actor {
                 }
             }
 
-            Command::Load(_) => unreachable!(),
+            Command::Load(_) | Command::LoadAnnotated { .. } => unreachable!(),
         }
     }
     fn start_work(&mut self, sequence: u64, command: Command) {
@@ -437,8 +477,7 @@ impl Actor {
                         )
                         .map_err(|e| format!("Replacement failed: {e:?}"))?
                         {
-                            edited.buffer.load_document(plan.content);
-                            edited.buffer.set_cursor_offset(plan.cursor);
+                            edited.buffer.install_replacement(plan);
                             edited.selection.mode = crate::selection::SelectionMode::None;
                         }
                     }
@@ -467,9 +506,9 @@ impl Actor {
             Err("Operation skipped: document, cursor or selection changed".into())
         } else {
             done.result.and_then(|(snapshot, selection)| {
-                if snapshot
-                    .content
-                    .is_instance(&self.model.buffer.create_snapshot().content)
+                let live = self.model.buffer.create_snapshot();
+                if snapshot.content.is_instance(&live.content)
+                    && snapshot.paragraphs == live.paragraphs
                 {
                     self.model.buffer.set_cursor_offset(snapshot.cursor_offset);
                     self.model.selection = selection;
@@ -494,6 +533,131 @@ impl Actor {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn document_load_restores_handwriting_and_ignores_stale_metadata() {
+        let service = BufferService::new(|| {});
+        let mut original = texted_buffer::TextBuffer::from_string("мама".into());
+        original.insert(0, "Ї\n");
+        let snapshot = original.create_snapshot();
+        let saved = snapshot.character_ids.archive(&snapshot.content);
+        let loaded = wait(
+            &service.client,
+            submit(
+                &service.client,
+                Command::LoadAnnotated {
+                    content: snapshot.content.clone(),
+                    paragraphs: vec![],
+                    handwriting: Some(saved.clone()),
+                },
+            ),
+        );
+        assert_eq!(
+            loaded
+                .snapshot
+                .character_ids
+                .archive(&loaded.snapshot.content),
+            saved
+        );
+        let stale = wait(
+            &service.client,
+            submit(
+                &service.client,
+                Command::LoadAnnotated {
+                    content: ropey::Rope::from_str("інше"),
+                    paragraphs: vec![],
+                    handwriting: Some(saved),
+                },
+            ),
+        );
+        assert_eq!(stale.snapshot.content, "інше");
+        assert_eq!(stale.snapshot.character_ids.get(0), Some(0));
+    }
+    #[test]
+    fn annotated_load_and_queued_roles_survive_worker_replace_and_history() {
+        use texted_buffer::{
+            paragraphs::{ParagraphRole, ParagraphStyle},
+            TextBuffer,
+        };
+        let service = BufferService::new(|| {});
+        let client = &service.client;
+        let mut buffer = TextBuffer::from_string("кіт\n\nРозділ\n\nкіт".into());
+        let style = ParagraphStyle {
+            role: ParagraphRole::Section,
+            new_page: true,
+            seed: Some(31),
+        };
+        buffer.set_paragraph_style(5, Some(style)).unwrap();
+        let snapshot = buffer.create_snapshot();
+        let loaded = wait(
+            client,
+            submit(
+                client,
+                Command::LoadAnnotated {
+                    content: snapshot.content.clone(),
+                    paragraphs: snapshot.paragraphs.as_ref().clone(),
+                    handwriting: Some(snapshot.character_ids.archive(&snapshot.content)),
+                },
+            ),
+        );
+        assert_eq!(loaded.snapshot.paragraphs.len(), 1);
+        let context = loaded.context();
+        let changed = wait(
+            client,
+            submit(
+                client,
+                Command::ParagraphStyle {
+                    context,
+                    at: 5,
+                    style: Some(ParagraphStyle {
+                        seed: Some(97),
+                        ..style
+                    }),
+                },
+            ),
+        );
+        assert_eq!(changed.snapshot.paragraphs[0].style.seed, Some(97));
+        let replaced = wait(
+            client,
+            submit(
+                client,
+                Command::Replace {
+                    query: "кіт".into(),
+                    replacement: "їжачок".into(),
+                    all: true,
+                    options: Default::default(),
+                },
+            ),
+        );
+        assert_eq!(replaced.snapshot.paragraphs[0].range.start, 8);
+        assert_eq!(
+            replaced.snapshot.paragraphs[0].id,
+            changed.snapshot.paragraphs[0].id
+        );
+        let undone = wait(client, submit(client, Command::Edit(EditorCommand::Undo)));
+        assert_eq!(undone.snapshot.paragraphs, changed.snapshot.paragraphs);
+        assert_eq!(
+            undone.snapshot.content.to_string(),
+            changed.snapshot.content.to_string()
+        );
+        let unstyled = wait(client, submit(client, Command::Edit(EditorCommand::Undo)));
+        assert_eq!(unstyled.snapshot.paragraphs, loaded.snapshot.paragraphs);
+        let redone = wait(client, submit(client, Command::Edit(EditorCommand::Redo)));
+        assert_eq!(redone.snapshot.paragraphs, changed.snapshot.paragraphs);
+        let stale = submit(
+            client,
+            Command::ParagraphStyle {
+                context,
+                at: 5,
+                style: None,
+            },
+        );
+        let after = wait(client, stale);
+        assert_eq!(after.snapshot.paragraphs, redone.snapshot.paragraphs);
+        assert!(client
+            .drain()
+            .iter()
+            .any(|done| done.sequence == stale && done.result.is_err()));
+    }
     fn submit(client: &BufferClient, command: Command) -> u64 {
         client
             .submit(command)

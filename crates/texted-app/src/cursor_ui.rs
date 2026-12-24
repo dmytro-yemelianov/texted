@@ -199,6 +199,8 @@ fn masks() -> &'static [Layers] {
                 }
                 let glyph = |layer, coverage| {
                     Arc::new(CachedGlyph {
+                        pen: None,
+                        smooth: false,
                         key: GlyphKey(u64::MAX - 17, (index * 2 + layer) as u32),
                         width: w as u32,
                         height: h as u32,

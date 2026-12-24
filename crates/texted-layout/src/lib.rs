@@ -1,5 +1,9 @@
 //! Viewport-bounded layout and a single coordinate mapping for drawing and input.
 use texted_buffer::BufferSnapshot;
+pub mod initial;
+pub mod measured;
+use measured::TextMeasurer;
+pub mod page;
 pub mod search;
 /// Lines longer than this wrap at character cells, so deep scrolling stays O(1).
 pub const WORD_WRAP_LIMIT: usize = 64 * 1024;
@@ -11,6 +15,8 @@ pub struct WrapRows {
     starts: Option<Vec<usize>>,
     len: usize,
     columns: usize,
+    initial: Option<initial::Flow>,
+    content_rows: usize,
 }
 impl WrapRows {
     fn compute(chars: impl Iterator<Item = char>, len: usize, columns: usize) -> Self {
@@ -19,6 +25,8 @@ impl WrapRows {
                 starts: None,
                 len,
                 columns,
+                initial: None,
+                content_rows: 0,
             };
         }
         let mut starts = vec![0];
@@ -38,6 +46,8 @@ impl WrapRows {
             starts: Some(starts),
             len,
             columns,
+            initial: None,
+            content_rows: 0,
         }
     }
     pub fn count(&self) -> usize {
@@ -45,6 +55,9 @@ impl WrapRows {
             Some(starts) => starts.len(),
             None => self.len.div_ceil(self.columns).max(1),
         }
+    }
+    pub fn is_padding(&self, row: usize) -> bool {
+        self.content_rows > 0 && row >= self.content_rows
     }
     pub fn start(&self, row: usize) -> usize {
         match &self.starts {
@@ -63,7 +76,13 @@ impl WrapRows {
     /// The row showing `col`; a column on a soft break belongs to the row it starts.
     pub fn row_of(&self, col: usize) -> usize {
         match &self.starts {
-            Some(starts) => starts.partition_point(|&s| s <= col).saturating_sub(1),
+            Some(starts) => starts[..if self.content_rows > 0 {
+                self.content_rows
+            } else {
+                starts.len()
+            }]
+                .partition_point(|&s| s <= col)
+                .saturating_sub(1),
             None => (col / self.columns).min(self.count() - 1),
         }
     }
@@ -81,11 +100,17 @@ pub struct ViewportConfig {
     pub top_wrap_row: usize,
     /// First visible character column in no-wrap mode. Ignored when wrapping.
     pub left_col: usize,
+    /// Horizontal offset for proportional text, in pixels; cell text uses left_col.
+    pub left_px: f32,
     pub word_wrap: bool,
     pub show_line_numbers: bool,
     pub line_number_gutter_width_px: f32,
     /// Extra room before the text, in pixels (ShaderWallpaper's horizontal panel inset).
     pub text_inset_px: f32,
+    /// Virtual paper above the first visible row, in the same coordinate space as glyphs.
+    pub text_top_px: f32,
+    /// Drop caps share source coordinates with ordinary text. Disabled by default.
+    pub initials: initial::Settings,
 }
 impl Default for ViewportConfig {
     fn default() -> Self {
@@ -97,10 +122,13 @@ impl Default for ViewportConfig {
             top_line: 0,
             top_wrap_row: 0,
             left_col: 0,
+            left_px: 0.0,
             word_wrap: false,
             show_line_numbers: true,
             line_number_gutter_width_px: 50.0,
             text_inset_px: 0.0,
+            text_top_px: 0.0,
+            initials: Default::default(),
         }
     }
 }
@@ -120,12 +148,64 @@ impl ViewportConfig {
     }
     /// Row breaks for `line`; without wrapping the whole line is one row.
     pub fn wrap_rows(&self, snapshot: &BufferSnapshot, line: usize) -> WrapRows {
+        self.wrap_rows_with(snapshot, line, None)
+    }
+    pub fn wrap_rows_with(
+        &self,
+        snapshot: &BufferSnapshot,
+        line: usize,
+        metrics: Option<&dyn TextMeasurer>,
+    ) -> WrapRows {
         let columns = if self.word_wrap {
             self.columns()
         } else {
             usize::MAX
         };
         let text = snapshot.line(line);
+        if self.word_wrap {
+            if let Some(flow) = initial::Flow::for_line(snapshot, line, self, metrics) {
+                return flow.wrap(&text.to_string(), self, metrics);
+            }
+            if let Some(metrics) = metrics {
+                let len = text.len_chars();
+                let width = (self.width_px - self.text_x() - 8.0).max(1.0);
+                if len > WORD_WRAP_LIMIT {
+                    return WrapRows::compute(
+                        text.chars(),
+                        len,
+                        (width / metrics.maximum_advance()).floor().max(1.0) as usize,
+                    );
+                }
+                let text = text.to_string();
+                let measured = metrics.measure(&text);
+                let mut starts = vec![0];
+                let mut start = 0;
+                let mut previous = 0;
+                let mut space = None;
+                for (i, ch) in text.chars().enumerate() {
+                    let end = i + 1;
+                    if !measured.breaks[end] {
+                        continue;
+                    }
+                    if measured.carets[end] - measured.carets[start] > width && previous > start {
+                        start = space.filter(|&s| s > start).unwrap_or(previous);
+                        starts.push(start);
+                        space = None;
+                    }
+                    if ch.is_whitespace() {
+                        space = Some(end);
+                    }
+                    previous = end;
+                }
+                return WrapRows {
+                    starts: Some(starts),
+                    len,
+                    columns,
+                    initial: None,
+                    content_rows: 0,
+                };
+            }
+        }
         WrapRows::compute(text.chars(), text.len_chars(), columns)
     }
     pub fn rows_for_line(&self, snapshot: &BufferSnapshot, line: usize) -> usize {
@@ -136,13 +216,33 @@ impl ViewportConfig {
         }
     }
     pub fn scroll_rows(&mut self, snapshot: &BufferSnapshot, delta: i32) {
+        self.scroll_rows_counted(snapshot, delta);
+    }
+    /// Return the distance actually moved, excluding attempts past either end.
+    pub fn scroll_rows_counted(&mut self, snapshot: &BufferSnapshot, delta: i32) -> usize {
+        self.scroll_rows_counted_with(snapshot, delta, None)
+    }
+    pub fn scroll_rows_counted_with(
+        &mut self,
+        snapshot: &BufferSnapshot,
+        delta: i32,
+        metrics: Option<&dyn TextMeasurer>,
+    ) -> usize {
+        let mut moved = 0;
         self.top_line = self.top_line.min(snapshot.total_lines - 1);
-        self.top_wrap_row = self
-            .top_wrap_row
-            .min(self.rows_for_line(snapshot, self.top_line) - 1);
+        self.top_wrap_row = self.top_wrap_row.min(
+            self.wrap_rows_with(snapshot, self.top_line, metrics)
+                .count()
+                - 1,
+        );
         for _ in 0..delta.unsigned_abs() {
+            let before = (self.top_line, self.top_wrap_row);
             if delta > 0 {
-                if self.top_wrap_row + 1 < self.rows_for_line(snapshot, self.top_line) {
+                if self.top_wrap_row + 1
+                    < self
+                        .wrap_rows_with(snapshot, self.top_line, metrics)
+                        .count()
+                {
                     self.top_wrap_row += 1;
                 } else if self.top_line + 1 < snapshot.total_lines {
                     self.top_line += 1;
@@ -152,9 +252,17 @@ impl ViewportConfig {
                 self.top_wrap_row -= 1;
             } else if self.top_line > 0 {
                 self.top_line -= 1;
-                self.top_wrap_row = self.rows_for_line(snapshot, self.top_line) - 1;
+                self.top_wrap_row = self
+                    .wrap_rows_with(snapshot, self.top_line, metrics)
+                    .count()
+                    - 1;
             }
+            if before == (self.top_line, self.top_wrap_row) {
+                break;
+            }
+            moved += 1;
         }
+        moved
     }
 }
 #[derive(Clone, Debug)]
@@ -167,6 +275,54 @@ pub struct VisibleLine {
     pub end_col: usize,
     pub text: String,
     pub y_px: f32,
+    /// Local x positions relative to text_x, including the end caret. None for cells.
+    pub carets: Option<std::sync::Arc<[f32]>>,
+    pub initial: Option<initial::Visible>,
+}
+impl VisibleLine {
+    /// Scalar column at which ordinary body painting starts on this row.
+    pub fn body_start(&self) -> usize {
+        self.initial
+            .filter(|_| self.start_col == 0)
+            .map_or(self.start_col, |i| i.col + 1)
+    }
+    pub fn x_for_col(&self, config: &ViewportConfig, col: usize) -> f32 {
+        let relative = col.saturating_sub(self.start_col);
+        config.text_x()
+            + self
+                .carets
+                .as_ref()
+                .map_or(relative as f32 * config.char_width_px, |xs| {
+                    xs.get(relative).copied().unwrap_or_else(|| {
+                        xs.last().copied().unwrap_or(0.0)
+                            + relative.saturating_sub(xs.len().saturating_sub(1)) as f32
+                                * config.char_width_px
+                    })
+                })
+    }
+    pub fn col_at(&self, config: &ViewportConfig, x: f32) -> usize {
+        let col = if let Some(xs) = &self.carets {
+            let x = x - config.text_x();
+            let right = xs.partition_point(|&p| p < x);
+            if right == 0 {
+                0
+            } else if right == xs.len() {
+                xs.len() - 1
+            } else if x - xs[right - 1] < xs[right] - x {
+                right - 1
+            } else {
+                right
+            }
+        } else {
+            ((x - config.text_x()).max(0.0) / config.char_width_px).round() as usize
+        };
+        let col = self.start_col + col;
+        if self.continues {
+            col.min(self.end_col.saturating_sub(1).max(self.start_col))
+        } else {
+            col
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -195,6 +351,15 @@ pub struct HighlightPlan {
     pub row_visits: usize,
 }
 impl ViewportLayout {
+    pub fn initial_highlight(&self, line: usize, from: usize, to: usize) -> Option<Rect> {
+        self.visible_lines
+            .iter()
+            .filter(|r| r.line_index == line)
+            .find_map(|r| r.initial)
+            .filter(|cap| from <= cap.col && to > cap.col)
+            .map(|cap| cap.rect)
+    }
+
     /// Clips sorted, non-overlapping matches against visible byte windows.
     /// The slice may be a bounded viewport page; a full-document index is not required.
     pub fn search_highlights(
@@ -208,6 +373,23 @@ impl ViewportLayout {
         let mut plan = HighlightPlan::default();
         if revision != snapshot.revision {
             return plan;
+        }
+        let mut previous_cap = None;
+        for row in &self.visible_lines {
+            if previous_cap == Some(row.line_index) {
+                continue;
+            }
+            if let Some(cap) = row.initial {
+                previous_cap = Some(row.line_index);
+                let at = snapshot.line_col_to_offset(row.line_index, cap.col);
+                let first = matches.partition_point(|&(_, end)| end <= at);
+                if let Some(&(a, b)) = matches.get(first).filter(|&&(a, b)| a <= at && b > at) {
+                    plan.highlights.push(MatchHighlight {
+                        rect: cap.rect,
+                        active: active == Some((a, b)),
+                    });
+                }
+            }
         }
         let rows: Vec<_> = self
             .visible_lines
@@ -271,19 +453,27 @@ impl ViewportLayout {
         plan
     }
     pub fn screen_to_line_col(&self, config: &ViewportConfig, x: f32, y: f32) -> (usize, usize) {
-        let row = (y.max(0.0) / config.line_height_px).floor() as usize;
+        for line in &self.visible_lines {
+            if let Some(cap) = line.initial {
+                if x >= cap.rect.x
+                    && x < cap.rect.x + cap.rect.width
+                    && y >= cap.rect.y
+                    && y < cap.rect.y + cap.rect.height
+                {
+                    return (
+                        line.line_index,
+                        cap.col + usize::from(x > cap.rect.x + cap.rect.width * 0.65),
+                    );
+                }
+            }
+        }
+        let row = ((y - config.text_top_px).max(0.0) / config.line_height_px).floor() as usize;
         if let Some(line) = self
             .visible_lines
             .get(row)
             .or_else(|| self.visible_lines.last())
         {
-            let col = ((x - config.text_x()).max(0.0) / config.char_width_px).round() as usize;
-            let mut col = line.start_col + col;
-            if line.continues {
-                // The break column is drawn on the next row, so stay before it.
-                col = col.min(line.end_col.saturating_sub(1).max(line.start_col));
-            }
-            (line.line_index, col)
+            (line.line_index, line.col_at(config, x))
         } else {
             (config.top_line, 0)
         }
@@ -296,7 +486,7 @@ impl ViewportLayout {
         to: usize,
     ) -> Option<Rect> {
         let a = from.max(row.start_col);
-        let limit = if config.word_wrap {
+        let limit = if config.word_wrap || row.carets.is_some() {
             row.end_col
         } else {
             row.start_col + config.columns()
@@ -305,10 +495,15 @@ impl ViewportLayout {
         if b <= a {
             return None;
         }
+        let left = row.x_for_col(config, a).max(config.text_x());
+        let right = row.x_for_col(config, b).min(config.width_px - 8.0);
+        if right <= left {
+            return None;
+        }
         Some(Rect {
-            x: config.text_x() + (a - row.start_col) as f32 * config.char_width_px,
+            x: left,
             y: row.y_px,
-            width: (b - a) as f32 * config.char_width_px,
+            width: right - left,
             height: config.line_height_px,
         })
     }
@@ -320,40 +515,109 @@ impl LayoutEngine {
         config: &ViewportConfig,
         selection: Option<(usize, usize)>,
     ) -> ViewportLayout {
-        let capacity = (config.height_px / config.line_height_px).floor().max(0.0) as usize;
+        Self::compute_layout_with(snapshot, config, selection, None)
+    }
+    pub fn compute_layout_with(
+        snapshot: &BufferSnapshot,
+        config: &ViewportConfig,
+        selection: Option<(usize, usize)>,
+        metrics: Option<&dyn TextMeasurer>,
+    ) -> ViewportLayout {
+        let available = (config.height_px - config.text_top_px).max(0.0);
+        let capacity = ((available / config.line_height_px).floor().max(0.0) as usize)
+            .max(usize::from(available > 0.0));
         let columns = config.columns();
         let mut visible_lines = Vec::with_capacity(capacity);
         let mut line = config.top_line.min(snapshot.total_lines - 1);
-        let mut rows = config.wrap_rows(snapshot, line);
+        let mut rows = config.wrap_rows_with(snapshot, line, metrics);
         let mut wrap = config.top_wrap_row.min(rows.count() - 1);
         while line < snapshot.total_lines && visible_lines.len() < capacity {
             let text = snapshot.line(line);
             let len = text.len_chars();
+            let mut offset = 0.0;
             let (start, end) = if config.word_wrap {
                 (rows.start(wrap), rows.end(wrap))
+            } else if let Some(metrics) = metrics {
+                if len <= WORD_WRAP_LIMIT {
+                    let measured = metrics.measure(&text.to_string());
+                    let mut start = measured
+                        .carets
+                        .partition_point(|&x| x <= config.left_px)
+                        .saturating_sub(1)
+                        .min(len);
+                    while start > 0 && !measured.breaks[start] {
+                        start -= 1;
+                    }
+                    let mut end = measured
+                        .carets
+                        .partition_point(|&x| {
+                            x < config.left_px + (config.width_px - config.text_x()).max(1.0)
+                        })
+                        .min(len);
+                    while end < len && !measured.breaks[end] {
+                        end += 1;
+                    }
+                    offset = measured.carets[start] - config.left_px;
+                    (start, end)
+                } else {
+                    let cell = metrics.maximum_advance();
+                    let start = (config.left_px / cell).floor() as usize;
+                    offset = start as f32 * cell - config.left_px;
+                    (
+                        start.min(len),
+                        (start + (config.width_px / cell).ceil() as usize + 1).min(len),
+                    )
+                }
             } else {
                 (
                     config.left_col,
                     config.left_col.saturating_add(columns).min(len),
                 )
             };
-            let continues = wrap + 1 < rows.count();
+            let has_next = wrap + 1 < rows.count();
+            let continues = wrap + 1
+                < if rows.content_rows > 0 {
+                    rows.content_rows
+                } else {
+                    rows.count()
+                };
+            let text = text.slice(start.min(len)..end).to_string();
+            let initial = rows.initial.filter(|flow| wrap < flow.rows).map(|flow| {
+                flow.visible(
+                    config,
+                    config.text_top_px + visible_lines.len() as f32 * config.line_height_px
+                        - wrap as f32 * config.line_height_px,
+                )
+            });
+            let carets = if let Some(flow) = rows.initial {
+                Some(flow.carets(&text, wrap, config, metrics).into())
+            } else {
+                metrics.map(|m| {
+                    m.measure(&text)
+                        .carets
+                        .iter()
+                        .map(|x| x + offset)
+                        .collect::<std::sync::Arc<[f32]>>()
+                })
+            };
             visible_lines.push(VisibleLine {
                 line_index: line,
                 is_continuation: wrap > 0,
                 continues,
                 start_col: start,
                 end_col: end,
-                text: text.slice(start.min(len)..end).to_string(),
-                y_px: visible_lines.len() as f32 * config.line_height_px,
+                text,
+                carets,
+                initial,
+                y_px: config.text_top_px + visible_lines.len() as f32 * config.line_height_px,
             });
-            if continues {
+            if has_next {
                 wrap += 1;
             } else {
                 line += 1;
                 wrap = 0;
                 if line < snapshot.total_lines {
-                    rows = config.wrap_rows(snapshot, line);
+                    rows = config.wrap_rows_with(snapshot, line, metrics);
                 }
             }
         }
@@ -376,15 +640,26 @@ impl LayoutEngine {
                 && cursor_col <= row.end_col
                 && (!config.word_wrap || cursor_col < row.end_col || !row.continues)
             {
-                result.caret_rect.x =
-                    config.text_x() + (cursor_col - row.start_col) as f32 * config.char_width_px;
+                result.caret_rect.x = row.x_for_col(config, cursor_col);
                 result.caret_rect.y = row.y_px;
                 break;
+            }
+        }
+        for row in &result.visible_lines {
+            if let Some(cap) = row.initial {
+                if cursor_line == row.line_index && cursor_col == cap.col {
+                    result.caret_rect = Rect {
+                        width: 2.0,
+                        ..cap.rect
+                    };
+                    break;
+                }
             }
         }
         if let Some((a, b)) = selection {
             let (sl, sc) = snapshot.offset_to_line_col(a.min(b));
             let (el, ec) = snapshot.offset_to_line_col(a.max(b));
+            let mut previous_initial = None;
             for row in &result.visible_lines {
                 if row.line_index >= sl && row.line_index <= el {
                     let from = if row.line_index == sl { sc } else { 0 };
@@ -393,6 +668,12 @@ impl LayoutEngine {
                     } else {
                         snapshot.line(row.line_index).len_chars()
                     };
+                    if row.initial.is_some() && previous_initial != Some(row.line_index) {
+                        previous_initial = Some(row.line_index);
+                        if let Some(rect) = result.initial_highlight(row.line_index, from, to) {
+                            result.selection_rects.push(rect);
+                        }
+                    }
                     if let Some(rect) = result.highlight(config, row, from, to) {
                         result.selection_rects.push(rect);
                     }

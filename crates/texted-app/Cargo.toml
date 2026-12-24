@@ -16,6 +16,14 @@ path = "src/bin/texted-tui.rs"
 name = "bench"
 path = "src/bin/bench.rs"
 
+[[bin]]
+name = "suviy"
+path = "src/bin/suviy.rs"
+
+[[bin]]
+name = "suviy-tui"
+path = "src/bin/suviy-tui.rs"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -35,7 +43,14 @@ unicode-width = "0.2"
 base64 = "0.22"
 flate2 = "1"
 libc = "0.2"
+pdf-writer = "0.15.0"
+ttf-parser = "0.25"
+rustybuzz = "0.20.1"
+unicode-script = "0.5.9"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.17.2", default-features = false }
+dispatch2 = "0.3"
 objc2 = "0.6"
+objc2-foundation = {version="0.3.2",default-features=false,features=["std","NSString","NSURL","NSGeometry","objc2-core-foundation"]}

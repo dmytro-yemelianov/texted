@@ -1,0 +1,71 @@
+{
+  "format": "texted-publication",
+  "version": 1,
+  "text": "Ранок у саду\n\nЇжак прокинувся під старою яблунею. Світло торкнулося листя, і кожна крапля роси стала маленькою сторінкою. Рядки ще не мали голосу, але вже знаходили свій ритм.\n\nТиша між словами тримає оповідь разом. Вона залишає місце для думки й дозволяє орнаменту вирости там, де закінчується речення.\n\nПолудень над рікою\n\nЄ стежка, що веде до води. Вона огинає верби, зникає у високій траві й повертається до берега. Так само розгортається розділ: має початок, рух і спокійне завершення.\n\nНа полях залишаються гілки та листя. Їхня форма змінюється, проте кожна належить цьому саду, цій сторінці, цій розповіді.\n\nВечір біля вікна\n\nҐанок дивиться на захід. Останнє світло затримується на папері, підкреслює заголовок і губиться між літерами. Книга зберігає його довше, ніж триває день.\n\nМи завершуємо сторінку невеликим знаком. Далі буде новий аркуш, інший ранок і новий простір для слів.\n",
+  "settings": {
+    "opening": "body",
+    "closing_ornament": true,
+    "render_mode": "vector",
+    "version": 1,
+    "margin_mm": 22,
+    "font_points": 12,
+    "initial_lines": 3,
+    "initial_every_paragraph": false,
+    "initial_art": {
+      "pattern": "manuscript",
+      "palette": "forest",
+      "seed": 17,
+      "pixels": {
+        "version": 1,
+        "grid": "medium",
+        "detail": "automatic",
+        "dither": 25
+      }
+    },
+    "border": true,
+    "opening_divider": false,
+    "frame_style": "botanical",
+    "font": "spleen_8x16"
+  },
+  "paragraphs": [
+    {
+      "id": 1,
+      "range": {
+        "start": 0,
+        "end": 12
+      },
+      "style": {
+        "role": "section",
+        "new_page": true,
+        "seed": 7
+      },
+      "fingerprint": "76e23ea301bcf940"
+    },
+    {
+      "id": 2,
+      "range": {
+        "start": 305,
+        "end": 323
+      },
+      "style": {
+        "role": "section",
+        "new_page": true,
+        "seed": 31
+      },
+      "fingerprint": "0a77e383e0816dea"
+    },
+    {
+      "id": 3,
+      "range": {
+        "start": 615,
+        "end": 631
+      },
+      "style": {
+        "role": "section",
+        "new_page": true,
+        "seed": 97
+      },
+      "fingerprint": "a3e4dd3402341269"
+    }
+  ]
+}

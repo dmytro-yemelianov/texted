@@ -79,24 +79,27 @@ pub(crate) struct Popup {
     first: usize,
 }
 const ITEMS: &[(crate::menus::MenuCommand, &str)] = &[
-    (crate::menus::MenuCommand::Undo, "Undo"),
-    (crate::menus::MenuCommand::Redo, "Redo"),
-    (crate::menus::MenuCommand::Cut, "Cut"),
-    (crate::menus::MenuCommand::Copy, "Copy"),
-    (crate::menus::MenuCommand::Paste, "Paste"),
-    (crate::menus::MenuCommand::Delete, "Delete selection"),
-    (crate::menus::MenuCommand::SelectAll, "Select all"),
-    (crate::menus::MenuCommand::Block, "Column selection"),
-    (crate::menus::MenuCommand::DuplicateLines, "Duplicate line"),
+    (crate::menus::MenuCommand::Undo, "Скасувати"),
+    (crate::menus::MenuCommand::Redo, "Повторити"),
+    (crate::menus::MenuCommand::Cut, "Вирізати"),
+    (crate::menus::MenuCommand::Copy, "Копіювати"),
+    (crate::menus::MenuCommand::Paste, "Вставити"),
+    (crate::menus::MenuCommand::Delete, "Видалити виділене"),
+    (crate::menus::MenuCommand::SelectAll, "Виділити все"),
+    (crate::menus::MenuCommand::Block, "Прямокутне виділення"),
+    (crate::menus::MenuCommand::DuplicateLines, "Дублювати рядок"),
     (
         crate::menus::MenuCommand::TrimTrailingSpaces,
-        "Trim trailing spaces",
+        "Прибрати кінцеві пробіли",
     ),
-    (crate::menus::MenuCommand::GoToLine, "Go to line..."),
-    (crate::menus::MenuCommand::Find, "Find..."),
-    (crate::menus::MenuCommand::Replace, "Replace..."),
-    (crate::menus::MenuCommand::Style, "Appearance..."),
-    (crate::menus::MenuCommand::DocumentInfo, "Document details"),
+    (crate::menus::MenuCommand::GoToLine, "Перейти до рядка…"),
+    (crate::menus::MenuCommand::Find, "Знайти…"),
+    (crate::menus::MenuCommand::Replace, "Замінити…"),
+    (crate::menus::MenuCommand::Style, "Оформлення…"),
+    (
+        crate::menus::MenuCommand::DocumentInfo,
+        "Відомості про документ",
+    ),
 ];
 impl Popup {
     pub fn new(at: (f32, f32), state: crate::menus::MenuState) -> Self {
@@ -116,7 +119,16 @@ impl Popup {
     ) -> (crate::appearance_ui::Rect, usize, usize) {
         let ch = if compact { 8 } else { 16 };
         let visible = (size.1 / ch).saturating_sub(2).clamp(1, ITEMS.len());
-        let w = 184.min(size.0);
+        let longest = ITEMS
+            .iter()
+            .map(|(_, label)| label.chars().count())
+            .max()
+            .unwrap_or(0);
+        let cell = if compact { 8 } else { 9 };
+        let w = (longest * cell + 16)
+            .div_ceil(8)
+            .saturating_mul(8)
+            .min(size.0);
         let h = ((visible + 2) * ch).min(size.1);
         (
             crate::appearance_ui::Rect {
@@ -243,6 +255,18 @@ impl Popup {
 mod tests {
     use super::*;
     use texted_app::{buffer_service::BufferService, selection::SelectionState};
+    #[test]
+    fn localized_menu_fits_labels_and_stays_inside_the_window() {
+        let popup = Popup::new((790.0, 470.0), Default::default());
+        for compact in [false, true] {
+            let (r, _, _) = popup.layout((800, 480), compact);
+            let cell = if compact { 8 } else { 9 };
+            assert!(ITEMS
+                .iter()
+                .all(|(_, s)| s.chars().count() * cell + 16 <= r.w));
+            assert!(r.x + r.w <= 800 && r.y + r.h <= 480);
+        }
+    }
     #[test]
     fn popup_waits_for_selection_and_caret_commands_and_rejects_newer_input() {
         use std::{sync::mpsc, time::Duration};

@@ -19,9 +19,13 @@ pub enum Theme {
     /// ShaderWallpaper's Mac System 2.0 and Game Boy machines.
     MacSystem2,
     GameBoy,
+    /// ShaderWallpaper's ZX Spectrum and Atari ST machines; Pixel SSH's own ZX Spectrum and
+    /// Atari palettes are above.
+    ZxBlue,
+    AtariSt,
 }
 impl Theme {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::ModernDark,
         Self::ModernLight,
         Self::Vga,
@@ -34,21 +38,25 @@ impl Theme {
         Self::GreenCrt,
         Self::MacSystem2,
         Self::GameBoy,
+        Self::ZxBlue,
+        Self::AtariSt,
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::ModernDark => "Modern Dark",
-            Self::ModernLight => "Modern Light",
+            Self::ModernDark => "Сучасна темна",
+            Self::ModernLight => "Сучасна світла",
             Self::Vga => "VGA",
             Self::Ega => "EGA",
             Self::Atari => "Atari",
             Self::Commander => "Commander",
             Self::C64 => "C64",
             Self::ZxSpectrum => "ZX Spectrum",
-            Self::Amber => "Amber",
-            Self::GreenCrt => "Green CRT",
+            Self::Amber => "Бурштин",
+            Self::GreenCrt => "Зелений ЕПТ",
             Self::MacSystem2 => "Mac System 2.0",
             Self::GameBoy => "Game Boy",
+            Self::ZxBlue => "ZX Blue",
+            Self::AtariSt => "Atari ST",
         }
     }
     pub fn step(self, delta: i32) -> Self {
@@ -93,6 +101,14 @@ impl Theme {
             ),
             Self::GameBoy => (
                 0x9cad75, 0x2e3d1f, 0x8e9f68, 0x47592e, 0x1a2412, 0x7d8e57, 0xb5c48f, 0x6e7f4a,
+            ),
+            // The panel is 6% toward white, the selection 30% toward the regions colour, and
+            // search matches 35% and 60% toward details.
+            Self::ZxBlue => (
+                0x050a6b, 0x2eff75, 0x141974, 0xfadb33, 0xff5cdb, 0x0d4e94, 0x5b5357, 0x988749,
+            ),
+            Self::AtariSt => (
+                0x171a1f, 0xd6e6eb, 0x25282c, 0xfab857, 0x87ff9e, 0x29545c, 0x665133, 0x9f7941,
             ),
             Self::ModernDark => unreachable!(),
         };
@@ -238,9 +254,8 @@ impl FontFamily {
             Self::Vga => "IBM VGA 8x16",
             Self::SpleenSmall => "Spleen 6x12",
             Self::Spleen => "Spleen 8x16",
-            Self::Local(index) => {
-                crate::font_library::get(index).map_or("Unavailable font", |f| f.name.as_str())
-            }
+            Self::Local(index) => crate::font_library::get(index)
+                .map_or("Шрифт недоступний", |f| f.name.as_str()),
         }
     }
     pub fn maximum_size(self) -> u16 {
@@ -371,23 +386,79 @@ impl MouseCursor {
     ];
     pub fn name(self) -> &'static str {
         match self {
-            Self::System => "System",
-            Self::Pixel => "Pixel",
-            Self::LargePixel => "Large pixel",
-            Self::SmallPixel => "Small pixel",
-            Self::DarkPixel => "Dark pixel",
-            Self::AmberPixel => "Amber pixel",
-            Self::GreenPixel => "Green pixel",
-            Self::CyanPixel => "Cyan pixel",
-            Self::Classic => "Classic arrow",
-            Self::Crosshair => "Crosshair",
-            Self::Ring => "Ring",
+            Self::System => "Системний",
+            Self::Pixel => "Піксельний",
+            Self::LargePixel => "Великий піксельний",
+            Self::SmallPixel => "Малий піксельний",
+            Self::DarkPixel => "Темний піксельний",
+            Self::AmberPixel => "Бурштиновий піксельний",
+            Self::GreenPixel => "Зелений піксельний",
+            Self::CyanPixel => "Блакитний піксельний",
+            Self::Classic => "Класична стрілка",
+            Self::Crosshair => "Перехрестя",
+            Self::Ring => "Кільце",
         }
     }
 }
+/// Editor-only drop-cap layout and artwork. Page recipes are stored per document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EditorInitialSettings {
+    /// Brief native pen reveal when the initial is typed or revisited.
+    pub pen: bool,
+    pub lines: u8,
+    pub every_paragraph: bool,
+    pub art: crate::publication::InitialArt,
+}
+impl Default for EditorInitialSettings {
+    fn default() -> Self {
+        Self {
+            pen: true,
+            lines: 3,
+            every_paragraph: true,
+            art: crate::publication::InitialArt {
+                pattern: crate::publication::InitialPattern::Interlaced,
+                palette: crate::publication::InitialPalette::Wine,
+                seed: 17,
+                pixels: crate::publication::PixelSettings {
+                    grid: crate::publication::PixelGrid::Fine,
+                    detail: crate::publication::PixelDetail::Rich,
+                    ..Default::default()
+                },
+            },
+        }
+    }
+}
+impl EditorInitialSettings {
+    pub fn layout(self, enabled: bool, em_px: f32) -> texted_layout::initial::Settings {
+        texted_layout::initial::Settings {
+            lines: if enabled { self.lines.clamp(2, 4) } else { 0 },
+            every_paragraph: self.every_paragraph,
+            em_px,
+            supports: Some(crate::publication_vector::supports),
+            opening_line: None,
+        }
+    }
+    fn normalize(&mut self) -> Result<(), String> {
+        self.lines = self.lines.clamp(2, 4);
+        self.art.pixels.dither = self.art.pixels.dither.min(100);
+        if self.art.pixels.version != 1 {
+            return Err("Unsupported editor initial pixel renderer version".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
+    pub editor_render: EditorRender,
+    pub vector_typography: VectorTypography,
+    /// Show independently configured drop caps while editing.
+    pub editor_initials: bool,
+    pub editor_initial_style: EditorInitialSettings,
+    pub typewriter: bool,
+    pub writing_columns: u16,
     pub version: u32,
     pub theme: Theme,
     pub mouse_cursor: MouseCursor,
@@ -409,6 +480,12 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             version: 1,
+            editor_render: EditorRender::Pixel,
+            vector_typography: VectorTypography::default(),
+            editor_initials: false,
+            editor_initial_style: Default::default(),
+            typewriter: false,
+            writing_columns: 76,
             theme: Theme::default(),
             mouse_cursor: MouseCursor::System,
             typography: Typography::default(),
@@ -427,6 +504,23 @@ impl Default for Appearance {
     }
 }
 impl Appearance {
+    pub fn text_scale(&self) -> u16 {
+        if self.vector_editor() {
+            self.vector_typography.zoom_percent
+        } else {
+            self.editor_typography().scale_percent()
+        }
+    }
+    pub fn text_spacing(&self) -> u16 {
+        if self.vector_editor() {
+            self.vector_typography.line_spacing
+        } else {
+            self.editor_typography().line_spacing
+        }
+    }
+    pub fn vector_editor(&self) -> bool {
+        self.editor_render == EditorRender::Vector
+    }
     /// The Visuals page settings, including what an older `crt` key meant.
     pub fn visuals(&self) -> crate::visuals::Visuals {
         self.visuals
@@ -456,6 +550,9 @@ impl Appearance {
     }
 
     pub fn normalize(&mut self) -> Result<(), String> {
+        self.editor_initial_style.normalize()?;
+        self.vector_typography.normalize();
+        self.writing_columns = self.writing_columns.clamp(32, 120);
         if self.version != 1 {
             return Err(format!("Unsupported appearance version {}", self.version));
         }
@@ -482,9 +579,106 @@ impl Appearance {
         Ok(palette)
     }
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorRender {
+    #[default]
+    Pixel,
+    Vector,
+}
+impl EditorRender {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pixel => "Піксельний",
+            Self::Vector => "Векторний",
+        }
+    }
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Pixel => Self::Vector,
+            Self::Vector => Self::Pixel,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorFontFamily {
+    #[default]
+    CormorantGaramond,
+    Caveat,
+    Cursive,
+}
+impl VectorFontFamily {
+    pub const ALL: [Self; 3] = [Self::CormorantGaramond, Self::Caveat, Self::Cursive];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CormorantGaramond => "Cormorant Garamond",
+            Self::Caveat => "Caveat",
+            Self::Cursive => "Почерк — прототип",
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VectorTypography {
+    pub family: VectorFontFamily,
+    pub size_px: u16,
+    pub zoom_percent: u16,
+    pub line_spacing: u16,
+    pub kerning: bool,
+    pub ligatures: bool,
+}
+impl Default for VectorTypography {
+    fn default() -> Self {
+        Self {
+            family: VectorFontFamily::default(),
+            size_px: 32,
+            zoom_percent: 100,
+            line_spacing: 150,
+            kerning: true,
+            ligatures: true,
+        }
+    }
+}
+impl VectorTypography {
+    pub fn normalize(&mut self) {
+        self.size_px = self.size_px.clamp(12, 96);
+        self.zoom_percent = self.zoom_percent.clamp(10, 800);
+        self.line_spacing = self.line_spacing.clamp(100, 180);
+    }
+    pub fn pixels(self) -> f32 {
+        f32::from(self.size_px) * f32::from(self.zoom_percent) / 100.0
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_initial_preferences_migrate_roundtrip_and_normalize_independently() {
+        let mut settings: Appearance = serde_json::from_str(r#"{"editor_initials":true}"#).unwrap();
+        assert_eq!(
+            settings.editor_initial_style,
+            EditorInitialSettings::default()
+        );
+        assert!(settings.editor_initial_style.every_paragraph);
+        settings.editor_initial_style.lines = 255;
+        settings.editor_initial_style.art.pixels.dither = 255;
+        settings.editor_initial_style.art.seed = 71;
+        settings.normalize().unwrap();
+        assert_eq!(settings.editor_initial_style.lines, 4);
+        assert_eq!(settings.editor_initial_style.art.pixels.dither, 100);
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Appearance>(&saved).unwrap(),
+            settings
+        );
+        assert_eq!(settings.editor_initial_style.layout(false, 32.).lines, 0);
+        assert_eq!(settings.editor_initial_style.layout(true, 32.).lines, 4);
+        settings.editor_initial_style.art.pixels.version = 9;
+        assert!(settings.normalize().is_err());
+    }
+
     #[test]
     fn zoom_changes_by_ten_percent_without_changing_native_masks() {
         for family in FontFamily::ALL {
@@ -606,6 +800,55 @@ mod tests {
         }
     }
     #[test]
+    fn shaderwallpaper_zx_and_atari_st_palettes_join_the_themes() {
+        // ShaderWallpaper's background, clock, details and accent, as Mac and Game Boy use them.
+        for (theme, id, name, bg, text, muted, accent) in [
+            (
+                Theme::ZxBlue,
+                "zx_blue",
+                "ZX Blue",
+                0x050a6b,
+                0x2eff75,
+                0xfadb33,
+                0xff5cdb,
+            ),
+            (
+                Theme::AtariSt,
+                "atari_st",
+                "Atari ST",
+                0x171a1f,
+                0xd6e6eb,
+                0xfab857,
+                0x87ff9e,
+            ),
+        ] {
+            let p = theme.palette();
+            assert_eq!(
+                (p.bg, p.text, p.gutter_text, p.caret, p.shadow),
+                (bg, text, muted, accent, 0),
+                "{name}"
+            );
+            assert_eq!(theme.name(), name);
+            assert_eq!(serde_json::to_string(&theme).unwrap(), format!("\"{id}\""));
+            assert!(Theme::ALL.contains(&theme));
+        }
+        assert_eq!(Theme::ALL.len(), 14);
+        use crate::{
+            framebuffer::Framebuffer,
+            visuals::{Machine, Visuals},
+        };
+        assert_eq!(Framebuffer::Auto.resolve(Theme::ZxBlue), Some((256, 192)));
+        assert_eq!(Framebuffer::Auto.resolve(Theme::AtariSt), Some((320, 200)));
+        assert_eq!(
+            Visuals::for_theme(Theme::ZxBlue),
+            Machine::ZxSpectrum.visuals()
+        );
+        assert_eq!(
+            Visuals::for_theme(Theme::AtariSt),
+            Machine::AtariSt.visuals()
+        );
+    }
+    #[test]
     fn every_theme_has_a_shadow_color_and_it_can_be_overridden() {
         for theme in Theme::ALL {
             let expected = match theme {
@@ -705,5 +948,34 @@ mod tests {
             assert_ne!(p.search_match, p.search_active);
             assert_eq!(a.typography, typography);
         }
+    }
+}
+
+#[cfg(test)]
+mod editor_vector_compatibility {
+    use super::*;
+    #[test]
+    fn old_files_remain_pixel_and_vector_settings_round_trip_with_bounds() {
+        let mut value: Appearance =
+            serde_json::from_str(r#"{"version":1,"typewriter":true}"#).unwrap();
+        assert_eq!(value.editor_render, EditorRender::Pixel);
+        let pixel = value.typography;
+        value.editor_render = EditorRender::Vector;
+        value.vector_typography = VectorTypography {
+            family: VectorFontFamily::CormorantGaramond,
+            size_px: 999,
+            zoom_percent: 999,
+            line_spacing: 999,
+            kerning: false,
+            ligatures: false,
+        };
+        value.normalize().unwrap();
+        assert_eq!(value.vector_typography.size_px, 96);
+        assert_eq!(value.vector_typography.zoom_percent, 800);
+        assert_eq!(value.vector_typography.line_spacing, 180);
+        assert_eq!(value.typography, pixel);
+        let restored: Appearance =
+            serde_json::from_str(&serde_json::to_string(&value).unwrap()).unwrap();
+        assert_eq!(restored, value);
     }
 }

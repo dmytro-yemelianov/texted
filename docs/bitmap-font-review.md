@@ -1,6 +1,6 @@
 # Ukrainian bitmap font review
 
-Texted now renders document text and its custom UI with bundled, native bitmap
+Suviy now renders document text and its custom UI with bundled, native bitmap
 strikes. Outline rasterization, thresholded system-font fallback, system-font
 loading, `ab_glyph` and the incomplete `font8x8` dependency are removed. The
 Metal renderer and framebuffer presentation continue to use nearest-texel

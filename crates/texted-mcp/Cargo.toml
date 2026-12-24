@@ -1,0 +1,22 @@
+[package]
+name = "texted-mcp"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "texted-mcp"
+path = "src/main.rs"
+
+[[bin]]
+name = "suviy-mcp"
+path = "src/bin/suviy-mcp.rs"
+
+[dependencies]
+texted-buffer = { path = "../texted-buffer" }
+texted-app = { path = "../texted-app" }
+rmcp = { version = "3.10.0", default-features = false, features = ["macros", "server", "transport-io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

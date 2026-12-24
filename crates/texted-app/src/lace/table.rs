@@ -1,6 +1,7 @@
 //! Pair tables: for a pair of letters and a relation between their cells, the
 //! ligatures that can join them, each with its stroke sprite.
 
+use crate::bounded_cache::BoundedCache;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,6 +37,83 @@ pub struct Entry {
     pub trim: Option<(Side, u16, Prim)>,
     pub drop: Vec<(Side, u16)>,
     pub absorb: Option<(Side, u16)>,
+}
+impl Entry {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + 2 * std::mem::size_of::<usize>()
+            + self.keys.capacity() * std::mem::size_of::<Key>()
+            + self.path.capacity() * std::mem::size_of::<V2>()
+            + self.probe.points.capacity() * std::mem::size_of::<V2>()
+            + self.drop.capacity() * std::mem::size_of::<(Side, u16)>()
+            + self.sprite.retained_bytes()
+    }
+}
+
+/// What a letter's strokes are like, for matching ornaments to letters.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shape {
+    /// Shares of the stroke length in arcs, in diagonal lines, and in level or upright
+    /// lines; they add up to one.
+    pub round: f32,
+    pub sharp: f32,
+    pub straight: f32,
+    /// Ink a unit below the baseline, and a unit and a half above the x-height.
+    pub descender: bool,
+    pub ascender: bool,
+}
+
+/// Latin and Cyrillic letters by the strokes their design is known for: bowls, diagonals or
+/// stems. Bitmap skeletons blur this (stepped diagonals trace as stems and fillets), so
+/// known letters go by name and other characters by their measured strokes.
+fn letter_class(c: char) -> Option<[f32; 3]> {
+    const ROUND: &str = "acdegoqsuCDGJOQSUбвдеєзосфюэёБВДЄЗОСФЮЭЁ";
+    const SHARP: &str = "kvwxyzAKMNVWXYZжклмхуяїЖКЛМХУЯАЇ";
+    const STRAIGHT: &str = "bfhijlmnprtEFHILPRTгиійнпртцшщьъчыГИІЙНПРТЦШЩЬЪЧЫЕЁ";
+    if ROUND.contains(c) {
+        Some([0.8, 0.05, 0.15])
+    } else if SHARP.contains(c) {
+        Some([0.05, 0.8, 0.15])
+    } else if STRAIGHT.contains(c) {
+        Some([0.05, 0.1, 0.85])
+    } else {
+        None
+    }
+}
+
+fn shape_of(g: &Glyph) -> Shape {
+    let (mut round, mut sharp, mut straight) = (0.0, 0.0, 0.0);
+    for p in &g.prims {
+        match *p {
+            Prim::Line { a, b } => {
+                let (dx, dy) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+                let len = dx.hypot(dy);
+                if dx.min(dy) < 0.25 * dx.max(dy) {
+                    straight += len;
+                } else {
+                    sharp += len;
+                }
+            }
+            Prim::Arc {
+                r, a0, a1, full, ..
+            } => {
+                let sweep = if full {
+                    360.0
+                } else {
+                    (a1 - a0).rem_euclid(360.0)
+                };
+                round += r * sweep.to_radians();
+            }
+        }
+    }
+    let total = (round + sharp + straight).max(1e-6);
+    Shape {
+        round: round / total,
+        sharp: sharp / total,
+        straight: straight / total,
+        descender: g.bbox[1] < -1.0,
+        ascender: g.bbox[3] > 9.5,
+    }
 }
 
 /// A path must stay this far (model units) from the ink of the other cells around
@@ -80,8 +158,10 @@ pub struct Tables {
     metrics: FaceMetrics,
     serifs: bool,
     cell: [u16; 2],
-    glyphs: BTreeMap<char, Option<Arc<Glyph>>>,
-    entries: BTreeMap<(Relation, char, char), Vec<Arc<Entry>>>,
+    glyphs: BoundedCache<char, Option<Arc<Glyph>>>,
+    entries: BoundedCache<(Relation, char, char), Vec<Arc<Entry>>>,
+    /// One bit per Unicode code point, rather than one negative entry per pair.
+    absent: Arc<Vec<u64>>,
     /// Shared by these tables and their snapshots; new tables get a new one.
     lineage: u64,
     /// How many glyphs and entry lists went in so far.
@@ -94,8 +174,9 @@ impl Tables {
             metrics,
             serifs,
             cell,
-            glyphs: BTreeMap::new(),
-            entries: BTreeMap::new(),
+            glyphs: BoundedCache::new(1024, 4 * 1024 * 1024),
+            entries: BoundedCache::new(8192, 8 * 1024 * 1024),
+            absent: Arc::new(vec![0; 0x110000 / 64]),
             lineage: LINEAGE.fetch_add(1, Ordering::Relaxed) + 1,
             filled: 0,
         }
@@ -109,12 +190,13 @@ impl Tables {
             cell: self.cell,
             glyphs: self.glyphs.clone(),
             entries: self.entries.clone(),
+            absent: self.absent.clone(),
             lineage: self.lineage,
             filled: self.filled,
         })
     }
 
-    /// `(lineage, filled)`. Tables only grow and only the original is filled, so of
+    /// `(lineage, filled)`. Eviction starts a new lineage, so of
     /// two stamps with the same lineage the larger holds everything the smaller did,
     /// entry for entry.
     pub fn stamp(&self) -> (u64, u64) {
@@ -133,7 +215,35 @@ impl Tables {
 
     /// The strokes of `c` if they were worked out: `Some(None)` when the face lacks it.
     pub fn strokes(&self, c: char) -> Option<Option<&Glyph>> {
-        self.glyphs.get(&c).map(Option::as_deref)
+        if self.is_absent(c) {
+            Some(None)
+        } else {
+            self.glyphs.get(&c).map(Option::as_deref)
+        }
+    }
+    fn is_absent(&self, c: char) -> bool {
+        self.absent[c as usize / 64] & (1 << (c as usize % 64)) != 0
+    }
+    fn evicted(&mut self, evicted: bool) {
+        if evicted {
+            self.lineage = LINEAGE.fetch_add(1, Ordering::Relaxed) + 1;
+        }
+    }
+
+    /// What an analysed letter's strokes are like; `None` before it is analysed or for a
+    /// blank.
+    pub fn shape(&self, c: char) -> Option<Shape> {
+        let g = self.glyphs.get(&c)?.as_deref()?;
+        let measured = shape_of(g);
+        Some(match letter_class(c) {
+            Some([round, sharp, straight]) => Shape {
+                round,
+                sharp,
+                straight,
+                ..measured
+            },
+            None => measured,
+        })
     }
 
     /// Where the cell `rows` below and `cols` right of a letter puts its frame, in
@@ -148,6 +258,9 @@ impl Tables {
 
     /// The glyph of `c`, vectorised on first use; `None` when the face lacks it.
     fn glyph(&mut self, c: char, rows: &impl Fn(char) -> Option<Vec<u8>>) -> Option<Arc<Glyph>> {
+        if self.is_absent(c) {
+            return None;
+        }
         if let Some(g) = self.glyphs.get(&c) {
             return g.clone();
         }
@@ -160,7 +273,18 @@ impl Tables {
             };
             Arc::new(analyse(vectorize(&r, &self.metrics)))
         });
-        self.glyphs.insert(c, g.clone());
+        if let Some(glyph) = &g {
+            let bytes = std::mem::size_of::<Glyph>()
+                + 16
+                + glyph.prims.capacity() * std::mem::size_of::<Prim>()
+                + glyph.rays.capacity() * std::mem::size_of::<super::connectors::Ray>()
+                + glyph.hosts.capacity() * std::mem::size_of::<u16>()
+                + glyph.latent.capacity() * std::mem::size_of::<super::connectors::Latent>();
+            let evicted = self.glyphs.insert(c, g.clone(), bytes);
+            self.evicted(evicted);
+        } else {
+            Arc::make_mut(&mut self.absent)[c as usize / 64] |= 1 << (c as usize % 64);
+        }
         self.filled += 1;
         g
     }
@@ -174,12 +298,11 @@ impl Tables {
         b: char,
         rows: &impl Fn(char) -> Option<Vec<u8>>,
     ) {
-        if self.entries.contains_key(&(rel, a, b)) {
+        if self.get(rel, a, b).is_some() {
             return;
         }
         self.filled += 1;
         let (Some(g), Some(h)) = (self.glyph(a, rows), self.glyph(b, rows)) else {
-            self.entries.insert((rel, a, b), Vec::new());
             return;
         };
         let k = self.metrics.k;
@@ -211,7 +334,7 @@ impl Tables {
             Relation::H | Relation::S(_) => 0.0,
             Relation::V | Relation::Dr | Relation::Dl => -row,
         };
-        let out = best
+        let out: Vec<Arc<Entry>> = best
             .into_values()
             .map(|c| {
                 let from_top: Vec<V2> = c.path.iter().map(|p| [p[0], p[1] - drop_y]).collect();
@@ -229,11 +352,18 @@ impl Tables {
                 })
             })
             .collect();
-        self.entries.insert((rel, a, b), out);
+        let bytes = out.capacity() * std::mem::size_of::<Arc<Entry>>()
+            + out.iter().map(|e| e.retained_bytes()).sum::<usize>();
+        let evicted = self.entries.insert((rel, a, b), out, bytes);
+        self.evicted(evicted);
     }
 
     pub fn get(&self, rel: Relation, a: char, b: char) -> Option<&[Arc<Entry>]> {
-        self.entries.get(&(rel, a, b)).map(Vec::as_slice)
+        if self.is_absent(a) || self.is_absent(b) {
+            Some(&[])
+        } else {
+            self.entries.get(&(rel, a, b)).map(Vec::as_slice)
+        }
     }
 
     /// The clearance probe of `path`, whose lower cell's frame is `lower` units up
@@ -287,6 +417,42 @@ impl Tables {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_glyph_pairs_share_a_fixed_size_negative_cache() {
+        let font = crate::bitmap_fonts::face(crate::appearance::FontFamily::Vga);
+        let rows = |c| font.glyph(c).map(<[u8]>::to_vec);
+        let metrics = FaceMetrics::measure(rows, font.width, font.height).unwrap();
+        let mut tables = Tables::new(metrics, false, [8, 16]);
+        let before = tables.snapshot();
+        for a in 0x4e00..0x5000 {
+            for b in 0x4e00..0x5000 {
+                let (a, b) = (char::from_u32(a).unwrap(), char::from_u32(b).unwrap());
+                tables.fill(Relation::H, a, b, &rows);
+                assert_eq!(tables.get(Relation::H, a, b), Some([].as_slice()));
+            }
+        }
+        assert_eq!(tables.entries.len(), 0);
+        assert_eq!(tables.glyphs.len(), 0);
+        assert_eq!(tables.absent.len() * 8, 139264);
+        assert!(before.get(Relation::H, '一', '丁').is_none());
+        assert_eq!(tables.snapshot().strokes('一'), Some(None));
+    }
+    #[test]
+    fn pair_eviction_changes_lineage_and_keeps_published_tables_immutable() {
+        let font = crate::bitmap_fonts::face(crate::appearance::FontFamily::Vga);
+        let rows = |c| font.glyph(c).map(<[u8]>::to_vec);
+        let metrics = FaceMetrics::measure(rows, font.width, font.height).unwrap();
+        let mut tables = Tables::new(metrics, false, [8, 16]);
+        tables.entries = BoundedCache::new(2, 1024 * 1024);
+        tables.fill(Relation::H, 'f', 'i', &rows);
+        tables.fill(Relation::H, 'f', 'f', &rows);
+        let before = tables.snapshot();
+        tables.fill(Relation::H, 's', 't', &rows);
+        assert_ne!(before.stamp().0, tables.stamp().0);
+        assert!(before.get(Relation::H, 'f', 'i').is_some());
+        assert!(tables.get(Relation::H, 'f', 'i').is_none());
+        assert!(tables.entries.len() <= 2 && tables.entries.bytes() <= 1024 * 1024);
+    }
     use crate::appearance::FontFamily;
     use crate::bitmap_fonts::face;
 
@@ -298,6 +464,30 @@ mod tests {
         let f = face(FontFamily::Vga);
         let m = FaceMetrics::measure(rows, f.width, f.height).unwrap();
         Tables::new(m, false, [8, 16])
+    }
+
+    #[test]
+    fn letter_shapes_tell_round_sharp_and_straight_letters_apart() {
+        let mut t = tables();
+        for c in "ovxlyнo".chars() {
+            t.supply(Need::Glyph(c), &rows);
+        }
+        let s = |c| t.shape(c).unwrap();
+        assert!(
+            s('o').round > s('l').round + 0.3,
+            "{:?} {:?}",
+            s('o'),
+            s('l')
+        );
+        assert!(s('o').round > s('v').round);
+        assert!(s('v').sharp > s('o').sharp + 0.3, "{:?}", s('v'));
+        assert!(s('x').sharp > s('н').sharp + 0.3, "{:?}", s('x'));
+        assert!(s('н').straight > s('o').straight + 0.3, "{:?}", s('н'));
+        assert!(s('l').ascender && !s('o').ascender && !s('н').ascender);
+        assert!(s('y').descender && !s('o').descender);
+        let sum = s('o').round + s('o').sharp + s('o').straight;
+        assert!((sum - 1.0).abs() < 1e-4, "shares of one stroke length");
+        assert_eq!(t.shape('ж'), None, "a letter not analysed yet");
     }
 
     /// The clearance probe's `reach` relies on every stroke lying within its glyph's

@@ -33,7 +33,7 @@ fn main() {
         hardening::run(std::env::args().any(|arg| arg == "--legacy"));
         return;
     }
-    println!("Texted CPU benchmarks (release build recommended; no display-latency claims)");
+    println!("Suviy CPU benchmarks (release build recommended; no display-latency claims)");
     let pair: ChannelPair<u64, u64> = ChannelPair::new(1);
     let client = pair.connect();
     let server = pair.server;
@@ -108,9 +108,9 @@ fn main() {
         deletion.delete_word_left();
         assert!(deletion.total_bytes() < before);
     });
-    let b = TextBuffer::from_string("Texted український текст\n".repeat(10_000));
+    let b = TextBuffer::from_string("Suviy український текст\n".repeat(10_000));
     measure("Streaming search (10k matches)", 30, || {
-        assert_eq!(black_box(b.find_matches("Texted")).len(), 10_000)
+        assert_eq!(black_box(b.find_matches("Suviy")).len(), 10_000)
     });
     let mut history = TextBuffer::new();
     for _ in 0..1000 {

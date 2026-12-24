@@ -1,0 +1,10 @@
+{
+  "family": "Caveat",
+  "source": "https://raw.githubusercontent.com/google/fonts/5571d84c0d8c70ec1af4f64072d8c5cf1e4e9643/ofl/caveat/Caveat%5Bwght%5D.ttf",
+  "google_fonts_commit": "5571d84c0d8c70ec1af4f64072d8c5cf1e4e9643",
+  "sha256": "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988",
+  "license": "SIL Open Font License 1.1",
+  "instance": {
+    "wght": 400
+  }
+}

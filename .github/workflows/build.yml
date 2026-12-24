@@ -75,7 +75,7 @@ jobs:
       - name: Upload ZIP, DMG, manifest and checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: Texted-macOS-universal
+          name: Suviy-macOS-universal
           path: |
             dist/*.zip
             dist/*.dmg
@@ -96,7 +96,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: Texted-macOS-universal
+          name: Suviy-macOS-universal
           path: dist
       - name: Verify downloaded artifacts
         working-directory: dist
@@ -114,5 +114,5 @@ jobs:
             if [[ "$RELEASE_TAG" == v0.* || "$RELEASE_TAG" == *-* ]]; then
               flags+=(--prerelease)
             fi
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --title "Texted $RELEASE_TAG" "${flags[@]}"
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --title "Suviy $RELEASE_TAG" "${flags[@]}"
           fi

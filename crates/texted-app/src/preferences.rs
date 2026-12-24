@@ -32,6 +32,16 @@ pub fn load(path: &Path) -> Result<Appearance, String> {
     settings.normalize()?;
     Ok(settings)
 }
+/// Validates and atomically writes appearance settings for API and MCP clients.
+pub fn save_file(path: &Path, settings: &Appearance) -> Result<(), String> {
+    let mut settings = settings.clone();
+    settings.normalize()?;
+    let sequence = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos() as u64;
+    write(path, sequence, &settings)
+}
 fn write(path: &Path, sequence: u64, settings: &Appearance) -> Result<(), String> {
     let parent = path
         .parent()

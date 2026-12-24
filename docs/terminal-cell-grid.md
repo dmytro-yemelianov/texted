@@ -7,10 +7,10 @@ Both backends run the same library `App`, sessions, input commands, editor view,
 ## Run
 
 ```sh
-cargo run --locked --release --bin texted-tui -- path/to/file.txt
-cargo run --locked --release --bin texted -- --terminal first.txt second.txt
+cargo run --locked --release --bin suviy-tui -- path/to/file.txt
+cargo run --locked --release --bin suviy -- --terminal first.txt second.txt
 # Installed development package:
-/Applications/Texted.app/Contents/MacOS/texted-tui path/to/file.txt
+/Applications/Suviy.app/Contents/MacOS/suviy-tui path/to/file.txt
 ```
 
 A terminal of at least 40 columns × 24 rows is required. Resizing below this temporarily pauses input and asks to enlarge the terminal; resizing back repaints the full scene. Normal exit, initialization failure, I/O errors and Rust panic unwinding restore raw mode, mouse capture, bracketed paste, line wrapping, colors and the alternate screen. SIGKILL cannot run cleanup.
@@ -50,7 +50,7 @@ The editor currently uses one Unicode scalar per cell in both modes. Plain termi
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo build --locked --release --bin texted --bin texted-tui
+cargo build --locked --release --bin suviy --bin suviy-tui
 python3 scripts/smoke_terminal.py --binary target/release/texted-tui
 cargo test --locked --release -p texted-app --lib metal_ -- --ignored
 python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -58,4 +58,4 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 
 The PTY test edits Ukrainian text, saves an existing file, creates a second tab, cancels dirty close, saves through the common path form, opens the common context menu, resizes and quits. A parent process independently reads restored termios after the editor exits. Native GUI acceptance also covers Save As, Select All in the path field, Cancel on quit, Save on quit and actual process exit. CI runs the PTY test on both macOS architectures. Packages include and verify universal GUI and terminal executables, including a cell-grid smoke check after ZIP extraction.
 
-Graphics is now the automatic choice when confirmed. Use `--render=ansi` to force this character transport, or `--render=kitty` to require Texted bitmap rendering. See [terminal graphics](terminal-graphics.md) for negotiation, pixel mouse support, limits and validation.
+Graphics is now the automatic choice when confirmed. Use `--render=ansi` to force this character transport, or `--render=kitty` to require Suviy bitmap rendering. See [terminal graphics](terminal-graphics.md) for negotiation, pixel mouse support, limits and validation.

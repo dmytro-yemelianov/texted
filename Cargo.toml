@@ -5,6 +5,7 @@ members = [
     "crates/texted-layout",
     "crates/texted-io",
     "crates/texted-app",
+    "crates/texted-mcp",
 ]
 resolver = "2"
 

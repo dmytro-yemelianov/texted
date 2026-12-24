@@ -96,6 +96,10 @@ impl HorizontalScroll {
         }
         self.clamp(columns);
     }
+    pub fn refresh_width(&mut self, width: usize, columns: usize) {
+        self.max_cols = width;
+        self.clamp(columns);
+    }
     fn accept_measurement(&mut self, revision: u64, width: usize) {
         if self.revision == Some(revision) {
             self.max_cols = width;

@@ -37,3 +37,21 @@ The derived `spleen_6x12.bin` and `spleen_8x16.bin` retain the BSD 2-Clause lice
 and original glyph rows. From the Texted source checkout, use
 `python3 scripts/build_bitmap_fonts.py --check` with `fonttools==4.60.2`.
 Neither Texted nor the ordinary integrity tests need fontTools or system fonts.
+
+## Cormorant Garamond outline font
+
+Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant).
+The unmodified variable font in `outline/CormorantGaramond.ttf` is from
+[google/fonts](https://github.com/google/fonts/tree/3dd78844021e948ceb633d1dcee3f7885561b5d9/ofl/cormorantgaramond),
+pinned with its SHA-256 in `outline/source.json`. It is distributed under the
+SIL Open Font License 1.1, reproduced in `outline/OFL.txt`. Publication Vector
+mode uses the regular (400) instance; it is independent of system fonts.
+
+## Caveat handwriting font
+
+Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat).
+The complete, unmodified variable font `outline/Caveat.ttf` comes from
+[google/fonts](https://github.com/google/fonts/tree/5571d84c0d8c70ec1af4f64072d8c5cf1e4e9643/ofl/caveat),
+including Cyrillic and Latin glyphs. Source revision and SHA-256 are recorded in
+`outline/Caveat-source.json`. It is distributed under the SIL Open Font License
+1.1, included in `outline/Caveat-OFL.txt`. The editor uses weight 400.
