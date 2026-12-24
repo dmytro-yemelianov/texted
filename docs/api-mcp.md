@@ -65,7 +65,8 @@ Tools (19):
 
 - `export_publication_pdf` takes `path`, `text` and `settings_json`, and returns
   `{ "path": "…", "report": { "pages": 2, "bytes": 105252, "unsupported_clusters": 0 } }`.
-  The destination is replaced atomically only after successful generation.
+  The path must end in `.pdf`. An existing file is replaced only if it is a PDF,
+  atomically and after successful generation.
 - `print_publication` takes `text` and `settings_json`, prepares the same PDF and
   launches the native macOS print panel. Its result is
   `{ "status": "dialog_requested", "request": { "process_id": 123, "report": { … } } }`.

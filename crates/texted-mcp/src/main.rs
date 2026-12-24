@@ -312,7 +312,7 @@ impl SuviyServer {
     }
 
     #[tool(
-        description = "Export UTF-8 text and versioned page settings to a vector A4 PDF with embedded bitmap contours, illuminated initials, ornaments and searchable Unicode text. Writes atomically to the supplied PDF path. Missing font defaults to Spleen; missing settings receive publication defaults."
+        description = "Export UTF-8 text and versioned page settings to a vector A4 PDF with embedded bitmap contours, illuminated initials, ornaments and searchable Unicode text. Writes atomically to the supplied path, which must end in .pdf; an existing file is replaced only if it is a PDF. Missing font defaults to Spleen; missing settings receive publication defaults."
     )]
     async fn export_publication_pdf(
         &self,
@@ -323,6 +323,7 @@ impl SuviyServer {
             let _guard = jobs
                 .try_lock()
                 .map_err(|_| "Another publication export is running".to_owned())?;
+            texted_app::publication_pdf::check_destination(&PathBuf::from(&params.path))?;
             let settings =
                 publication_settings(params.settings_json.as_deref(), params.style_id.as_deref())?;
             let snapshot = publication_snapshot(&params.text, params.paragraphs_json.as_deref())?;
@@ -727,6 +728,27 @@ mod tests {
                 .await;
             assert!(result.starts_with("Error"), "{result}");
             assert_eq!(std::fs::read_to_string(&other).unwrap(), "не проєкт");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[tokio::test]
+    async fn pdf_export_replaces_only_pdf_files() {
+        let dir = std::env::temp_dir().join(format!("suviy-mcp-pdf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = SuviyServer::default();
+        for name in ["notes.txt", "notes.pdf"] {
+            let path = dir.join(name);
+            std::fs::write(&path, "не PDF").unwrap();
+            let result = server.export_publication_pdf(payload(&path, "Їжак")).await;
+            assert!(result.starts_with("Error"), "{result}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "не PDF");
+        }
+        let path = dir.join("book.PDF");
+        for text in ["Їжак", "Їжак удруге"] {
+            let result = server.export_publication_pdf(payload(&path, text)).await;
+            assert!(!result.starts_with("Error"), "{result}");
+            assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF-"));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -34,6 +34,36 @@ pub fn export_pdf(path: &Path, text: &str, settings: Settings) -> Result<Report,
     let snapshot = TextBuffer::from_string(text.into()).create_snapshot();
     export_snapshot(path, &snapshot, settings, &|| false)
 }
+/// For callers without an overwrite confirmation: refuses a path that is not named
+/// `.pdf`, and an existing file that is not a PDF.
+pub fn check_destination(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    {
+        return Err("Use a path ending in .pdf".into());
+    }
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+        Ok(_) => {}
+    }
+    let refused = |e: std::io::Error| format!("Refusing to replace an existing file: {e}");
+    if !fs::metadata(path).map_err(refused)?.is_file() {
+        return Err("Refusing to replace an existing path that is not a file".into());
+    }
+    let mut start = Vec::new();
+    fs::File::open(path)
+        .map_err(refused)?
+        .take(5)
+        .read_to_end(&mut start)
+        .map_err(refused)?;
+    if start != b"%PDF-" {
+        return Err("Refusing to replace an existing file that is not a PDF".into());
+    }
+    Ok(())
+}
 pub fn export_snapshot(
     path: &Path,
     snapshot: &BufferSnapshot,
