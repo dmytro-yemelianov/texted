@@ -13,6 +13,7 @@ type Layers = Vec<(u32, Arc<CachedGlyph>)>;
 struct Animation {
     anchor: (usize, usize, char),
     start: f64,
+    life: f64,
     plan: Option<(Vec<u8>, pen::Plan)>,
     frame: Option<(u32, Layers)>,
 }
@@ -42,7 +43,7 @@ impl Renderer {
         self.document = document;
         self.now = now;
         self.enabled = enabled;
-        self.animations.retain(|a| now - a.start < 1.8);
+        self.animations.retain(|a| now - a.start < a.life);
     }
     pub fn start(&mut self, line: usize, col: usize, ch: char) {
         let anchor = (line, col, ch);
@@ -55,6 +56,7 @@ impl Renderer {
         self.animations.push(Animation {
             anchor,
             start: self.now,
+            life: 1.8,
             plan: None,
             frame: None,
         });
@@ -91,6 +93,7 @@ impl Renderer {
         let scale = (max / cap.rect.height.max(cap.rect.width)).min(1.0);
         let width = (cap.rect.width * scale).ceil().max(1.0) as u32;
         let height = (cap.rect.height * scale).ceil().max(1.0) as u32;
+        let flourished = art.pattern == crate::publication::InitialPattern::Flourished;
         let mut key = serde_json::to_vec(&art).unwrap();
         key.extend((cap.ch as u32).to_le_bytes());
         key.extend(width.to_le_bytes());
@@ -100,6 +103,11 @@ impl Renderer {
             layers.clone()
         } else {
             let mut scene = ornament::scene(cap.ch, art, height);
+            if flourished {
+                let thinnest = if smooth { 0.8 } else { 1.1 } / height as f32;
+                let outline = crate::publication_vector::initial_outline(cap.ch);
+                scene = crate::flourish::scene(cap.ch, art, thinnest, outline);
+            }
             if !smooth {
                 // Fine vector strokes otherwise disappear under binary sampling.
                 for path in &mut scene.paths {
@@ -108,6 +116,11 @@ impl Renderer {
                     }
                 }
             }
+            let mut written = flourished
+                .then(|| crate::flourish::written(cap.ch, art, width, height))
+                .flatten()
+                .into_iter()
+                .flatten();
             let layers: Layers =
                 crate::publication_vector::raster(&scene, width, height, art.colors())
                     .into_iter()
@@ -121,7 +134,7 @@ impl Renderer {
                         (
                             color,
                             Arc::new(CachedGlyph {
-                                pen: None,
+                                pen: written.next(),
                                 smooth,
                                 key: GlyphKey(crate::graphics::next_font_id(), 0),
                                 width,
@@ -147,11 +160,21 @@ impl Renderer {
             .find(|a| a.anchor == (line, cap.col, cap.ch))
         {
             if animation.plan.as_ref().is_none_or(|(k, _)| k != &key) {
-                animation.plan = Some((key, pen::Plan::new(&layers, art.seed ^ cap.ch as u32)));
+                let written = flourished
+                    .then(|| crate::flourish::plan(cap.ch, art, width, height))
+                    .flatten();
+                if written.is_some() {
+                    // The long line needs time to be followed by eye.
+                    animation.life = 3.2;
+                }
+                let plan =
+                    written.unwrap_or_else(|| pen::Plan::new(&layers, art.seed ^ cap.ch as u32));
+                animation.plan = Some((key, plan));
                 animation.frame = None;
             }
-            let progress = ((self.now - animation.start) / 1.8).clamp(0., 1.) as f32;
-            let frame = (progress * 54.).floor() as u32;
+            let progress = ((self.now - animation.start) / animation.life).clamp(0., 1.) as f32;
+            let frames = (animation.life * 30.) as f32;
+            let frame = (progress * frames).floor() as u32;
             let plan = &animation.plan.as_ref().unwrap().1;
             if animation
                 .frame
@@ -169,7 +192,7 @@ impl Renderer {
                                 smooth: g.smooth,
                                 width: g.width,
                                 height: g.height,
-                                coverage: plan.coverage(g, frame as f32 / 54.),
+                                coverage: plan.coverage(g, frame as f32 / frames),
                             }),
                         )
                     })
@@ -310,6 +333,34 @@ mod tests {
             }
             assert!(font.initials.masks.bytes() <= 8 * 1024 * 1024);
         }
+    }
+    #[test]
+    fn the_typing_pen_writes_a_flourished_initial_along_its_own_strokes() {
+        let cap = texted_layout::initial::Visible {
+            col: 0,
+            ch: 'Щ',
+            seed: None,
+            rect: texted_layout::Rect {
+                x: 40.,
+                y: 20.,
+                width: 170.,
+                height: 200.,
+            },
+        };
+        let art = InitialArt {
+            pattern: InitialPattern::Flourished,
+            ..Default::default()
+        };
+        let mut draws = DrawList::default();
+        Renderer::default().paint(&mut draws, cap, art, true, [0., 0., 700., 500.]);
+        let mut pen = crate::typing_pen::Pen::default();
+        pen.begin_frame(1, 1, 2, 2, 0., true);
+        let bounds = [40., 22., 170., 200.];
+        pen.start_letter(&draws.draws, bounds, 0., 100, 0xffffff, 0, Some('Щ'));
+        let queue = pen.queue();
+        assert_eq!(queue.len(), 2, "the letter, then the line around it");
+        assert_eq!(queue[0].1 + queue[0].2, queue[1].1);
+        assert!(queue[1].2 > queue[0].2, "the long line takes longer");
     }
     #[test]
     fn rich_editor_initials_render_at_actual_typing_size_on_light_and_dark_paper() {

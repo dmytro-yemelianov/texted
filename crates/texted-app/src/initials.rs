@@ -15,7 +15,7 @@ pub(crate) fn placement(
     if glyph.initial
         && matches!(
             art.pattern,
-            InitialPattern::Manuscript | InitialPattern::Interlaced
+            InitialPattern::Manuscript | InitialPattern::Interlaced | InitialPattern::Flourished
         )
     {
         glyph.hit
@@ -34,27 +34,34 @@ pub(crate) fn generate_at(
     art: InitialArt,
     screen_height: Option<u32>,
 ) -> Vec<(u32, Arc<Sprite>)> {
-    if art.pattern == InitialPattern::Interlaced {
+    if matches!(
+        art.pattern,
+        InitialPattern::Interlaced | InitialPattern::Flourished
+    ) {
         let grid = art.pixels.grid.scale();
         let height = (glyph.height * grid)
             .clamp(32, 256)
             .min(screen_height.unwrap_or(256).max(16));
         let width = (height as f32 * 0.85).ceil() as u32;
-        return crate::publication_vector::raster(
-            &crate::publication_vector::initial(ch, art),
-            width,
-            height,
-            art.colors(),
-        )
-        .into_iter()
-        .map(|(color, sprite)| {
-            let mut sprite = (*sprite).clone();
-            for alpha in &mut sprite.coverage {
-                *alpha = if *alpha >= 128 { 255 } else { 0 };
-            }
-            (color, Arc::new(sprite))
-        })
-        .collect();
+        let mut scene = crate::publication_vector::initial(ch, art);
+        if art.pattern == InitialPattern::Flourished {
+            scene = crate::flourish::scene(
+                ch,
+                art,
+                1.1 / height as f32,
+                crate::publication_vector::initial_outline(ch),
+            );
+        }
+        return crate::publication_vector::raster(&scene, width, height, art.colors())
+            .into_iter()
+            .map(|(color, sprite)| {
+                let mut sprite = (*sprite).clone();
+                for alpha in &mut sprite.coverage {
+                    *alpha = if *alpha >= 128 { 255 } else { 0 };
+                }
+                (color, Arc::new(sprite))
+            })
+            .collect();
     }
     if art.pattern == InitialPattern::Manuscript {
         let Ok(tile) = crate::manuscript::generate(
@@ -143,7 +150,10 @@ pub(crate) fn generate_at(
 
     let pattern = match art.pattern {
         InitialPattern::Mixed => seed % 3,
-        InitialPattern::Botanical | InitialPattern::Manuscript | InitialPattern::Interlaced => 0,
+        InitialPattern::Botanical
+        | InitialPattern::Manuscript
+        | InitialPattern::Interlaced
+        | InitialPattern::Flourished => 0,
         InitialPattern::Geometric => 1,
         InitialPattern::Embroidered => 2,
     };
@@ -748,10 +758,14 @@ mod tests {
         let mut font = FontEngine::new(16.0);
         for ch in ['Ї', 'Є', 'Ґ', 'О', 'А'] {
             let glyph = font.glyph(ch);
-            for pattern in InitialPattern::ALL
-                .into_iter()
-                .filter(|p| !matches!(p, InitialPattern::Manuscript | InitialPattern::Interlaced))
-            {
+            for pattern in InitialPattern::ALL.into_iter().filter(|p| {
+                !matches!(
+                    p,
+                    InitialPattern::Manuscript
+                        | InitialPattern::Interlaced
+                        | InitialPattern::Flourished
+                )
+            }) {
                 let art = InitialArt {
                     pattern,
                     palette: InitialPalette::Wine,

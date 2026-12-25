@@ -45,6 +45,7 @@ pub(crate) mod editor_initials;
 pub(crate) mod editor_typography;
 pub(crate) mod editor_view;
 pub(crate) mod file_flow;
+mod flourish;
 pub(crate) mod gpu;
 pub(crate) mod graphics;
 pub(crate) mod handwriting_store;

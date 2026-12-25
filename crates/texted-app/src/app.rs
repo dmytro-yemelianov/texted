@@ -3054,7 +3054,7 @@ impl App {
                         step: 1.,
                         heights: Vec::new(),
                     });
-                let selected = self.sparks.spawn_on(
+                self.sparks.spawn_on(
                     [at[0], at[1] + 2. + self.font.line_height_px * 0.4],
                     &roof,
                     colour,
@@ -3062,7 +3062,9 @@ impl App {
                     self.font.pixel_px(),
                     visuals.lace.styles.typing_particles,
                 );
-                if pen_selected && selected == Some(crate::lace::sparks::Motion::Pen) {
+                // Particles take turns; the pen writes every letter, or those in between
+                // would appear ready-made.
+                if pen_selected {
                     if let Some(bounds) = bounds {
                         self.typing_pen.start_letter(
                             &self.draws.draws[text_draws.clone()],
@@ -3615,6 +3617,62 @@ mod tests {
             "pasted text and the first letter"
         );
         assert!(pace(18) > 0, "a run of quick letters hurries the hand");
+    }
+    #[test]
+    fn the_pen_writes_every_letter_in_order_even_beside_other_typing_effects() {
+        let host = Host::graphics(
+            crate::kitty::Size {
+                columns: 200,
+                rows: 60,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let mut app = App::from_shell(
+            Shell {
+                host,
+                renderer: RenderBackend::cells(None),
+                menus: None,
+                wake: Arc::new(|| {}),
+                preferences: None,
+            },
+            vec![],
+        );
+        let settings = &mut app.appearance.settings;
+        settings.editor_render = crate::appearance::EditorRender::Vector;
+        settings.vector_typography.family = crate::appearance::VectorFontFamily::Chancery;
+        let mut visuals = settings.visuals();
+        visuals.lace.styles.caret_sparks = true;
+        let motion = &mut visuals.lace.styles.typing_particles.motion;
+        *motion = crate::lace::sparks::Motion::Generative.into();
+        motion.toggle(crate::lace::sparks::Motion::Pen);
+        settings.visuals = Some(visuals);
+        let settings = app.appearance.settings.clone();
+        app.font = FontEngine::with_editor_settings(&settings);
+        app.redraw();
+        for ch in "Людина пише".chars() {
+            app.edit(EditorCommand::Insert(ch.to_string()), true);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                app.tick();
+                if app.session.settled() && app.session.snap_after.is_none() {
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            app.redraw();
+            let queue = app.typing_pen.queue();
+            assert!(
+                ch == ' ' || queue.iter().any(|(c, ..)| *c == Some(ch)),
+                "«{ch}» appeared without the pen"
+            );
+            for pair in queue.windows(2) {
+                assert!(pair[1].1 >= pair[0].1 + pair[0].2 - 1e-9, "letters overlap");
+            }
+        }
     }
     #[test]
     fn editing_and_caret_navigation_emit_at_the_updated_caret_but_noops_do_not() {

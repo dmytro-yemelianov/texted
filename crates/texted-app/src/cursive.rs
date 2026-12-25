@@ -48,6 +48,8 @@ impl Style {
 pub(crate) struct WrittenStroke {
     pub plan: Arc<Plan>,
     pub mark: bool,
+    /// How long the pen takes at the ordinary pace.
+    pub seconds: f64,
     /// This layer belongs to the following character, though painted in the
     /// preceding cell. Its owner is one advance to the right.
     pub connection: bool,
@@ -613,6 +615,7 @@ impl Hand {
             pen: Some(Arc::new(WrittenStroke {
                 plan: Arc::new(Plan::traced(width, height, &inked, radius)),
                 mark,
+                seconds: if mark || connection { 0.18 } else { 0.65 },
                 connection,
                 origin: [-left, -top],
                 advance: self.letter.width * X_HEIGHT * self.em,
