@@ -518,9 +518,9 @@ impl Appearance {
             self.editor_typography().line_spacing
         }
     }
-    /// Whether the editor writes with the handwriting face.
+    /// Whether the editor writes with one of the pen-drawn hands.
     pub fn handwriting(&self) -> bool {
-        self.vector_editor() && self.vector_typography.family == VectorFontFamily::Cursive
+        self.vector_editor() && self.vector_typography.family.handwritten()
     }
     pub fn vector_editor(&self) -> bool {
         self.editor_render == EditorRender::Vector
@@ -612,14 +612,25 @@ pub enum VectorFontFamily {
     CormorantGaramond,
     Caveat,
     Cursive,
+    Chancery,
 }
 impl VectorFontFamily {
-    pub const ALL: [Self; 3] = [Self::CormorantGaramond, Self::Caveat, Self::Cursive];
+    pub const ALL: [Self; 4] = [
+        Self::CormorantGaramond,
+        Self::Caveat,
+        Self::Cursive,
+        Self::Chancery,
+    ];
+    /// Whether letters are written by a pen here rather than taken from a font file.
+    pub fn handwritten(self) -> bool {
+        matches!(self, Self::Cursive | Self::Chancery)
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::CormorantGaramond => "Cormorant Garamond",
             Self::Caveat => "Caveat",
             Self::Cursive => "Почерк — прототип",
+            Self::Chancery => "Канцелярський — прототип",
         }
     }
 }

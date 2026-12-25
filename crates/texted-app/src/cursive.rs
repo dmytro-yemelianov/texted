@@ -273,6 +273,39 @@ fn choose(letter: &Letter, seed: u32, style: Style) -> usize {
     }
     letter.forms.len() - 1
 }
+/// Paints pen strokes whose pressure is a share of `radius` into a mask.
+pub(crate) fn coverage(
+    width: u32,
+    height: u32,
+    inked: &[Vec<(Point, f32)>],
+    radius: f32,
+) -> Option<Vec<u8>> {
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(255, 255, 255, 255);
+    for stroke in inked {
+        for pair in stroke.windows(2) {
+            let mut path = tiny_skia::PathBuilder::new();
+            path.move_to(pair[0].0[0], pair[0].0[1]);
+            path.line_to(pair[1].0[0], pair[1].0[1]);
+            let Some(path) = path.finish() else {
+                continue;
+            };
+            pixmap.stroke_path(
+                &path,
+                &paint,
+                &tiny_skia::Stroke {
+                    width: radius * (pair[0].1 + pair[1].1),
+                    line_cap: tiny_skia::LineCap::Round,
+                    ..Default::default()
+                },
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
+    }
+    Some(pixmap.data().chunks_exact(4).map(|p| p[3]).collect())
+}
 /// One writing of one letter.
 struct Hand {
     letter: &'static Letter,
@@ -571,36 +604,12 @@ impl Hand {
             p[0] -= left;
             p[1] -= top;
         }
-        let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
-        let mut paint = tiny_skia::Paint::default();
-        paint.set_color_rgba8(255, 255, 255, 255);
-        for stroke in &inked {
-            for pair in stroke.windows(2) {
-                let mut path = tiny_skia::PathBuilder::new();
-                path.move_to(pair[0].0[0], pair[0].0[1]);
-                path.line_to(pair[1].0[0], pair[1].0[1]);
-                let Some(path) = path.finish() else {
-                    continue;
-                };
-                pixmap.stroke_path(
-                    &path,
-                    &paint,
-                    &tiny_skia::Stroke {
-                        width: radius * (pair[0].1 + pair[1].1),
-                        line_cap: tiny_skia::LineCap::Round,
-                        ..Default::default()
-                    },
-                    tiny_skia::Transform::identity(),
-                    None,
-                );
-            }
-        }
         Some(Arc::new(CachedGlyph {
             key: GlyphKey(crate::graphics::next_font_id(), 0),
             smooth: true,
             width,
             height,
-            coverage: pixmap.data().chunks_exact(4).map(|p| p[3]).collect(),
+            coverage: coverage(width, height, &inked, radius)?,
             pen: Some(Arc::new(WrittenStroke {
                 plan: Arc::new(Plan::traced(width, height, &inked, radius)),
                 mark,
@@ -613,7 +622,7 @@ impl Hand {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         appearance::{VectorFontFamily, VectorTypography},
@@ -1199,7 +1208,7 @@ mod tests {
         }
         save_review(&dir, name, &draws);
     }
-    fn save_review(dir: &std::ffi::OsStr, name: &str, draws: &DrawList) {
+    pub(crate) fn save_review(dir: &std::ffi::OsStr, name: &str, draws: &DrawList) {
         let mut raster = crate::raster::Rasterizer::default();
         let pixels = raster
             .render(

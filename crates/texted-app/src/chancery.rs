@@ -1,0 +1,551 @@
+//! «Канцелярський»: a pressure-written chancery hand, joined and varied by rule.
+//!
+//! Like `cursive`, the same curves paint the ink and drive the pen. A letter depends only on
+//! what stands before it, so typing never changes ink already on the page; whatever needs
+//! the next character is a separate connection.
+use crate::{
+    cursive::WrittenStroke,
+    graphics::{CachedGlyph, GlyphKey},
+    ink_path::Plan,
+};
+use std::{collections::HashMap, sync::Arc, sync::OnceLock};
+mod forms;
+
+const X_HEIGHT: f32 = 0.28;
+const BASELINE: f32 = 0.76;
+const SLANT: f32 = 0.36;
+const HAIR: f32 = 0.030;
+/// Added between letters, in x-heights.
+const SPACING: f32 = 0.05;
+/// Characters this hand lacks are written by the plain handwriting at this size.
+pub(crate) const PLAIN: f32 = X_HEIGHT / 0.37;
+/// How far to lower a plain character's cell, in ems, to share the baseline.
+pub(crate) const PLAIN_DROP: f32 = BASELINE * (1. - PLAIN);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Entry {
+    /// Nothing joins from the left.
+    Fresh,
+    /// Begins with a hook on the baseline: «л», «м», «я».
+    Low,
+    At(f32, f32),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Exit {
+    Lift,
+    Base,
+    High,
+}
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    x: f32,
+    y: f32,
+    w: f32,
+    sharp: bool,
+}
+type Stroke = Vec<Node>;
+struct Letter {
+    entry: Entry,
+    width: f32,
+    exit: Exit,
+    forms: Vec<(Exit, Vec<Stroke>)>,
+}
+
+/// What stands before a letter, as far as its shape cares.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub(crate) struct Context {
+    /// The previous letter joins into this one.
+    joined: bool,
+    /// «т» after «с».
+    roofed: bool,
+    /// A long tail hangs close by on the left.
+    crowded: bool,
+}
+impl Context {
+    pub fn of(chars: &[char], at: usize) -> Self {
+        let ch = chars[at];
+        let previous = at.checked_sub(1).map(|i| chars[i]);
+        let joined = previous.is_some_and(|p| find(p).is_some_and(|l| l.exit != Exit::Lift))
+            && find(ch).is_some_and(|l| l.entry != Entry::Fresh);
+        Self {
+            joined,
+            roofed: ch == 'т' && previous == Some('с'),
+            crowded: chars[at.saturating_sub(2)..at]
+                .iter()
+                .any(|c| "рфдзу".contains(*c)),
+        }
+    }
+}
+
+fn parse(row: &forms::Row) -> Letter {
+    let stroke = |text: &str| -> Stroke {
+        text.split_whitespace()
+            .map(|node| {
+                let sharp = node.ends_with('!');
+                let mut values = node
+                    .trim_end_matches('!')
+                    .split(',')
+                    .map(|v| v.parse().expect("chancery point"));
+                Node {
+                    x: values.next().expect("x"),
+                    y: values.next().expect("y"),
+                    w: values.next().unwrap_or(HAIR),
+                    sharp,
+                }
+            })
+            .collect()
+    };
+    Letter {
+        entry: row.1,
+        width: row.2 + SPACING,
+        exit: row.3,
+        forms: row
+            .4
+            .iter()
+            .map(|(exit, text)| (*exit, text.split(';').map(stroke).collect()))
+            .collect(),
+    }
+}
+fn find(ch: char) -> Option<&'static Letter> {
+    static LETTERS: OnceLock<HashMap<char, Letter>> = OnceLock::new();
+    LETTERS
+        .get_or_init(|| forms::ROWS.iter().map(|r| (r.0, parse(r))).collect())
+        .get(&ch)
+}
+fn letter(ch: char, context: Context) -> Option<&'static Letter> {
+    static ROOFED: OnceLock<Letter> = OnceLock::new();
+    if context.roofed {
+        return Some(ROOFED.get_or_init(|| parse(&forms::ROOFED)));
+    }
+    find(ch)
+}
+pub(crate) fn has(ch: char) -> bool {
+    find(ch).is_some()
+}
+/// The width of the letter's cell in ems.
+pub(crate) fn advance(ch: char, context: Context) -> Option<f32> {
+    letter(ch, context).map(|l| l.width * X_HEIGHT)
+}
+
+fn noise(mut x: u32) -> f32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    (x ^ (x >> 16)) as f32 / u32::MAX as f32 * 2. - 1.
+}
+fn node(x: f32, y: f32, w: f32) -> Node {
+    Node {
+        x,
+        y,
+        w,
+        sharp: false,
+    }
+}
+
+/// One writing of one letter.
+struct Hand {
+    letter: &'static Letter,
+    form: usize,
+    context: Context,
+    seed: u32,
+    em: f32,
+    speed: f32,
+}
+impl Hand {
+    fn new(ch: char, context: Context, seed: u32, em: f32, speed: f32) -> Option<Self> {
+        let letter = letter(ch, context)?;
+        let form = if letter.forms.len() < 2 {
+            0
+        } else if "узд".contains(ch) {
+            // Two long tails would tangle: take the form without one. «д» also varies freely.
+            usize::from(context.crowded || (ch == 'д' && noise(seed ^ 11) > 0.2))
+        } else {
+            usize::from(noise(seed ^ 11) > 0.)
+        };
+        Some(Self {
+            letter,
+            form,
+            context,
+            seed,
+            em,
+            speed,
+        })
+    }
+    fn exit(&self) -> Exit {
+        self.letter.forms[self.form].0
+    }
+    /// The form as this hand wrote it: every point strays a little.
+    fn strokes(&self) -> Vec<Stroke> {
+        let mut salt = 0;
+        let mut stray = |v: f32| {
+            salt += 1;
+            v + noise(self.seed ^ (salt * 7919)) * 0.014 * (1. + self.speed)
+        };
+        self.letter.forms[self.form]
+            .1
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .map(|n| Node {
+                        x: stray(n.x),
+                        y: stray(n.y),
+                        ..*n
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+    /// Which stroke lets the pen go to the right.
+    fn leaving(strokes: &[Stroke]) -> usize {
+        let end = |s: &Stroke| s.last().map_or(f32::MIN, |n| n.x);
+        (0..strokes.len())
+            .max_by(|&a, &b| end(&strokes[a]).total_cmp(&end(&strokes[b])))
+            .unwrap_or(0)
+    }
+    /// The last stretch of an exit waits for the next character.
+    fn held(stroke: &Stroke) -> Node {
+        let (a, b) = (stroke[stroke.len() - 2], stroke[stroke.len() - 1]);
+        node(a.x + (b.x - a.x) * 0.35, a.y + (b.y - a.y) * 0.35, HAIR)
+    }
+    fn body(&self) -> Vec<Stroke> {
+        let mut strokes = self.strokes();
+        if self.exit() == Exit::Base {
+            let at = Self::leaving(&strokes);
+            let held = Self::held(&strokes[at]);
+            *strokes[at].last_mut().unwrap() = held;
+        }
+        if self.context.joined && self.letter.entry == Entry::Low {
+            // The join itself makes the hook.
+            strokes[0].drain(..3);
+        }
+        strokes
+    }
+    /// From where the body stops into `next`, or into the hairline that ends a word.
+    fn connection(&self, next: char, context: Context) -> Option<Vec<[f32; 3]>> {
+        let exit = self.exit();
+        if exit == Exit::Lift {
+            return None;
+        }
+        let strokes = self.strokes();
+        let from = &strokes[Self::leaving(&strokes)];
+        let last = *from.last().unwrap();
+        let end = if exit == Exit::Base {
+            Self::held(from)
+        } else {
+            last
+        };
+        let mut path = vec![from[from.len() - 2], end];
+        let width = self.letter.width;
+        let high = exit == Exit::High;
+        match letter(next, context).map(|l| (l, l.entry)) {
+            Some((_, Entry::At(x, y))) => {
+                // Over the top into the crown of an oval rather than into its side.
+                let to = if high && y == 0.5 {
+                    [width + 0.24, 0.97]
+                } else {
+                    [width + x, y]
+                };
+                if !high {
+                    let lift = if y > 0.8 { 0.04 } else { -0.04 };
+                    path.push(node(
+                        (last.x + to[0]) / 2. - 0.03,
+                        last.y * 0.8 + to[1] * 0.2 + lift,
+                        HAIR,
+                    ));
+                }
+                path.push(node(to[0], to[1], HAIR));
+            }
+            Some((l, Entry::Low)) => {
+                path.push(node(width - 0.10, if high { 0.30 } else { 0.10 }, HAIR));
+                path.push(node(width - 0.01, 0.02, 0.05));
+                let first = l.forms[0].1[0][3];
+                path.push(node(width + first.x, first.y, first.w));
+            }
+            _ if high => path.push(node(last.x + 0.16, last.y + 0.08, HAIR)),
+            _ => path.push(last),
+        }
+        Some(trace(&path, 1))
+    }
+    fn paint(
+        &self,
+        strokes: Vec<Vec<[f32; 3]>>,
+        mark: bool,
+        connection: bool,
+    ) -> Option<Arc<CachedGlyph>> {
+        let unit = X_HEIGHT * self.em;
+        let slant = SLANT + self.speed * 0.22;
+        let weight = 1. + noise(self.seed ^ 71) * 0.06;
+        // A hairline thinner than a pixel would fade away on small text.
+        let thick = |w: f32| (w * weight * unit).max(1.05);
+        let radius = 0.05 * unit;
+        let mut inked: Vec<Vec<([f32; 2], f32)>> = strokes
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .map(|&[x, y, w]| {
+                        // A hurried hand lies lower.
+                        let y = y * (1. - self.speed * 0.12);
+                        (
+                            [(x + slant * y) * unit, BASELINE * self.em - y * unit],
+                            thick(w) / 2. / radius,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (p, w) in inked.iter().flatten() {
+            let edge = w * radius + 1.;
+            bounds[0] = bounds[0].min(p[0] - edge);
+            bounds[1] = bounds[1].min(p[1] - edge);
+            bounds[2] = bounds[2].max(p[0] + edge);
+            bounds[3] = bounds[3].max(p[1] + edge);
+        }
+        let (left, top) = (bounds[0].floor(), bounds[1].floor());
+        let (width, height) = ((bounds[2] - left).ceil(), (bounds[3] - top).ceil());
+        if !(1. ..=2048.).contains(&width) || !(1. ..=2048.).contains(&height) {
+            return None;
+        }
+        let (width, height) = (width as u32, height as u32);
+        for (p, _) in inked.iter_mut().flatten() {
+            p[0] -= left;
+            p[1] -= top;
+        }
+        Some(Arc::new(CachedGlyph {
+            key: GlyphKey(crate::graphics::next_font_id(), 0),
+            smooth: true,
+            width,
+            height,
+            coverage: crate::cursive::coverage(width, height, &inked, radius)?,
+            pen: Some(Arc::new(WrittenStroke {
+                plan: Arc::new(Plan::traced(width, height, &inked, radius)),
+                mark,
+                connection,
+                origin: [-left, -top],
+                advance: self.letter.width * unit,
+            })),
+        }))
+    }
+}
+
+/// A centripetal Catmull–Rom curve through the nodes, leaving out the first `skip` spans.
+fn trace(nodes: &[Node], skip: usize) -> Vec<[f32; 3]> {
+    const STEPS: usize = 14;
+    let mut out: Vec<[f32; 3]> = Vec::new();
+    if let [n] = nodes {
+        return vec![[n.x, n.y, n.w], [n.x + 0.005, n.y, n.w]];
+    }
+    let at = |n: &Node| [n.x, n.y];
+    let mirror = |a: [f32; 2], b: [f32; 2]| [2. * a[0] - b[0], 2. * a[1] - b[1]];
+    for i in skip..nodes.len() - 1 {
+        let (n, m) = (&nodes[i], &nodes[i + 1]);
+        let (b, c) = (at(n), at(m));
+        let a = if i > 0 && !n.sharp {
+            at(&nodes[i - 1])
+        } else {
+            mirror(b, c)
+        };
+        let d = if i + 2 < nodes.len() && !m.sharp {
+            at(&nodes[i + 2])
+        } else {
+            mirror(c, b)
+        };
+        let knot = |p: [f32; 2], q: [f32; 2]| (q[0] - p[0]).hypot(q[1] - p[1]).sqrt().max(1e-3);
+        let t1 = knot(a, b);
+        let t2 = t1 + knot(b, c);
+        let t3 = t2 + knot(c, d);
+        let mix = |p: [f32; 2], q: [f32; 2], from: f32, to: f32, t: f32| -> [f32; 2] {
+            let k = (t - from) / (to - from);
+            [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]
+        };
+        for step in usize::from(!out.is_empty())..=STEPS {
+            let share = step as f32 / STEPS as f32;
+            let t = t1 + (t2 - t1) * share;
+            let (p, q, r) = (
+                mix(a, b, 0., t1, t),
+                mix(b, c, t1, t2, t),
+                mix(c, d, t2, t3, t),
+            );
+            let [x, y] = mix(mix(p, q, 0., t2, t), mix(q, r, t1, t3, t), t1, t2, t);
+            let press = share * share * (3. - 2. * share);
+            out.push([x, y, n.w + (m.w - n.w) * press]);
+        }
+    }
+    out
+}
+
+/// The letter's ink and, apart, the dots and breves written once the word is done.
+pub(crate) fn render(
+    ch: char,
+    context: Context,
+    seed: u32,
+    em: f32,
+    speed: f32,
+) -> Vec<Arc<CachedGlyph>> {
+    let Some(hand) = Hand::new(ch, context, seed, em, speed) else {
+        return Vec::new();
+    };
+    // Marks are the strokes that float free above their letter.
+    let above = if ch.is_uppercase() { 2.8 } else { 1.25 };
+    let (marks, body): (Vec<_>, Vec<_>) = hand
+        .body()
+        .into_iter()
+        .partition(|s| s.iter().all(|n| n.y > above));
+    let ink = |strokes: Vec<Stroke>| strokes.iter().map(|s| trace(s, 0)).collect::<Vec<_>>();
+    let mut layers = Vec::new();
+    layers.extend(hand.paint(ink(body), false, false));
+    if !marks.is_empty() {
+        layers.extend(hand.paint(ink(marks), true, false));
+    }
+    layers
+}
+/// The stroke from `chars[at]` towards whatever follows it. It exists only once something does.
+pub(crate) fn connection(
+    chars: &[char],
+    at: usize,
+    seed: u32,
+    em: f32,
+    speed: f32,
+) -> Option<Arc<CachedGlyph>> {
+    let next = *chars.get(at + 1)?;
+    let hand = Hand::new(chars[at], Context::of(chars, at), seed, em, speed)?;
+    let path = hand.connection(next, Context::of(chars, at + 1))?;
+    hand.paint(vec![path], false, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        appearance::{VectorFontFamily, VectorTypography},
+        editor_typography::VectorFont,
+        graphics::DrawList,
+    };
+    const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя";
+
+    fn contexts() -> impl Iterator<Item = Context> {
+        (0..4).map(|i| Context {
+            joined: i & 1 > 0,
+            roofed: false,
+            crowded: i & 2 > 0,
+        })
+    }
+    #[test]
+    fn every_ukrainian_letter_is_written_in_every_context() {
+        for ch in SMALL.chars().chain(SMALL.to_uppercase().chars()) {
+            for context in contexts() {
+                for seed in 0..3 {
+                    for speed in [0., 1.] {
+                        let layers = render(ch, context, seed, 32., speed);
+                        assert!(!layers.is_empty(), "{ch} {context:?}");
+                        for layer in layers {
+                            assert!(layer.coverage.iter().any(|&c| c > 200), "{ch} is faint");
+                        }
+                    }
+                }
+            }
+            assert!(advance(ch, Context::default()).unwrap() > 0.1);
+        }
+    }
+    #[test]
+    fn joins_begin_on_the_letter_they_leave() {
+        for a in SMALL.chars() {
+            for b in SMALL.chars() {
+                let chars = [a, b];
+                let hand = Hand::new(a, Context::of(&chars, 0), 7, 48., 0.).unwrap();
+                let Some(path) = hand.connection(b, Context::of(&chars, 1)) else {
+                    continue;
+                };
+                let start = path[0];
+                let near = hand
+                    .body()
+                    .iter()
+                    .flat_map(|s| trace(s, 0))
+                    .map(|p| (p[0] - start[0]).hypot(p[1] - start[1]))
+                    .fold(f32::MAX, f32::min);
+                assert!(near < 0.02, "{a}{b} starts {near} away");
+                assert!(path.iter().all(|p| p.iter().all(|v| v.is_finite())));
+            }
+        }
+    }
+    #[test]
+    fn a_letter_ignores_what_follows_it() {
+        let all: Vec<char> = "Щастя, дзвони й сузір’я".chars().collect();
+        for at in 0..all.len() {
+            assert_eq!(Context::of(&all, at), Context::of(&all[..=at], at));
+        }
+    }
+    #[test]
+    fn long_tails_make_room_for_each_other() {
+        let chars: Vec<char> = "ру".chars().collect();
+        let hand = Hand::new('у', Context::of(&chars, 1), 3, 48., 0.).unwrap();
+        assert_eq!(hand.form, 1);
+        assert_eq!(
+            Hand::new('у', Context::default(), 3, 48., 0.).unwrap().form,
+            0
+        );
+    }
+    /// Pictures to look at: set `SUVIY_CURSIVE_REVIEW` to a directory.
+    #[test]
+    fn chancery_review() {
+        let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
+            return;
+        };
+        for (name, size_px, rows) in [
+            (
+                "small",
+                72,
+                [
+                    "а б в г ґ д е є ж з и і ї й к",
+                    "л м н о п р с т у ф х ц ч ш щ ь ю я",
+                    "сестра хата море сузір’я",
+                    "дзвони й об’їзд, пиши вишня",
+                    "людина філософ щастя ґанок",
+                ],
+            ),
+            (
+                "capitals",
+                72,
+                [
+                    "А Б В Г Ґ Д Е Є Ж З И",
+                    "І Ї Й К Л М Н О П Р С",
+                    "Т У Ф Х Ц Ч Ш Щ Ь Ю Я",
+                    "Слава Україні! Жовтень",
+                    "Київ, Львів, Юрій, Ґедзь",
+                ],
+            ),
+            (
+                "mixed",
+                40,
+                [
+                    "Їжак і Марія, 25.12.2026 (№ 7)",
+                    "Suviy пише канцелярським письмом",
+                    "Чуєш їх, доцю, га? Кумедна ж ти,",
+                    "прощайся без ґольфів!",
+                    "Одеса — Харків: 480 км",
+                ],
+            ),
+        ] {
+            let mut draws = DrawList::default();
+            draws.reset(0x23201b);
+            for (row, text) in rows.iter().enumerate() {
+                let mut font = VectorFont::new(VectorTypography {
+                    family: VectorFontFamily::Chancery,
+                    size_px,
+                    ..Default::default()
+                });
+                font.draw_at(
+                    &mut draws,
+                    text,
+                    [40., 12. + row as f32 * size_px as f32 * 1.6],
+                    [0., 0., 1200., 660.],
+                    0xf2e5cd,
+                    row,
+                    0,
+                );
+            }
+            crate::cursive::tests::save_review(&dir, &format!("chancery-{name}"), &draws);
+        }
+    }
+}

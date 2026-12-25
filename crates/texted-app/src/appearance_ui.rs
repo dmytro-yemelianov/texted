@@ -1065,6 +1065,13 @@ impl AppearanceUi {
         match row {
             EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
             NIB_TILT | WRITING_SPEED | TYPING_PACE if !self.settings.handwriting() => {
+                Some("Лише рукопис")
+            }
+            // The chancery hand presses instead of turning a broad nib.
+            NIB_TILT
+                if self.settings.vector_typography.family
+                    == crate::appearance::VectorFontFamily::Chancery =>
+            {
                 Some("Лише «Почерк»")
             }
             _ => None,
@@ -3660,7 +3667,7 @@ impl AppearanceUi {
                     let x = (row.x + row.w) as f32 - available - 8.;
                     self.outline_previews[index].2.draw(
                         draws,
-                        if family == crate::appearance::VectorFontFamily::Cursive {
+                        if family.handwritten() {
                             "мама пишу щастя"
                         } else {
                             "Їжак ґанок"
@@ -4979,10 +4986,13 @@ mod tests {
         let mut ui = AppearanceUi::new(Appearance::default());
         for field in [NIB_TILT, WRITING_SPEED] {
             assert!(!ui.is_slider(field));
-            assert_eq!(ui.field_text(field), "Лише «Почерк»");
+            assert_eq!(ui.field_text(field), "Лише рукопис");
         }
         ui.settings.editor_render = crate::appearance::EditorRender::Vector;
         assert!(!ui.is_slider(NIB_TILT), "other vector faces have no nib");
+        ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Chancery;
+        assert_eq!(ui.idle_row(NIB_TILT), Some("Лише «Почерк»"));
+        assert_eq!(ui.idle_row(WRITING_SPEED), None);
         ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Cursive;
         // Older versions reject unknown settings, so an unused one is not written.
         let json = serde_json::to_string(&ui.settings).unwrap();
