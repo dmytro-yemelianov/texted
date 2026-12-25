@@ -7,7 +7,7 @@ use crate::{
 use std::sync::Arc;
 type Point = [f32; 2];
 mod letters;
-use letters::{letter, Entry, Exit, Letter, Node};
+use letters::{letter, signs, Entry, Exit, Letter, Mood, Node};
 
 /// Everything is authored in x-heights; these place it in the em.
 const X_HEIGHT: f32 = 0.37;
@@ -25,12 +25,15 @@ const NIB: f32 = 0.0155;
 pub(crate) struct Style {
     pub nib: f32,
     pub speed: f32,
+    /// A digit that follows another digit.
+    pub among: bool,
 }
 impl Style {
     pub fn of(settings: &crate::appearance::VectorTypography) -> Self {
         Self {
             nib: f32::from(settings.nib_tilt) / 100.,
             speed: f32::from(settings.writing_speed) / 100.,
+            among: false,
         }
     }
     /// The style of a letter typed at `pace`. Speed typing never becomes a full scrawl.
@@ -101,7 +104,7 @@ pub(crate) fn join(previous: char, next: char) -> Option<Join> {
     let exit = before.exit;
     let entry = letter(next)?.entry;
     match (exit, entry) {
-        (Exit::Lift, _) | (_, Entry::Fresh) => None,
+        (Exit::Lift, _) | (_, Entry::Fresh | Entry::Grid) => None,
         // «ол» joins from under the oval: a line from its top would read as «оч».
         (Exit::High, Entry::Low) => before.forms[0].low.map(|_| Join::Low),
         (Exit::Base, Entry::Low) => Some(Join::Low),
@@ -239,6 +242,24 @@ pub(crate) fn connection(
     hand.paint(&[hand.exit(join)], false, true)
 }
 
+/// Which form this writing takes. Only what is already on the page counts, so a digit
+/// never changes when the next one is typed.
+fn choose(letter: &Letter, seed: u32, style: Style) -> usize {
+    let weight = |mood: Mood| match mood {
+        Mood::Any => 1.,
+        Mood::Calm => (1. - style.speed).powi(2) * if style.among { 0.4 } else { 1.8 },
+        Mood::Hurried => 0.15 + 2.5 * style.speed + if style.among { 0.6 } else { 0. },
+    };
+    let total: f32 = letter.forms.iter().map(|f| weight(f.mood)).sum();
+    let mut left = hash(seed ^ 101) as f32 / u32::MAX as f32 * total;
+    for (i, form) in letter.forms.iter().enumerate() {
+        left -= weight(form.mood);
+        if left < 0. {
+            return i;
+        }
+    }
+    letter.forms.len() - 1
+}
 /// One writing of one letter.
 struct Hand {
     letter: &'static Letter,
@@ -251,7 +272,7 @@ impl Hand {
     fn new(letter: &'static Letter, seed: u32, em: f32, style: Style) -> Self {
         Self {
             letter,
-            form: hash(seed ^ 101) as usize % letter.forms.len(),
+            form: choose(letter, seed, style),
             seed,
             em,
             style,
@@ -405,6 +426,18 @@ impl Hand {
             let t = t.clamp(0., 1.);
             t * t * (3. - 2. * t)
         };
+        let wave = |salt: u32, a: f32, b: f32| {
+            (p[0] * a + p[1] * b + noise(seed ^ salt) * std::f32::consts::PI).sin() * 0.032
+        };
+        if letter.entry == Entry::Grid {
+            let across = p[0].min(letter.width - p[0]) / 0.3;
+            let along = (signs::TOP - p[1]).min(p[1] - signs::BOTTOM) / 0.3;
+            let free = ease(across) * ease(along);
+            return [
+                p[0] + free * wave(83, 1.9, 2.6),
+                p[1] + free * wave(97, 3.1, 1.4),
+            ];
+        }
         let mut free = 1.;
         if letter.entry != Entry::Fresh {
             free *= ease(p[0] / 0.2);
@@ -430,9 +463,6 @@ impl Hand {
         let high = noise(seed ^ 31) * if tall { 0.045 } else { 0.10 };
         let lean = noise(seed ^ 19) * if tall { 0.06 } else { 0.10 };
         let drift = noise(seed ^ 47) * 0.035;
-        let wave = |salt: u32, a: f32, b: f32| {
-            (p[0] * a + p[1] * b + noise(seed ^ salt) * std::f32::consts::PI).sin() * 0.032
-        };
         [
             p[0] + free * hurried_lean * y
                 + loose * (wide * (p[0] - letter.width * 0.5) + lean * y + wave(83, 1.9, 2.6)),
@@ -442,8 +472,13 @@ impl Hand {
     /// Ems from the cell's top left corner to pixels.
     fn place(&self, p: Point) -> Point {
         let [x, y] = self.vary(p);
+        let slant = if self.letter.entry == Entry::Grid {
+            0.
+        } else {
+            SLANT
+        };
         [
-            (x + SLANT * y) * X_HEIGHT * self.em,
+            (x + slant * y) * X_HEIGHT * self.em,
             (BASELINE - y * X_HEIGHT) * self.em,
         ]
     }
@@ -592,14 +627,166 @@ mod tests {
             }
         }
     }
+    const MORE: &str = "ёъыэßáàâäãåąéèêëęėěíìîïįóòôöõøúùûüůýÿńñňćčçśšşźžżłĺŕřġўǫ";
+    const SIGNS: &str = "§±@#№$₴€£^&*{}[]<>~`%|\\_°×÷·•≈≠≤≥√∞πµ©®™¡¿‹›‚→←↔↑↓⇒✓✗♥♦♠♣☺☹★○●□☑■△▽";
+    const GRID: &str = "─│┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬╭╮╰╯░▒▓█▀▄▌▐";
+    #[test]
+    fn everything_on_a_keyboard_and_the_rest_of_europe_is_handwritten() {
+        let upper = MORE.replace('ß', "").to_uppercase();
+        for ch in ('!'..='~')
+            .chain(MORE.chars())
+            .chain(upper.chars().filter(|c| c.is_uppercase() && *c != 'Ÿ'))
+            .chain(SIGNS.chars())
+            .chain(GRID.chars())
+        {
+            assert!(advance(ch).is_some(), "missing {ch}");
+            for seed in 0..2 {
+                for style in STYLES {
+                    let layers = render(ch, None, seed, 40., style);
+                    assert!(!layers.is_empty(), "nothing written for {ch}");
+                    assert!(layers.iter().all(|l| l.coverage.iter().any(|&a| a > 100)));
+                }
+            }
+        }
+    }
+    #[test]
+    fn frames_meet_across_cells_and_lines() {
+        let touches = |ch: char, at: Point| {
+            (0..20).all(|seed| {
+                let hand = Hand::new(letter(ch).unwrap(), seed, 1., STYLES[seed as usize % 4]);
+                hand.body(None).iter().any(|s| {
+                    [s[0], *s.last().unwrap()].iter().any(|&p| {
+                        let p = hand.vary(p);
+                        (p[0] - at[0]).hypot(p[1] - at[1]) < 0.01
+                    })
+                })
+            })
+        };
+        let middle = (signs::TOP + signs::BOTTOM) / 2.;
+        for ch in "─┌└├┬┴┼╭╰".chars() {
+            assert!(touches(ch, [1., middle]), "{ch} right");
+        }
+        for ch in "─┐┘┤┬┴┼╮╯".chars() {
+            assert!(touches(ch, [0., middle]), "{ch} left");
+        }
+        for ch in "│┌┐├┤┬┼╭╮".chars() {
+            assert!(touches(ch, [0.5, signs::BOTTOM]), "{ch} down");
+        }
+        for (ch, x) in [('═', 1.), ('╔', 1.), ('╩', 1.), ('╬', 0.), ('╗', 0.)] {
+            assert!(
+                touches(ch, [x, middle + 0.13]) && touches(ch, [x, middle - 0.13]),
+                "{ch}"
+            );
+        }
+    }
+    #[test]
+    fn digits_take_plainer_forms_in_a_hurry_and_inside_numbers() {
+        let share = |ch: char, mood: Mood, speed: f32, among: bool| {
+            let letter = letter(ch).unwrap();
+            let style = Style {
+                speed,
+                among,
+                ..Default::default()
+            };
+            (0..2000)
+                .filter(|&seed| letter.forms[choose(letter, seed, style)].mood == mood)
+                .count()
+        };
+        assert!(
+            share('1', Mood::Calm, 0., false) > 1000,
+            "a lone 1 has a foot"
+        );
+        assert!(share('1', Mood::Calm, 0., true) < 700);
+        assert_eq!(share('1', Mood::Calm, 1., false), 0);
+        for ch in ['1', '2', '3', '5', '7', '8', '9'] {
+            let (calm, fast) = (
+                share(ch, Mood::Hurried, 0., false),
+                share(ch, Mood::Hurried, 1., true),
+            );
+            assert!(calm < 300 && fast > 900, "{ch}: {calm} {fast}");
+        }
+    }
+    #[test]
+    fn signs_review() {
+        review(
+            "signs-0",
+            &[
+                "0 1 2 3 4 5 6 7 8 9  1  2  3  5  7  8  9",
+                "111 222 333 444 555 666 777 888 999",
+                "§§§§§ ±±±±± @@@@@ ##### №№№№№ $$$$",
+                "^^^^ &&& ***** {{}} [[]] ₴₴₴₴₴ €€ ££",
+                "<<<< >>>> ~~~~~ ````` %%% ||| \\\\\\ ___",
+                "a_b  x[1] = {2 * 3}; if (a < b && c)",
+            ],
+        );
+        review(
+            "signs-1",
+            &[
+                "° × ÷ · • ≈ ≠ ≤ ≥ √ ∞ π µ © ® ™ ¡ ¿ ‹ › ‚",
+                "→ ← ↔ ↑ ↓ ⇒ ✓ ✗ ♥ ♦ ♠ ♣ ☺ ☹ ★ ○ ● □ ☑ ■ △ ▽",
+                "ё ъ ы э Ё Ъ Ы Э  объём  это  сыр  ß",
+                "á à â ä ã å ą é ę ė ě í ï į ó ö õ ø ú ü ů ý",
+                "ń ñ ç ś š ź ž ż ł ř  café naïve Łódź über",
+                "Á Â Ä Å Ą É Ę Í Ö Ø Ü Ç Ś Š Ž Ż Ł Ñ",
+            ],
+        );
+        let mut hurry = [""; 6];
+        hurry.fill("1 2 3 5 7 8 9  25.12.2026  13857 1297");
+        review_style("digits", &hurry, 64, |row| (0, row as u8 * 20));
+        // Rows as close as lines of the editor get.
+        review_grid(&[
+            "┌──────┬──────┐  ╔══════╦══════╗  ╭─────╮",
+            "│ так  │ ні   │  ║ ░░▒▒ ║ ▓▓██ ║  │ ☺ ♥ │",
+            "├──────┼──────┤  ╠══════╬══════╣  ╰─────╯",
+            "└──────┴──────┘  ╚══════╩══════╝  ▀▄▌▐ ░▒▓█",
+        ]);
+    }
+    fn review_grid(rows: &[&str]) {
+        let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
+            return;
+        };
+        let mut draws = DrawList::default();
+        draws.reset(0x23201b);
+        for (row, &text) in rows.iter().enumerate() {
+            let mut font = VectorFont::new(VectorTypography {
+                family: VectorFontFamily::Cursive,
+                size_px: 64,
+                ..Default::default()
+            });
+            let pitch = 64. * LINE;
+            font.draw_at(
+                &mut draws,
+                text,
+                [24., 12. + row as f32 * pitch],
+                [0., 0., 1200., 660.],
+                0xf2e5cd,
+                row,
+                0,
+            );
+        }
+        save_review(&dir, "grid", &draws);
+    }
     const STYLES: [Style; 4] = [
-        Style { nib: 0., speed: 0. },
-        Style { nib: 1., speed: 0. },
+        Style {
+            nib: 0.,
+            speed: 0.,
+            among: false,
+        },
+        Style {
+            nib: 1.,
+            speed: 0.,
+            among: false,
+        },
         Style {
             nib: 0.,
             speed: 0.5,
+            among: false,
         },
-        Style { nib: 1., speed: 1. },
+        Style {
+            nib: 1.,
+            speed: 1.,
+            among: true,
+        },
     ];
     #[test]
     fn letters_written_at_different_speeds_still_meet() {
@@ -636,7 +823,10 @@ mod tests {
         let ink = |nib: f32| -> (f32, f32) {
             // «/» runs down the slant; a join rises along the nib's edge.
             let amount = |g: &CachedGlyph| g.coverage.iter().map(|&a| f32::from(a)).sum::<f32>();
-            let style = Style { nib, speed: 0. };
+            let style = Style {
+                nib,
+                ..Default::default()
+            };
             let join = connection('и', Join::Middle, 3, 96., style).unwrap();
             (amount(&render('/', None, 3, 96., style)[0]), amount(&join))
         };
@@ -646,7 +836,15 @@ mod tests {
             "{round:?} {broad:?}"
         );
         let length = |speed: f32| -> f32 {
-            let hand = Hand::new(letter('ш').unwrap(), 5, 1., Style { nib: 0., speed });
+            let hand = Hand::new(
+                letter('ш').unwrap(),
+                5,
+                1.,
+                Style {
+                    speed,
+                    ..Default::default()
+                },
+            );
             hand.body(None)[0]
                 .windows(2)
                 .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
@@ -654,7 +852,16 @@ mod tests {
         };
         // A full stop stays as heavy as it was.
         let dot = |speed: f32| {
-            let g = &render('.', None, 3, 96., Style { nib: 0., speed })[0];
+            let g = &render(
+                '.',
+                None,
+                3,
+                96.,
+                Style {
+                    speed,
+                    ..Default::default()
+                },
+            )[0];
             g.coverage.iter().map(|&a| f32::from(a)).sum::<f32>()
         };
         assert!(dot(1.) > dot(0.) * 0.7);
@@ -667,6 +874,9 @@ mod tests {
             .chars()
             .chain(upper.chars())
             .chain("0123456789„“()/?!".chars())
+            .chain(MORE.chars())
+            .chain(MORE.replace(['ß', 'ÿ'], "").to_uppercase().chars())
+            .chain(SIGNS.chars())
         {
             for seed in 0..400 {
                 let style = STYLES[seed as usize % STYLES.len()];

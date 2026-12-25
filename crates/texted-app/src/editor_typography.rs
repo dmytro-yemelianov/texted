@@ -25,8 +25,8 @@ struct Ink {
     mask: Arc<CachedGlyph>,
     rect: page::Rect,
 }
-/// A written letter: character, join, seed and typing pace.
-type WrittenKey = (char, Option<crate::cursive::Join>, u32, u8);
+/// A written letter: character, join, seed, typing pace and whether a digit follows a digit.
+type WrittenKey = (char, Option<crate::cursive::Join>, u32, u8, bool);
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
     pub(crate) source: Option<texted_buffer::BufferSnapshot>,
@@ -177,7 +177,8 @@ impl VectorFont {
                 let pace = identity
                     .filter(|_| self.settings.typing_pace)
                     .map_or(0, |(_, pace)| pace);
-                let style = style.at_pace(pace);
+                let mut style = style.at_pace(pace);
+                style.among = ch.is_ascii_digit() && previous.is_some_and(|p| p.is_ascii_digit());
                 let seed = identity.map_or_else(
                     || {
                         (line as u32).wrapping_mul(0x9e3779b9)
@@ -193,7 +194,7 @@ impl VectorFont {
                     origin[1],
                 ];
                 let entry = previous.and_then(|p| crate::cursive::join(p, ch));
-                let key = (ch, entry, seed, pace);
+                let key = (ch, entry, seed, pace, style.among);
                 if self.cursive.get(&key).is_none() {
                     let layers = crate::cursive::render(ch, entry, seed, em, style);
                     let cost = layers
@@ -210,7 +211,7 @@ impl VectorFont {
                 }
                 let next = chars.get(run.source.end);
                 if let Some(join) = next.and_then(|&next| crate::cursive::join(ch, next)) {
-                    let key = (ch, Some(join), seed, pace);
+                    let key = (ch, Some(join), seed, pace, style.among);
                     if self.connections.get(&key).is_none() {
                         if let Some(mask) = crate::cursive::connection(ch, join, seed, em, style) {
                             let cost =
