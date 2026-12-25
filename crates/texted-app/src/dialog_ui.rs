@@ -420,9 +420,10 @@ impl DialogUi {
         }
         let due = self.active.as_mut().and_then(|a| {
             let current = field_context(a);
+            // Leave a request that is not due yet for a later poll.
             a.completion
-                .take()
-                .filter(|(at, _, _, context)| *at <= Instant::now() && *context == current)
+                .take_if(|(at, _, _, context)| *at <= Instant::now() || *context != current)
+                .filter(|(_, _, _, context)| *context == current)
         });
         if let Some((_, directory, prefix, context)) = due {
             self.check_with_context(directory, false, false, Some(prefix), context);
@@ -764,6 +765,10 @@ impl DialogUi {
             context,
         ));
         true
+    }
+    /// Whether path suggestions are waiting for a pause in typing.
+    pub fn completion_pending(&self) -> bool {
+        self.active.as_ref().is_some_and(|a| a.completion.is_some())
     }
     pub fn menu_state(&self) -> crate::menus::MenuState {
         let editable = self.entry_mode();
@@ -1380,5 +1385,48 @@ mod tests {
                 assert!(b.y + b.h <= size.1);
             }
         }
+    }
+    #[test]
+    fn typing_a_path_updates_suggestions_after_the_delay_despite_earlier_polls() {
+        let root = std::env::temp_dir().join(format!("suviy-suggest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        let (client, mut ui) = channel(Arc::new(|| {}));
+        let _ticket = client
+            .request(Kind::ProjectOpen {
+                directory: root.clone(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let settle = |ui: &mut DialogUi, done: &dyn Fn(&Active) -> bool| loop {
+            ui.poll();
+            if ui.active.as_ref().is_some_and(done) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "suggestions never arrived");
+            thread::sleep(Duration::from_millis(2));
+        };
+        settle(&mut ui, &|a| a.checking.is_none() && !a.entries.is_empty());
+        let mut typed = root.to_string_lossy().into_owned();
+        typed.push(std::path::MAIN_SEPARATOR);
+        set_field(ui.active.as_mut().unwrap(), typed);
+        ui.insert("no");
+        ui.poll();
+        assert!(
+            ui.completion_pending(),
+            "an early poll must keep the request"
+        );
+        settle(&mut ui, &|a| a.completion.is_none() && a.checking.is_none());
+        let names: Vec<_> = ui
+            .active
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.name.clone())
+            .collect();
+        assert_eq!(names, ["notes"]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
