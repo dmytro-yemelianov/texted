@@ -23,7 +23,7 @@ Suviy v0.4.0 Preview integrates PRs #18–#20. The application is renamed from T
 - **Vector text:** Cormorant Garamond and Caveat with kerning and ligatures, and a connected Ukrainian handwriting prototype.
 - **Ornaments:** lace between letters, vines, dividers, UPA embroidery patterns, animated typing effects and backgrounds.
 - **Appearance:** settings grouped into Editor, Screen and Ornaments, with palette cards, sliders and ready-made designs.
-- **MCP server:** `suviy-mcp` gives other programs access to settings, publications and the diary. It is built from source and is not in the DMG or ZIP; see [API and MCP access](api-mcp.md).
+- **MCP server:** `suviy-mcp` gives other programs access to settings, publications and the diary. It is included in the app at `Contents/MacOS/suviy-mcp`; see [API and MCP access](api-mcp.md).
 - **Data safety:** diary saves and MCP appends no longer overwrite each other, paragraph roles survive a reload from disk, and saving recreates a file deleted elsewhere.
 
 A4 line breaking now keeps a word that fits when only the following space overflows, so line and page breaks can move in documents made with development builds.
