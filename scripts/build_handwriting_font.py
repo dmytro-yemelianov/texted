@@ -232,7 +232,8 @@ def build(source, target, only=None):
     with open(source) as file:
         data = json.load(file)
     letters = [l for l in data["letters"] if not only or l["ch"] in only]
-    space = round(data["space"] * SCALE)
+    # Words end in a stroke that reaches into the space, so it is wider than the editor's.
+    space = round(data["space"] * SCALE) + 80
     box = [[[60, 200, 12], [60, 760, 12], [340, 760, 12], [340, 200, 12], [60, 200, 12]]]
     rise = BASELINE / SCALE - X_HEIGHT / SCALE
     accent = [[[-6, rise - 55, 17], [22, rise - 95, 16], [58, rise - 140, 14]]]

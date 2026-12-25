@@ -11,6 +11,8 @@ uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Re
 - Every letter has four writings, each in every joining state it can take. The contextual
   alternates feature (`calt`) alternates them and joins the letters; digits beside other
   digits take plainer forms.
+- The last letter of a word ends in a longer stroke. The editor leaves it out, because it
+  never changes ink already on the page.
 - A combining acute (U+0301) marks the stress over any Cyrillic vowel and does not break
   the joins.
 - A WOFF2 for web pages is written beside the OTF. Letters are 1.2 times larger in the em

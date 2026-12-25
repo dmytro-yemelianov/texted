@@ -411,6 +411,18 @@ impl Hand {
             })
             .collect()
     }
+    /// The flourish that ends a word. The editor cannot know a word has ended without
+    /// changing ink on the page, so only the font uses it.
+    fn finish(&self, writing: usize) -> Vec<Point> {
+        let last = trace(self.letter.forms[self.form].strokes.last().unwrap());
+        let [reach, height] = [[0.10, 0.36], [0.18, 0.46], [0.06, 0.32], [0.14, 0.42]][writing % 4];
+        sweep(
+            *last.last().unwrap(),
+            direction_at_end(&last),
+            [self.letter.width + reach, height],
+            [1., 1.3],
+        )
+    }
     fn exit(&self, join: Join) -> Vec<Point> {
         let form = &self.letter.forms[self.form];
         let low = form.low.filter(|_| join == Join::Low);

@@ -94,7 +94,13 @@ pub(crate) fn font_source() -> String {
                         for &exit in exits {
                             let mut paths = hand.body(entry);
                             paths.extend(hand.marks());
-                            paths.extend(exit.map(|join| hand.exit(join)));
+                            paths.extend(match exit {
+                                Some(join) => Some(hand.exit(join)),
+                                None if letter.exit == Exit::Base && !ch.is_uppercase() => {
+                                    Some(hand.finish(writing))
+                                }
+                                None => None,
+                            });
                             let strokes = hand
                                 .ink(&paths)
                                 .iter()
