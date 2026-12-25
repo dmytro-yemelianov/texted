@@ -98,6 +98,8 @@ pub(crate) struct Browser {
     selected: usize,
     focus: usize,
     scroll: usize,
+    /// Wheel movement not yet worth a whole row.
+    wheel: f64,
     next: Option<String>,
     busy: bool,
     error: String,
@@ -119,6 +121,7 @@ impl Browser {
             selected: 0,
             focus: 0,
             scroll: 0,
+            wheel: 0.0,
             next: None,
             busy: false,
             error: String::new(),
@@ -143,6 +146,7 @@ impl Browser {
         self.serial = self.serial.wrapping_add(1);
         self.rows.clear();
         self.scroll = 0;
+        self.wheel = 0.0;
         self.selected = 0;
         self.focus = 0;
         match journal::directory() {
@@ -269,6 +273,22 @@ impl Browser {
         } else {
             Action::None
         }
+    }
+    /// Scrolls by a possibly fractional number of rows; returns whether the selection moved.
+    pub fn wheel(&mut self, rows: f64) -> bool {
+        if rows == 0.0 || !rows.is_finite() {
+            return false;
+        }
+        if self.wheel * rows < 0.0 {
+            self.wheel = 0.0;
+        }
+        self.wheel += rows;
+        let whole = self.wheel.trunc();
+        self.wheel -= whole;
+        if whole != 0.0 {
+            self.navigate(whole as isize);
+        }
+        whole != 0.0
     }
     pub fn navigate(&mut self, delta: isize) {
         if self.rows.is_empty() {
@@ -545,6 +565,33 @@ mod tests {
         assert!(matches!(action, Action::SaveAs));
         assert!(!browser.open);
         drop(browser);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn small_wheel_deltas_add_up_to_rows() {
+        let root = std::env::temp_dir().join(format!("suviy-wheel-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for day in 10..20 {
+            std::fs::write(root.join(format!("2026-11-{day}.txt")), "запис").unwrap();
+        }
+        let mut browser = Browser::new(Arc::new(|| {}));
+        browser.open = true;
+        browser.root = root.clone();
+        browser.refresh(false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while browser.busy {
+            browser.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(browser.rows.len(), 10);
+        let moved = (0..10).filter(|_| browser.wheel(0.25)).count();
+        assert_eq!((browser.selected, moved), (2, 2));
+        // Turning back starts afresh instead of paying off the leftover.
+        assert!(browser.wheel(-1.0));
+        assert_eq!(browser.selected, 1);
+        assert!(browser.wheel(3.0));
+        assert_eq!(browser.selected, 4);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

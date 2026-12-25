@@ -621,7 +621,7 @@ fn paint_caret(buffer: &mut DrawList, _font_engine: &mut FontEngine, model: &Vie
     // 8. Render Caret (character-based positioning)
     if caret_visible
         && layout.caret_rect.x >= model.config.text_x()
-        && layout.caret_rect.x < model.config.width_px - 8.0
+        && layout.caret_rect.x <= model.config.width_px - 8.0
     {
         let r = layout.caret_rect;
         let y = r.y + 2.0;
@@ -637,7 +637,8 @@ fn paint_caret(buffer: &mut DrawList, _font_engine: &mut FontEngine, model: &Vie
             [
                 model.config.text_x(),
                 0.0,
-                model.config.width_px - 8.0,
+                // After a full row the caret stands right at the text's edge.
+                model.config.width_px - 8.0 + 2.0,
                 text_height as f32,
             ],
             model.palette.caret,
@@ -1311,6 +1312,55 @@ mod tests {
                 (0, 0)
             );
         }
+    }
+    #[test]
+    fn the_caret_after_an_exactly_full_row_is_drawn_whole() {
+        let mut buffer = texted_buffer::TextBuffer::from_string("ABC".into());
+        buffer.set_cursor_offset(3);
+        let snapshot = buffer.create_snapshot();
+        let mut font = FontEngine::new(16.0);
+        let palette = Appearance::default().palette().unwrap();
+        let mut viewport = Viewport::new(|| {});
+        viewport.input(true);
+        let mut frame = viewport.prepare(&snapshot, &font, 1200, 800);
+        let x = frame.layout.caret_rect.x;
+        // The text area ends right where the caret stands.
+        frame.config.width_px = x + 8.0;
+        let mut list = DrawList::default();
+        paint_caret(
+            &mut list,
+            &mut font,
+            &ViewModel {
+                palette: &palette,
+                snap: &snapshot,
+                layout: &frame.layout,
+                config: &frame.config,
+                selection: &SelectionState::default(),
+                search_state: &SearchState::default(),
+                compact: false,
+                width: 1200,
+                height: 800,
+                text_height: frame.text_height,
+                line_digits: frame.line_digits,
+                caret_visible: true,
+                current_scrollbar: None,
+                show_perf_hud: false,
+                gpu_name: "",
+                frame_start: Instant::now(),
+                layout_time: Duration::ZERO,
+                lace: None,
+            },
+        );
+        assert!(list
+            .cells
+            .iter()
+            .any(|c| matches!(c, crate::cell_grid::CellCommand::Cursor { .. })));
+        let caret = list
+            .draws
+            .iter()
+            .find(|d| d.color == palette.caret)
+            .expect("the caret is drawn");
+        assert_eq!((caret.rect[0], caret.rect[2]), (x.round(), 2.0));
     }
     #[test]
     fn painted_text_cursor_selection_and_numbers_use_the_same_viewport_origin() {

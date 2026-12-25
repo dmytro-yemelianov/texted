@@ -581,12 +581,12 @@ pub fn layout_page_with_shaper(
                     }
             };
             for t in &line.tokens {
-                let rect = Rect {
-                    x,
-                    y,
-                    w: t.width(em, &advance),
-                    h: em,
-                };
+                let mut w = t.width(em, &advance);
+                if t.space {
+                    // Hanging spaces take no room in the margin.
+                    w = w.min((area.x + area.w - x).max(0.0));
+                }
+                let rect = Rect { x, y, w, h: em };
                 page.glyphs.push(Glyph {
                     shaped: t.shaped.clone(),
                     role,

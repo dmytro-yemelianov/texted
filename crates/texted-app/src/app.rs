@@ -964,6 +964,8 @@ impl App {
                                 || self.session.buffer.client.latest().busy.is_some()
                                 || self.session.search.state.pending
                                 || self.session.transfers.busy()
+                                || self.dialogs.completion_pending()
+                                || self.diary.is_some()
                             {
                                 16
                             } else {
@@ -1046,12 +1048,14 @@ impl App {
             }
 
             WindowEvent::MouseWheel { delta, .. } if self.diary_browser.open => {
-                let y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => f64::from(y),
-                    MouseScrollDelta::PixelDelta(p) => p.y,
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
+                    MouseScrollDelta::PixelDelta(p) => {
+                        -p.y / f64::from(self.display.scale().1)
+                            / if self.display.pixelated { 14.0 } else { 26.0 }
+                    }
                 };
-                if y != 0. {
-                    self.diary_browser.navigate(if y < 0. { 1 } else { -1 });
+                if self.diary_browser.wheel(rows) {
                     self.window.request_redraw();
                 }
             }
@@ -2337,9 +2341,11 @@ impl App {
         self.poll_dialogs();
         let action = self.diary_browser.poll();
         self.diary_action(action);
+        // A busy tab cannot be switched away from, so leave the result until it settles.
         let diary_done = self
             .diary
             .as_ref()
+            .filter(|_| self.session.settled())
             .and_then(|receive| match receive.try_recv() {
                 Ok(result) => Some(result),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -2447,7 +2453,13 @@ impl App {
             });
             self.window.request_redraw();
         }
-        if let Some(result) = self.project.poll() {
+        // Opening a project switches tabs, which a busy tab does not allow.
+        let project_done = if self.session.settled() {
+            self.project.poll()
+        } else {
+            None
+        };
+        if let Some(result) = project_done {
             match result {
                 Ok(crate::publication_project::Done::Saved) => {
                     self.session.message = Some("Проєкт видання збережено".into())
@@ -3289,6 +3301,7 @@ mod tests {
         assert_eq!(app.tabs.len(), 1);
         let path = app.session.files.documents.path.clone().unwrap();
         assert!(texted_app::journal::managed(&path));
+        let diary_path = path.clone();
         let p = app.session.buffer.client.latest();
         assert_eq!(p.snapshot.cursor_offset, p.snapshot.total_bytes);
         app.edit(EditorCommand::Insert("Запис із редактора.\n".into()), true);
@@ -3305,6 +3318,20 @@ mod tests {
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(app.session.page.settings(), settings);
         assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        // F12 while another tab is busy waits for it and still reaches the open entry.
+        app.open_tab(Action::New);
+        pump(&mut app);
+        assert_ne!(app.session.files.documents.path.as_ref(), Some(&diary_path));
+        app.intent(Intent::Diary { browse: false });
+        let (hold, receive) = std::sync::mpsc::channel();
+        app.diary = Some(receive);
+        hold.send(Ok((diary_path.clone(), false))).unwrap();
+        app.edit(EditorCommand::Insert("ї".repeat(200_000)), true);
+        app.edit(EditorCommand::Insert("є".into()), true);
+        assert!(!app.session.settled());
+        pump(&mut app);
+        assert_eq!(app.session.files.documents.path.as_ref(), Some(&diary_path));
+        assert_eq!(app.tabs.len(), 2);
         app.edit(
             EditorCommand::Insert("Запис перед іншою вкладкою.\n".into()),
             true,
