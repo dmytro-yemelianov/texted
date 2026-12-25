@@ -11,6 +11,11 @@ pub mod editing;
 pub mod font_library;
 pub mod framebuffer;
 pub(crate) mod initials;
+/// The handwriting as pen strokes, for `scripts/build_handwriting_font.py`.
+#[doc(hidden)]
+pub fn handwriting_font_source() -> String {
+    cursive::export::font_source()
+}
 pub mod input;
 pub mod journal;
 pub mod lace;

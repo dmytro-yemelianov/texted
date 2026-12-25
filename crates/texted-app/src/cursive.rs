@@ -6,6 +6,7 @@ use crate::{
 };
 use std::sync::Arc;
 type Point = [f32; 2];
+pub(crate) mod export;
 mod letters;
 use letters::{letter, signs, Entry, Exit, Letter, Mood, Node};
 
@@ -482,16 +483,11 @@ impl Hand {
             (BASELINE - y * X_HEIGHT) * self.em,
         ]
     }
-    fn paint(
-        &self,
-        strokes: &[Vec<Point>],
-        mark: bool,
-        connection: bool,
-    ) -> Option<Arc<CachedGlyph>> {
-        let radius = self.em * NIB;
+    /// The path of the pen in pixels, with its pressure as a share of the nib.
+    fn ink(&self, strokes: &[Vec<Point>]) -> Vec<Vec<(Point, f32)>> {
         let weight = (1. + noise(self.seed ^ 71) * 0.1) * (1. - 0.12 * self.style.speed);
         let nib = self.style.nib;
-        let mut inked: Vec<Vec<(Point, f32)>> = strokes
+        strokes
             .iter()
             .map(|stroke| {
                 if let [dot] = stroke[..] {
@@ -520,7 +516,17 @@ impl Hand {
                     })
                     .collect()
             })
-            .collect();
+            .collect()
+    }
+    fn paint(
+        &self,
+        strokes: &[Vec<Point>],
+        mark: bool,
+        connection: bool,
+    ) -> Option<Arc<CachedGlyph>> {
+        let radius = self.em * NIB;
+        let nib = self.style.nib;
+        let mut inked = self.ink(strokes);
         let edge = radius * (1.6 + nib) + 1.;
         let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for (p, _) in inked.iter().flatten() {

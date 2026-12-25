@@ -128,6 +128,9 @@ fn form(text: &str) -> Form {
 }
 
 pub(super) fn letter(ch: char) -> Option<&'static Letter> {
+    all().get(&ch)
+}
+pub(super) fn all() -> &'static HashMap<char, Letter> {
     static ALL: OnceLock<HashMap<char, Letter>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut all = HashMap::new();
@@ -153,7 +156,6 @@ pub(super) fn letter(ch: char) -> Option<&'static Letter> {
         signs::add(&mut all);
         all
     })
-    .get(&ch)
 }
 
 /// Base letters, each with the accented letters built on them in the same order.

@@ -1,0 +1,20 @@
+# The Suviy handwriting as a font
+
+`scripts/build_handwriting_font.py` turns the editor's «Почерк» into an ordinary OpenType
+font, so a letter is drawn once and reaches both the editor and the font.
+
+```sh
+cargo run -q -p texted-app --example handwriting_font_source > target/handwriting.json
+uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Regular.otf
+```
+
+- Every letter has four writings, each in every joining state it can take. The contextual
+  alternates feature (`calt`) alternates them and joins the letters; digits beside other
+  digits take plainer forms.
+- The build shapes every pair of letters with HarfBuzz and fails if a join is missing.
+- Where an application leaves `calt` off, letters stand apart. Microsoft Word needs
+  Font → Advanced → Use Contextual Alternates.
+- Nib tilt, writing speed and the rhythm of typing stay in the editor.
+
+The font is under the SIL Open Font License, in `assets/fonts/suviy/OFL.txt`. The code that
+builds it keeps the repository's licence.
