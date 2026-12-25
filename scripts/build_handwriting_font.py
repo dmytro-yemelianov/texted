@@ -1,11 +1,13 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["fonttools==4.69.1", "numpy==2.5.5", "shapely==2.2.0", "uharfbuzz==0.57.0"]
+# dependencies = ["fonttools==4.69.1", "numpy==2.5.5", "shapely==2.2.0", "brotli==1.2.0", "uharfbuzz==0.57.0"]
 # ///
 """Build the Suviy handwriting as an OpenType font.
 
     cargo run -q -p texted-app --example handwriting_font_source > target/handwriting.json
     uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Regular.otf
+
+A WOFF2 for web pages is written beside the OTF.
 
 The editor's own pen strokes become outlines. Joins, alternating letter forms and digits
 that look at their neighbours are contextual alternates (`calt`).
@@ -25,8 +27,13 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 FAMILY = "Suviy"
-VERSION = "0.100"
-BASELINE, LINE, X_HEIGHT, CAP_HEIGHT = 760, 1120, 370, 650
+VERSION = "1.000"
+# The editor's letters are small for their em; a font sits beside others in the same line.
+SCALE = 1.2
+BASELINE, LINE, X_HEIGHT, CAP_HEIGHT = (round(v * SCALE) for v in (760, 1120, 370, 650))
+SLANT = 0.24
+STRESS = "uni0301"
+VOWELS = "аеєиіїоуюяыэАЕЄИІЇОУЮЯЫЭ"
 WRITINGS = 4
 TOLERANCE = 0.6
 CORNER = math.radians(35)
@@ -38,7 +45,7 @@ def outline(strokes):
     circle = np.stack([np.cos(turns), np.sin(turns)], 1)
     dabs = []
     for stroke in strokes:
-        s = np.array(stroke)
+        s = np.array(stroke) * SCALE
         s[:, 1] = BASELINE - s[:, 1]
         rings = s[:, None, :2] + circle[None] * s[:, None, 2:]
         pairs = np.concatenate([rings[:-1], rings[1:]], 1) if len(s) > 1 else rings
@@ -145,7 +152,7 @@ def glyph_name(ch, drawing):
     return f"{name}.{tags}" if tags else name
 
 
-def features(letters):
+def features(letters, bounds):
     """Which writing of a letter goes where. The order of the three steps matters."""
     named = {}
     for letter in letters:
@@ -179,24 +186,26 @@ def features(letters):
     numbers = [f"sub {either} {alone}' by {among};", f"sub {alone}' {alone} by {among};"]
 
     # 3. A letter reaches for the next one, and that one accepts exactly the join it is given.
-    def entering(kind):
+    def entering(kinds):
         return group(
             named[l["ch"], False, w, None, None]
-            for l in letters if l["entry"] == kind for w in writings
+            for l in letters if l["entry"] in kinds for w in writings
         )
 
     leave = []
     for kinds, join, into in [
-        (("base",), "middle", "middle"),
-        (("high", "high-low"), "high", "middle"),
-        (("base", "high-low"), "low", "low"),
+        (("base",), "middle", ("middle",)),
+        (("base",), "loop", ("loop",)),
+        (("high", "high-low"), "high", ("middle",)),
+        (("high", "high-low"), "drop", ("loop",)),
+        (("base", "high-low"), "low", ("low",)),
     ]:
         keys = [(l["ch"], False, w) for l in letters if l["exit"] in kinds for w in writings]
         plain = group(named[*k, None, None] for k in keys)
         reaching = group(named[*k, None, join] for k in keys)
         leave.append(f"sub {plain}' {entering(into)} by {reaching};")
     arrive = []
-    for join in ("low", "middle", "high"):
+    for join in ("low", "middle", "loop", "high", "drop"):
         before = group(n for k, n in named.items() if k[4] == join)
         keys = [k for k in named if k[3] == join]
         plain = group(named[*k[:3], None, k[4]] for k in keys)
@@ -204,27 +213,37 @@ def features(letters):
 
     steps = {"vary": vary, "numbers": numbers, "leave": leave, "arrive": arrive}
     lookups = "\n".join(
-        f"lookup {name} {{\n" + "\n".join(rules) + f"\n}} {name};" for name, rules in steps.items()
+        f"lookup {name} {{\nlookupflag IgnoreMarks;\n" + "\n".join(rules) + f"\n}} {name};" for name, rules in steps.items()
     )
     systems = "\n".join(f"languagesystem {s} dflt;" for s in ("DFLT", "latn", "cyrl"))
     used = " ".join(f"lookup {name};" for name in steps)
-    return f"{systems}\n{lookups}\nfeature calt {{ {used} }} calt;\n"
+    # A stress mark sits over the middle of its vowel, whichever writing was chosen.
+    stress = [f"markClass {STRESS} <anchor 0 {X_HEIGHT}> @stress;", "feature mark {"]
+    for (ch, *_), name in named.items():
+        if ch in VOWELS:
+            left, _, right, top = bounds[f"uni{ord(ch):04X}"]
+            x = round((left + right) / 2 + SLANT * top / 4)
+            stress.append(f"pos base {name} <anchor {x} {round(top)}> mark @stress;")
+    stress.append("} mark;")
+    return f"{systems}\n{lookups}\nfeature calt {{ {used} }} calt;\n" + "\n".join(stress)
 
 
-def build(source, target):
+def build(source, target, only=None):
     with open(source) as file:
         data = json.load(file)
-    letters = data["letters"]
-    space = round(data["space"])
+    letters = [l for l in data["letters"] if not only or l["ch"] in only]
+    space = round(data["space"] * SCALE)
     box = [[[60, 200, 12], [60, 760, 12], [340, 760, 12], [340, 200, 12], [60, 200, 12]]]
-    jobs = [(".notdef", 400, box)]
-    widths = {".notdef": 400, "space": space}
-    cmap = {0x20: "space", 0xA0: "space"}
+    rise = BASELINE / SCALE - X_HEIGHT / SCALE
+    accent = [[[-6, rise - 55, 17], [22, rise - 95, 16], [58, rise - 140, 14]]]
+    jobs = [(".notdef", 480, box), (STRESS, 0, accent)]
+    widths = {".notdef": 480, "space": space, STRESS: 0}
+    cmap = {0x20: "space", 0xA0: "space", 0x301: STRESS}
     for letter in letters:
         cmap[ord(letter["ch"])] = f"uni{ord(letter['ch']):04X}"
         for d in letter["drawings"]:
             name = glyph_name(letter["ch"], d)
-            widths[name] = round(letter["width"])
+            widths[name] = round(letter["width"] * SCALE)
             jobs.append((name, widths[name], d["strokes"]))
     with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 2) // 2))) as pool:
         drawn = dict(pool.map(draw, jobs, chunksize=64))
@@ -264,13 +283,17 @@ def build(source, target):
         fsSelection=0x40 | 0x80, version=4, achVendID="SUVI",
     )
     font.font["head"].fontRevision = float(VERSION)
-    font.addOpenTypeFeatures(features(letters))
+    font.addOpenTypeFeatures(features(letters, bounds))
     font.font["OS/2"].recalcUnicodeRanges(font.font)
     font.font["OS/2"].recalcCodePageRanges(font.font)
-    font.setupPost(keepGlyphNames=False)
+    font.setupPost(keepGlyphNames=False, underlinePosition=-120, underlineThickness=36)
     font.save(target)
+    web = os.path.splitext(target)[0] + ".woff2"
+    font.font.flavor = "woff2"
+    font.font.save(web)
     check(target, letters)
-    print(f"{target}: {len(order)} glyphs, {len(cmap)} characters, {os.path.getsize(target) // 1024} KB")
+    sizes = " + ".join(f"{os.path.getsize(f) // 1024} KB" for f in (target, web))
+    print(f"{target}: {len(order)} glyphs, {len(cmap)} characters, {sizes}")
 
 
 def check(path, letters):
@@ -278,7 +301,7 @@ def check(path, letters):
     import uharfbuzz as hb
 
     font = hb.Font(hb.Face(hb.Blob.from_file_path(path)))
-    names = [".notdef", "space"] + [glyph_name(l["ch"], d) for l in letters for d in l["drawings"]]
+    names = [".notdef", "space", STRESS] + [glyph_name(l["ch"], d) for l in letters for d in l["drawings"]]
 
     def shape(text):
         buffer = hb.Buffer()
@@ -294,8 +317,10 @@ def check(path, letters):
             pair = shape(a + b)
             out, into = kinds[a]["exit"], kinds[b]["entry"]
             join = {
-                ("base", "middle"): "middle", ("base", "low"): "low", ("high", "middle"): "high",
-                ("high-low", "middle"): "high", ("high-low", "low"): "low",
+                ("base", "middle"): "middle", ("base", "loop"): "loop", ("base", "low"): "low",
+                ("high", "middle"): "high", ("high", "loop"): "drop",
+                ("high-low", "middle"): "high", ("high-low", "loop"): "drop",
+                ("high-low", "low"): "low",
             }.get((out, into))
             left = pair[0].partition("_to")[2] or None
             right = pair[1].partition("_from")[2] or None
@@ -303,8 +328,12 @@ def check(path, letters):
     for ch in joinable:
         four = [n.partition(".")[2].partition("_")[0] for n in shape(ch * 4)]
         assert len(set(four)) == WRITINGS, (ch, four)
+    if {"м", "а"} <= kinds.keys():
+        plain = shape("мама")
+        stressed = shape("ма\u0301ма")
+        assert [n for n in stressed if n != STRESS] == plain and len(stressed) == 5, stressed
     assert [".n" in n for n in shape("7 25")] == [False, False, True, True]
 
 
 if __name__ == "__main__":
-    build(sys.argv[1], sys.argv[2])
+    build(*sys.argv[1:4])

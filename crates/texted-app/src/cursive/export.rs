@@ -16,7 +16,7 @@ struct Source {
 struct Glyphs {
     ch: char,
     width: f32,
-    /// How this letter can be joined from the left: `low`, `middle` or not at all.
+    /// How this letter can be joined from the left: `low`, `middle`, `loop` or not at all.
     entry: &'static str,
     /// Where it lets go: `base`, `high`, `high-low` (also into a low hook) or `lift`.
     exit: &'static str,
@@ -36,7 +36,9 @@ fn name(join: Join) -> &'static str {
     match join {
         Join::Low => "low",
         Join::Middle => "middle",
+        Join::Loop => "loop",
         Join::High => "high",
+        Join::Drop => "drop",
     }
 }
 /// The forms to alternate, such that neighbours in the cycle differ whenever they can.
@@ -58,13 +60,16 @@ pub(crate) fn font_source() -> String {
             let entries: &[_] = match letter.entry {
                 Entry::Fresh | Entry::Grid => &[None],
                 Entry::Low => &[None, Some(Join::Low)],
+                Entry::Middle if letter.begins_low() => &[None, Some(Join::Loop), Some(Join::Drop)],
                 Entry::Middle => &[None, Some(Join::Middle), Some(Join::High)],
             };
             let exits: &[_] = match letter.exit {
                 Exit::Lift => &[None],
-                Exit::Base => &[None, Some(Join::Middle), Some(Join::Low)],
-                Exit::High if joins_low => &[None, Some(Join::High), Some(Join::Low)],
-                Exit::High => &[None, Some(Join::High)],
+                Exit::Base => &[None, Some(Join::Middle), Some(Join::Loop), Some(Join::Low)],
+                Exit::High if joins_low => {
+                    &[None, Some(Join::High), Some(Join::Drop), Some(Join::Low)]
+                }
+                Exit::High => &[None, Some(Join::High), Some(Join::Drop)],
             };
             let mut drawings = Vec::new();
             let beside: &[bool] = if ch.is_ascii_digit() {
@@ -112,6 +117,7 @@ pub(crate) fn font_source() -> String {
                 entry: match letter.entry {
                     Entry::Fresh | Entry::Grid => "fresh",
                     Entry::Low => "low",
+                    Entry::Middle if letter.begins_low() => "loop",
                     Entry::Middle => "middle",
                 },
                 exit: match letter.exit {

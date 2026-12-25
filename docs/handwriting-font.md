@@ -11,6 +11,10 @@ uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Re
 - Every letter has four writings, each in every joining state it can take. The contextual
   alternates feature (`calt`) alternates them and joins the letters; digits beside other
   digits take plainer forms.
+- A combining acute (U+0301) marks the stress over any Cyrillic vowel and does not break
+  the joins.
+- A WOFF2 for web pages is written beside the OTF. Letters are 1.2 times larger in the em
+  than in the editor, to sit well beside other fonts.
 - The build shapes every pair of letters with HarfBuzz and fails if a join is missing.
 - Where an application leaves `calt` off, letters stand apart. Microsoft Word needs
   Font → Advanced → Use Contextual Alternates.

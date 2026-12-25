@@ -56,6 +56,12 @@ pub(super) struct Letter {
     /// Dots, breves and crossbars, written after the word.
     pub marks: Vec<Vec<Node>>,
 }
+impl Letter {
+    /// Whether the first stroke starts well under the x-height, as in «е» and «s».
+    pub fn begins_low(&self) -> bool {
+        self.forms[0].strokes[0][0].at[1] < 0.7
+    }
+}
 #[derive(Clone)]
 pub(super) struct Form {
     pub mood: Mood,
