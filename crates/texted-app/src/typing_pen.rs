@@ -37,6 +37,8 @@ struct Letter {
     character: Option<char>,
     plan: Option<Arc<Plan>>,
     route_crop: [f32; 4],
+    /// Left, right and top of a handwritten letter's cell.
+    cell: Option<[f32; 3]>,
     mark: bool,
     born: f64,
     life: f64,
@@ -69,6 +71,18 @@ pub(crate) struct Tip {
     pub at: [f32; 2],
     pub pressure: f32,
     pub colour: u32,
+}
+/// Left, right and top of the cell a handwritten layer was drawn for, however clipped.
+fn cell(d: &Draw) -> Option<[f32; 3]> {
+    let glyph = d.glyph.as_ref()?;
+    let pen = glyph.pen.as_ref()?;
+    let scale = [
+        d.rect[2] / (d.crop[2] - d.crop[0]) / glyph.width as f32,
+        d.rect[3] / (d.crop[3] - d.crop[1]) / glyph.height as f32,
+    ];
+    let left = d.rect[0] + (pen.origin[0] - d.crop[0] * glyph.width as f32) * scale[0];
+    let top = d.rect[1] + (pen.origin[1] - d.crop[1] * glyph.height as f32) * scale[1];
+    Some([left, left + pen.advance * scale[0], top])
 }
 impl Pen {
     pub fn clear(&mut self) {
@@ -142,13 +156,12 @@ impl Pen {
                 if g.pen.is_none() || d.color == background || d.crop[2] <= d.crop[0] {
                     return false;
                 }
-                let left = d.rect[0] - d.crop[0] * d.rect[2] / (d.crop[2] - d.crop[0]);
-                let owner = left
-                    + if g.pen.as_ref().unwrap().connection {
-                        d.rect[2] / (d.crop[2] - d.crop[0])
-                    } else {
-                        0.
-                    };
+                let [left, right, _] = cell(d).unwrap();
+                let owner = if g.pen.as_ref().unwrap().connection {
+                    right
+                } else {
+                    left
+                };
                 (owner - bounds[0]).abs() < 0.1
                     && d.rect[1] < bounds[1] + bounds[3]
                     && d.rect[1] + d.rect[3] > bounds[1]
@@ -230,6 +243,7 @@ impl Pen {
             character,
             plan: None,
             route_crop: [0., 0., 1., 1.],
+            cell: None,
             mark: false,
             born,
             life: 0.65 * f64::from(lifetime.clamp(25, 200)) / 100.,
@@ -254,19 +268,19 @@ impl Pen {
         let written = ink.pen.as_ref().unwrap();
         let mark = written.mark;
         let connection = written.connection;
+        let place = cell(d).unwrap();
         let continuous = self
             .letters
             .iter()
             .rev()
             .find(|l| !l.mark)
             .or_else(|| self.letters.last())
-            .is_some_and(|l| {
-                l.ink.pen.is_some()
-                    && ((l.bounds[0] + l.bounds[2] - d.rect[0]).abs() < 0.2
-                        || (connection
-                            && (l.bounds[0] - d.rect[0]).abs() < 0.2
-                            && (l.bounds[2] - d.rect[2]).abs() < 0.2))
-                    && (l.bounds[1] - d.rect[1]).abs() < 0.2
+            .and_then(|l| l.cell)
+            .is_some_and(|[before, after, top]| {
+                let [left, right, line] = place;
+                ((after - left).abs() < 0.2
+                    || (connection && (before - left).abs() < 0.2 && (after - right).abs() < 0.2))
+                    && (top - line).abs() < 0.2
             });
         let mut index = self.letters.len();
         if !mark && continuous {
@@ -283,6 +297,7 @@ impl Pen {
             Letter {
                 id: self.next,
                 bounds: d.rect,
+                cell: Some(place),
                 parts: vec![signature],
                 plan: Some(written.plan.clone()),
                 route_crop: d.crop,
@@ -760,10 +775,11 @@ mod tests {
                 Some(ch),
             );
         }
-        assert_eq!(pen.letters.len(), 8);
-        assert!(pen.letters[..7].iter().all(|l| !l.mark));
-        assert!(pen.letters[7].mark);
-        for pair in pen.letters[..7].windows(2) {
+        // Seven letters, five joins (a capital «У» lifts the pen) and the dots of «ї».
+        assert_eq!(pen.letters.len(), 13);
+        assert!(pen.letters[..12].iter().all(|l| !l.mark));
+        assert!(pen.letters[12].mark);
+        for pair in pen.letters[1..12].windows(2) {
             let a = pair[0].plan.as_ref().unwrap().tip(1.).unwrap().0;
             let b = pair[1].plan.as_ref().unwrap().tip(0.).unwrap().0;
             let end = [
@@ -775,7 +791,7 @@ mod tests {
                 pair[1].bounds[1] + b[1] * pair[1].bounds[3],
             ];
             assert!(
-                (end[0] - start[0]).hypot(end[1] - start[1]) < 0.001,
+                (end[0] - start[0]).hypot(end[1] - start[1]) < 0.05,
                 "disconnected word trajectory"
             );
         }

@@ -1,226 +1,90 @@
-//! Suviy's authored, parametric cursive prototype. Curves are the source of both
-//! permanent ink and pen motion. Coordinates and variants contain no frame clock.
+//! Suviy's handwriting: letters authored as pen gestures, joined and varied by rule.
+//! The same curves paint the permanent ink and drive the pen. Nothing here has a clock.
 use crate::{
     graphics::{CachedGlyph, GlyphKey},
     ink_path::Plan,
 };
 use std::sync::Arc;
 type Point = [f32; 2];
-mod alphabet;
-mod copybook;
+mod letters;
+use letters::{letter, Entry, Exit, Letter, Node};
+
+/// Everything is authored in x-heights; these place it in the em.
+const X_HEIGHT: f32 = 0.37;
+const BASELINE: f32 = 0.76;
+const LINE: f32 = 1.12;
+const SLANT: f32 = 0.24;
+/// Half the nib, in ems.
+const NIB: f32 = 0.0155;
+
 pub(crate) struct WrittenStroke {
     pub plan: Arc<Plan>,
     pub mark: bool,
     /// This layer belongs to the following character, though painted in the
-    /// preceding cell. Its owner is one unclipped cell width to the right.
+    /// preceding cell. Its owner is one advance to the right.
     pub connection: bool,
+    /// Top left corner of the letter's cell, in mask pixels from the mask's own corner.
+    /// Slanted ink reaches beyond the cell, so the two differ.
+    pub origin: Point,
+    pub advance: f32,
 }
-pub(crate) fn advance(ch: char) -> Option<f32> {
-    if ch == 'У' {
-        return Some(0.55);
+impl WrittenStroke {
+    /// Where the unclipped mask goes for a cell at `cell`.
+    pub fn rect(&self, cell: Point, mask: &CachedGlyph) -> [f32; 4] {
+        [
+            cell[0] - self.origin[0],
+            cell[1] - self.origin[1],
+            mask.width as f32,
+            mask.height as f32,
+        ]
     }
-    let lower = ch.to_lowercase().next()?;
-    let width = match lower {
-        'і' | 'ї' => 0.23,
-        'г' | 'ґ' => 0.32,
-        'а' | 'и' | 'й' | 'н' | 'п' | 'с' | 'я' | 'е' | 'є' | 'л' | 'о' | 'ь' => 0.39,
-        'к' | 'р' | 'у' | 'б' | 'в' | 'д' | 'з' | 'х' | 'ц' | 'ч' => 0.44,
-        'м' | 'т' | 'ш' | 'ю' => 0.53,
-        'щ' | 'ф' | 'ж' => 0.59,
-        _ => return None,
-    };
-    Some(width * if ch.is_uppercase() { 1.15 } else { 1. })
 }
-fn route(ch: char) -> &'static [Point] {
-    match ch {
-        'а' => &[
-            [0., 1.],
-            [0.25, 0.55],
-            [0.76, 0.12],
-            [0.49, 0.02],
-            [0.2, 0.22],
-            [0.16, 0.7],
-            [0.35, 1.],
-            [0.65, 0.8],
-            [0.79, 0.1],
-            [0.7, 0.82],
-            [0.82, 1.],
-            [1., 1.],
-        ],
-        'м' => &[
-            [0., 1.],
-            [0.17, 0.09],
-            [0.36, 0.95],
-            [0.59, 0.06],
-            [0.78, 0.93],
-            [1., 1.],
-        ],
-        'п' => &[
-            [0., 1.],
-            [0.19, 0.08],
-            [0.13, 0.91],
-            [0.39, 0.14],
-            [0.62, 0.08],
-            [0.79, 0.3],
-            [0.73, 0.87],
-            [0.83, 1.],
-            [1., 1.],
-        ],
-        'и' | 'й' => &[
-            [0., 1.],
-            [0.2, 0.07],
-            [0.12, 0.77],
-            [0.27, 1.],
-            [0.55, 0.71],
-            [0.73, 0.08],
-            [0.65, 0.83],
-            [0.81, 1.],
-            [1., 1.],
-        ],
-        'н' => &[
-            [0., 1.],
-            [0.22, 0.07],
-            [0.13, 0.94],
-            [0.24, 0.56],
-            [0.68, 0.48],
-            [0.79, 0.08],
-            [0.7, 0.85],
-            [0.83, 1.],
-            [1., 1.],
-        ],
-        'ш' => &[
-            [0., 1.],
-            [0.15, 0.06],
-            [0.08, 0.81],
-            [0.23, 1.],
-            [0.37, 0.78],
-            [0.46, 0.06],
-            [0.38, 0.82],
-            [0.52, 1.],
-            [0.68, 0.76],
-            [0.77, 0.07],
-            [0.7, 0.85],
-            [0.85, 1.],
-            [1., 1.],
-        ],
-        'щ' => &[
-            [0., 1.],
-            [0.14, 0.06],
-            [0.08, 0.8],
-            [0.21, 1.],
-            [0.34, 0.76],
-            [0.42, 0.07],
-            [0.35, 0.83],
-            [0.48, 1.],
-            [0.6, 0.72],
-            [0.69, 0.07],
-            [0.63, 0.84],
-            [0.77, 1.],
-            [0.84, 0.92],
-            [0.79, 1.53],
-            [0.66, 1.63],
-            [0.7, 1.28],
-            [1., 1.],
-        ],
-        'у' => &[
-            [0., 1.],
-            [0.19, 0.08],
-            [0.12, 0.8],
-            [0.29, 1.],
-            [0.58, 0.67],
-            [0.73, 0.08],
-            [0.63, 1.27],
-            [0.43, 1.67],
-            [0.22, 1.62],
-            [0.3, 1.35],
-            [0.7, 1.08],
-            [1., 1.],
-        ],
-        'У' => &[
-            [0., 1.],
-            [0.2, -0.55],
-            [0.18, 0.33],
-            [0.4, 0.62],
-            [0.7, 0.15],
-            [0.82, -0.52],
-            [0.68, 0.86],
-            [0.45, 1.56],
-            [0.18, 1.67],
-            [0.22, 1.35],
-            [0.66, 1.07],
-            [1., 1.],
-        ],
-        'к' => &[
-            [0., 1.],
-            [0.23, 0.08],
-            [0.14, 0.96],
-            [0.29, 0.48],
-            [0.7, 0.05],
-            [0.78, 0.18],
-            [0.52, 0.5],
-            [0.27, 0.55],
-            [0.52, 0.6],
-            [0.7, 0.93],
-            [0.84, 1.],
-            [1., 1.],
-        ],
-        'р' => &[
-            [0., 1.],
-            [0.25, 0.08],
-            [0.13, 1.65],
-            [0.23, 0.48],
-            [0.43, 0.1],
-            [0.69, 0.09],
-            [0.83, 0.39],
-            [0.69, 0.82],
-            [0.44, 0.97],
-            [0.61, 1.],
-            [1., 1.],
-        ],
-        'і' | 'ї' => &[[0., 1.], [0.53, 0.08], [0.38, 0.8], [0.57, 1.], [1., 1.]],
-        'с' => &[
-            [0., 1.],
-            [0.17, 0.59],
-            [0.3, 0.18],
-            [0.59, 0.04],
-            [0.76, 0.15],
-            [0.59, 0.04],
-            [0.3, 0.18],
-            [0.17, 0.59],
-            [0.29, 0.94],
-            [0.61, 1.],
-            [1., 1.],
-        ],
-        'т' => &[
-            [0., 1.],
-            [0.13, 0.08],
-            [0.08, 0.91],
-            [0.27, 0.12],
-            [0.4, 0.1],
-            [0.42, 0.42],
-            [0.36, 0.92],
-            [0.58, 0.11],
-            [0.73, 0.09],
-            [0.83, 0.36],
-            [0.76, 0.87],
-            [0.87, 1.],
-            [1., 1.],
-        ],
-        'я' => &[
-            [0., 1.],
-            [0.72, 0.13],
-            [0.52, 0.04],
-            [0.25, 0.17],
-            [0.17, 0.41],
-            [0.37, 0.59],
-            [0.68, 0.49],
-            [0.24, 0.99],
-            [0.73, 0.09],
-            [0.65, 0.85],
-            [0.8, 1.],
-            [1., 1.],
-        ],
-        _ => alphabet::lower(ch),
+
+/// The height and direction in which one letter hands the pen to the next. Both sides
+/// use the same values whatever their variants, so joins always meet.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Join {
+    /// Along the baseline into a hook.
+    Low,
+    /// The usual rising stroke.
+    Middle,
+    /// Across the top, as after «о».
+    High,
+    /// From the top down into a hook.
+    Drop,
+}
+impl Join {
+    fn level(self) -> f32 {
+        match self {
+            Self::Low => 0.05,
+            Self::Middle => 0.5,
+            Self::High => 0.78,
+            Self::Drop => 0.42,
+        }
+    }
+    fn direction(self) -> Point {
+        match self {
+            Self::Low => [1., 0.],
+            Self::Middle => [1., 1.1],
+            Self::High => [1., 0.05],
+            Self::Drop => [1., -0.9],
+        }
+    }
+}
+
+pub(crate) fn advance(ch: char) -> Option<f32> {
+    letter(ch).map(|l| l.width * X_HEIGHT)
+}
+/// How the pen travels from `previous` into `next`, if it stays on the paper.
+pub(crate) fn join(previous: char, next: char) -> Option<Join> {
+    let exit = letter(previous)?.exit;
+    let entry = letter(next)?.entry;
+    match (exit, entry) {
+        (Exit::Lift, _) | (_, Entry::Fresh) => None,
+        (Exit::Base, Entry::Low) => Some(Join::Low),
+        (Exit::Base, Entry::Middle) => Some(Join::Middle),
+        (Exit::High, Entry::Low) => Some(Join::Drop),
+        (Exit::High, Entry::Middle) => Some(Join::High),
     }
 }
 fn hash(mut x: u32) -> u32 {
@@ -230,253 +94,290 @@ fn hash(mut x: u32) -> u32 {
     x = x.wrapping_mul(0x846ca68b);
     x ^ (x >> 16)
 }
+/// Evenly spread over −1..1.
 fn noise(seed: u32) -> f32 {
     hash(seed) as f32 / u32::MAX as f32 * 2. - 1.
 }
-fn spline(points: &[Point]) -> Vec<Point> {
-    sample_curve(points, false)
+fn minus(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1]]
 }
-fn sample_curve(points: &[Point], natural: bool) -> Vec<Point> {
-    let mut out = Vec::new();
+fn unit(v: Point) -> Point {
+    let length = v[0].hypot(v[1]).max(1e-6);
+    [v[0] / length, v[1] / length]
+}
+/// A centripetal Catmull–Rom curve: it passes every point without loops or overshoot.
+fn curve(points: &[Point], out: &mut Vec<Point>) {
+    const STEPS: usize = 14;
+    if points.len() < 2 {
+        out.extend(points);
+        return;
+    }
+    if out.last() != points.first() {
+        out.push(points[0]);
+    }
+    let mirror = |a: Point, b: Point| [2. * a[0] - b[0], 2. * a[1] - b[1]];
     for i in 0..points.len() - 1 {
-        let b = points[i];
-        let c = points[i + 1];
-        // Horizontal endpoint tangents make adjacent cells meet smoothly.
-        let a = if i == 0 && natural && points.first() == points.last() {
-            points[points.len() - 2]
-        } else if i == 0 && natural && b[0] > 0.001 && b[0] < 0.999 {
-            [2. * b[0] - c[0], 2. * b[1] - c[1]]
-        } else if i == 0 {
-            [b[0] - 0.15, c[1]]
-        } else {
-            points[i - 1]
+        let (b, c) = (points[i], points[i + 1]);
+        let a = if i > 0 { points[i - 1] } else { mirror(b, c) };
+        let d = points.get(i + 2).copied().unwrap_or(mirror(c, b));
+        let knot = |p: Point, q: Point| {
+            let v = minus(q, p);
+            v[0].hypot(v[1]).sqrt().max(1e-3)
         };
-        let d = if i + 2 == points.len() && natural && points.first() == points.last() {
-            points[1]
-        } else if i + 2 == points.len() && natural && c[0] > 0.001 && c[0] < 0.999 {
-            [2. * c[0] - b[0], 2. * c[1] - b[1]]
-        } else if i + 2 == points.len() {
-            [c[0] + 0.15, b[1]]
-        } else {
-            points[i + 2]
+        let t1 = knot(a, b);
+        let t2 = t1 + knot(b, c);
+        let t3 = t2 + knot(c, d);
+        let mix = |p: Point, q: Point, from: f32, to: f32, t: f32| -> Point {
+            let k = (t - from) / (to - from);
+            std::array::from_fn(|n| p[n] + (q[n] - p[n]) * k)
         };
-        for step in 0..12 {
-            let t = step as f32 / 12.;
-            out.push(std::array::from_fn(|k| {
-                0.5 * ((2. * b[k])
-                    + (-a[k] + c[k]) * t
-                    + (2. * a[k] - 5. * b[k] + 4. * c[k] - d[k]) * t * t
-                    + (-a[k] + 3. * b[k] - 3. * c[k] + d[k]) * t * t * t)
-            }));
+        for step in 1..=STEPS {
+            let t = t1 + (t2 - t1) * step as f32 / STEPS as f32;
+            let (p, q, r) = (
+                mix(a, b, 0., t1, t),
+                mix(b, c, t1, t2, t),
+                mix(c, d, t2, t3, t),
+            );
+            out.push(mix(mix(p, q, 0., t2, t), mix(q, r, t1, t3, t), t1, t2, t));
         }
     }
-    out.push(*points.last().unwrap());
+}
+fn trace(nodes: &[Node]) -> Vec<Point> {
+    let mut out = Vec::new();
+    let mut run = Vec::new();
+    for node in nodes {
+        run.push(node.at);
+        if node.sharp {
+            curve(&run, &mut out);
+            run = vec![node.at];
+        }
+    }
+    if run.len() > 1 || out.is_empty() {
+        curve(&run, &mut out);
+    }
     out
 }
-pub(crate) fn entry_class(previous: Option<char>, next: char) -> Option<char> {
-    previous
-        .filter(|&c| advance(c).is_some())
-        .map(|c| match copybook::level(c, next) {
-            h if h < 0.3 => 'о',
-            h if h < 0.8 => 'в',
-            _ => 'а',
+/// A single sweep between two points with a given direction at each.
+fn sweep(from: Point, leaving: Point, to: Point, arriving: Point) -> Vec<Point> {
+    let gap = minus(to, from);
+    let reach = gap[0].hypot(gap[1]);
+    let (u, v) = (unit(leaving), unit(arriving));
+    (0..=18)
+        .map(|i| {
+            let t = i as f32 / 18.;
+            let (t2, t3) = (t * t, t * t * t);
+            std::array::from_fn(|k| {
+                (2. * t3 - 3. * t2 + 1.) * from[k]
+                    + (t3 - 2. * t2 + t) * reach * u[k]
+                    + (3. * t2 - 2. * t3) * to[k]
+                    + (t3 - t2) * reach * v[k]
+            })
         })
+        .collect()
 }
-pub(crate) fn render(
-    ch: char,
-    previous: Option<char>,
+fn direction_at_start(points: &[Point]) -> Point {
+    minus(points[1.min(points.len() - 1)], points[0])
+}
+fn direction_at_end(points: &[Point]) -> Point {
+    let n = points.len();
+    minus(points[n - 1], points[n.saturating_sub(2)])
+}
+
+/// The letter's own ink and, separately, the marks written once the word is done.
+pub(crate) fn render(ch: char, entry: Option<Join>, seed: u32, em: f32) -> Vec<Arc<CachedGlyph>> {
+    let Some(letter) = letter(ch) else {
+        return Vec::new();
+    };
+    let hand = Hand::new(letter, seed, em);
+    let mut layers = Vec::new();
+    layers.extend(hand.paint(&hand.body(entry), false, false));
+    if !letter.marks.is_empty() {
+        let marks: Vec<_> = letter.marks.iter().map(|m| trace(m)).collect();
+        layers.extend(hand.paint(&marks, true, false));
+    }
+    layers
+}
+/// The stroke that leaves `ch` for the next letter. It exists only once there is one, so
+/// appending never changes ink that is already on the page.
+pub(crate) fn connection(ch: char, join: Join, seed: u32, em: f32) -> Option<Arc<CachedGlyph>> {
+    let letter = letter(ch)?;
+    let hand = Hand::new(letter, seed, em);
+    hand.paint(&[hand.exit(join)], false, true)
+}
+
+/// One writing of one letter.
+struct Hand {
+    letter: &'static Letter,
+    form: usize,
     seed: u32,
     em: f32,
-) -> Vec<Arc<CachedGlyph>> {
-    let Some(advance) = advance(ch) else {
-        return vec![];
-    };
-    let width = (advance * em).ceil().max(1.) as u32;
-    let height = (em * 1.12).ceil().max(1.) as u32;
-    if width > 2048 || height > 2048 {
-        return vec![];
+}
+impl Hand {
+    fn new(letter: &'static Letter, seed: u32, em: f32) -> Self {
+        Self {
+            letter,
+            form: hash(seed ^ 101) as usize % letter.forms.len(),
+            seed,
+            em,
+        }
     }
-    let authored = copybook::body(ch);
-    let natural = authored.is_some();
-    let strokes = if let Some(mut strokes) = authored {
-        if let Some(previous) = previous.filter(|&c| advance_of(c).is_some()) {
-            copybook::enter(ch, &mut strokes, copybook::level(previous, ch));
+    fn body(&self, entry: Option<Join>) -> Vec<Vec<Point>> {
+        let form = &self.letter.forms[self.form];
+        let mut strokes: Vec<_> = form.strokes.iter().map(|s| trace(s)).collect();
+        if let Some(join) = entry {
+            let first = &mut strokes[0];
+            let start = first[0];
+            let away = unit(direction_at_start(first));
+            let from = [0., join.level()];
+            let arriving = if form.smooth {
+                away
+            } else if away[0] < -0.2 {
+                // An oval begins at its upper right: come over its top, then turn back.
+                [1., -0.75]
+            } else {
+                minus(start, from)
+            };
+            let mut joined = sweep(from, join.direction(), start, arriving);
+            joined.pop();
+            joined.append(first);
+            *first = joined;
+        } else if !form.lead.is_empty() {
+            let mut nodes = form.lead.clone();
+            nodes.extend(&form.strokes[0]);
+            strokes[0] = trace(&nodes);
         }
         strokes
-    } else {
-        let base = if let Some(cap) = alphabet::capital(ch) {
-            cap.to_vec()
-        } else if ch.is_uppercase() && ch != 'У' {
-            route(ch.to_lowercase().next().unwrap())
-                .iter()
-                .map(|&[x, y]| [x, if y < 1. { 1. + (y - 1.) * 1.5 } else { y }])
-                .collect()
-        } else {
-            route(ch).to_vec()
+    }
+    fn exit(&self, join: Join) -> Vec<Point> {
+        let form = &self.letter.forms[self.form];
+        let (from, leaving) = match form.leave {
+            Some(at) => (at, [1., 0.35]),
+            None => {
+                let last = trace(form.strokes.last().unwrap());
+                (*last.last().unwrap(), direction_at_end(&last))
+            }
         };
-        if base.is_empty() {
-            return vec![];
+        sweep(
+            from,
+            leaving,
+            [self.letter.width, join.level()],
+            join.direction(),
+        )
+    }
+    /// Bends a point the way this writing of the letter differs from the model. Points on
+    /// the cell's joining edges never move.
+    fn vary(&self, p: Point) -> Point {
+        let Self { seed, letter, .. } = *self;
+        let ease = |t: f32| {
+            let t = t.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let mut free = 1.;
+        if letter.entry != Entry::Fresh {
+            free *= ease(p[0] / 0.2);
         }
-        let mut base = base;
-        if let Some(previous) = previous.filter(|&c| advance_of(c).is_some()) {
-            base[0][1] = copybook::level(previous, ch);
+        if letter.exit != Exit::Lift {
+            free *= ease((letter.width - p[0]) / 0.18);
+        }
+        // Long loops and tails keep clear of the neighbouring lines.
+        let y = if p[1] > 1. {
+            1. + (p[1] - 1.) * 0.9
+        } else if p[1] < 0. {
+            p[1] * 0.92
         } else {
-            base[0][0] = 0.05;
-        }
-        vec![base]
-    };
-    let upper_join = natural || previous.is_some_and(|c| copybook::level(c, ch) != 1.);
-    let metrics = Metrics {
-        width,
-        height,
-        em,
-        seed,
-        upper_join,
-        natural,
-    };
-    let body: Vec<_> = strokes.into_iter().map(|s| metrics.stroke(&s)).collect();
-    let mut groups = vec![(false, body)];
-    let dots: &[f32] = match ch {
-        'і' => &[0.53],
-        'ї' | 'Ї' => &[0.32, 0.78],
-        _ => &[],
-    };
-    if !dots.is_empty() {
-        let marks = dots
+            p[1]
+        };
+        let tall = letter.entry == Entry::Fresh;
+        let wide = noise(seed ^ 57) * 0.11;
+        let high = noise(seed ^ 31) * if tall { 0.045 } else { 0.10 };
+        let lean = noise(seed ^ 19) * if tall { 0.06 } else { 0.10 };
+        let drift = noise(seed ^ 47) * 0.035;
+        let wave = |salt: u32, a: f32, b: f32| {
+            (p[0] * a + p[1] * b + noise(seed ^ salt) * std::f32::consts::PI).sin() * 0.032
+        };
+        [
+            p[0] + free * (wide * (p[0] - letter.width * 0.5) + lean * y + wave(83, 1.9, 2.6)),
+            y + free * (high * y.clamp(-0.3, 1.) + drift + wave(97, 3.1, 1.4)),
+        ]
+    }
+    /// Ems from the cell's top left corner to pixels.
+    fn place(&self, p: Point) -> Point {
+        let [x, y] = self.vary(p);
+        [
+            (x + SLANT * y) * X_HEIGHT * self.em,
+            (BASELINE - y * X_HEIGHT) * self.em,
+        ]
+    }
+    fn paint(
+        &self,
+        strokes: &[Vec<Point>],
+        mark: bool,
+        connection: bool,
+    ) -> Option<Arc<CachedGlyph>> {
+        let radius = self.em * NIB;
+        let weight = 1. + noise(self.seed ^ 71) * 0.1;
+        let mut inked: Vec<Vec<(Point, f32)>> = strokes
             .iter()
-            .map(|&x| {
-                (0..=12)
+            .map(|stroke| {
+                if let [dot] = stroke[..] {
+                    // A tiny round gives the pen something to write.
+                    let at = self.place(dot);
+                    return (0..=12)
+                        .map(|i| {
+                            let turn = i as f32 * std::f32::consts::TAU / 12.;
+                            let r = self.em * 0.008;
+                            ([at[0] + turn.cos() * r, at[1] + turn.sin() * r], 1.15)
+                        })
+                        .collect();
+                }
+                let points: Vec<_> = stroke.iter().map(|&p| self.place(p)).collect();
+                (0..points.len())
                     .map(|i| {
-                        let angle = i as f32 * std::f32::consts::TAU / 12.;
-                        let mut p =
-                            metrics.convert([x, if ch.is_uppercase() { -0.85 } else { -0.3 }]);
-                        p[0] += angle.cos() * em * 0.006;
-                        p[1] += angle.sin() * em * 0.006;
-                        (p, 1.1)
+                        // The nib presses on the way down and eases on the way up.
+                        let before = points[i.saturating_sub(4)];
+                        let after = points[(i + 4).min(points.len() - 1)];
+                        let down = unit(minus(after, before))[1];
+                        (points[i], (0.96 + 0.2 * down) * weight)
                     })
                     .collect()
             })
             .collect();
-        groups.push((true, marks));
-    } else if matches!(ch, 'й' | 'Й') {
-        groups.push((
-            true,
-            vec![
-                spline(&[[0.35, -0.35], [0.46, -0.18], [0.63, -0.19], [0.78, -0.37]])
-                    .into_iter()
-                    .map(|mut p| {
-                        if ch == 'Й' {
-                            p[1] -= 0.55;
-                        }
-                        (metrics.convert(p), 0.85)
-                    })
-                    .collect(),
-            ],
-        ));
-    }
-    groups
-        .into_iter()
-        .map(|(mark, strokes)| metrics.paint(strokes, mark, false))
-        .collect()
-}
-/// Outgoing ink is added only when a next letter exists. The body cache key and
-/// source masks do not change on append, even while its pen is still writing.
-pub(crate) fn has_connection(ch: char) -> bool {
-    copybook::has_exit(ch)
-}
-pub(crate) fn connection(ch: char, next: char, seed: u32, em: f32) -> Option<Arc<CachedGlyph>> {
-    advance(next)?;
-    let routes = copybook::exit(ch, next)?;
-    let width = (advance(ch)? * em).ceil().max(1.) as u32;
-    let height = (em * 1.12).ceil().max(1.) as u32;
-    if width > 2048 || height > 2048 {
-        return None;
-    }
-    let metrics = Metrics {
-        width,
-        height,
-        em,
-        seed,
-        upper_join: true,
-        natural: true,
-    };
-    let strokes = routes.iter().map(|r| metrics.stroke(r)).collect();
-    Some(metrics.paint(strokes, false, true))
-}
-#[derive(Clone, Copy)]
-struct Metrics {
-    width: u32,
-    height: u32,
-    em: f32,
-    seed: u32,
-    upper_join: bool,
-    natural: bool,
-}
-impl Metrics {
-    fn convert(&self, p: Point) -> Point {
-        let Self {
-            width,
-            em,
-            seed,
-            upper_join,
-            ..
-        } = *self;
-        let lean = noise(seed ^ 19) * 0.035 + if self.natural { 0.16 } else { 0. };
-        let height_variation = 1. + noise(seed ^ 31) * 0.045;
-        let drift = noise(seed ^ 47) * 0.012;
-        let taper = (std::f32::consts::PI * p[0].clamp(0., 1.)).sin().powi(2);
-        let height_scale = if upper_join {
-            1. + (height_variation - 1.) * taper
-        } else {
-            height_variation
-        };
-        [
-            ((p[0] + (lean * (1. - p[1]) + noise(seed ^ 57) * 0.045 * (p[0] - 0.5)) * taper)
-                .clamp(0., 1.))
-                * width as f32,
-            (0.76 + (p[1] - 1.) * 0.37 * height_scale + drift * taper) * em,
-        ]
-    }
-    fn stroke(&self, points: &[Point]) -> Vec<(Point, f32)> {
-        let points = if points.len() == 1 {
-            points.to_vec()
-        } else {
-            sample_curve(points, self.natural)
-        };
-        points
-            .into_iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let edge = (std::f32::consts::PI * p[0].clamp(0., 1.)).sin().powi(2);
-                let pressure =
-                    0.85 + edge * (0.13 * (i as f32 * 0.07).sin() + noise(self.seed ^ 71) * 0.08);
-                (self.convert(p), pressure)
-            })
-            .collect()
-    }
-    fn paint(
-        &self,
-        strokes: Vec<Vec<(Point, f32)>>,
-        mark: bool,
-        connection: bool,
-    ) -> Arc<CachedGlyph> {
-        let Self {
-            width, height, em, ..
-        } = *self;
-        let radius = em * 0.014;
-        let mut pixmap = tiny_skia::Pixmap::new(width, height).unwrap();
+        let edge = radius * 1.4 + 1.;
+        let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (p, _) in inked.iter().flatten() {
+            bounds[0] = bounds[0].min(p[0] - edge);
+            bounds[1] = bounds[1].min(p[1] - edge);
+            bounds[2] = bounds[2].max(p[0] + edge);
+            bounds[3] = bounds[3].max(p[1] + edge);
+        }
+        let left = bounds[0].floor();
+        let top = bounds[1].max(0.).floor();
+        let width = (bounds[2] - left).ceil();
+        let height = (bounds[3].min(LINE * self.em) - top).ceil();
+        if !(1. ..=2048.).contains(&width) || !(1. ..=2048.).contains(&height) {
+            return None;
+        }
+        let (width, height) = (width as u32, height as u32);
+        for (p, _) in inked.iter_mut().flatten() {
+            p[0] -= left;
+            p[1] -= top;
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
         let mut paint = tiny_skia::Paint::default();
         paint.set_color_rgba8(255, 255, 255, 255);
-        for stroke in &strokes {
+        for stroke in &inked {
             for pair in stroke.windows(2) {
                 let mut path = tiny_skia::PathBuilder::new();
                 path.move_to(pair[0].0[0], pair[0].0[1]);
                 path.line_to(pair[1].0[0], pair[1].0[1]);
+                let Some(path) = path.finish() else {
+                    continue;
+                };
                 pixmap.stroke_path(
-                    &path.finish().unwrap(),
+                    &path,
                     &paint,
                     &tiny_skia::Stroke {
-                        width: radius * 2. * (pair[0].1 + pair[1].1) * 0.5,
+                        width: radius * (pair[0].1 + pair[1].1),
                         line_cap: tiny_skia::LineCap::Round,
                         ..Default::default()
                     },
@@ -485,24 +386,21 @@ impl Metrics {
                 );
             }
         }
-        let plan = Plan::traced(width, height, &strokes, radius);
-        Arc::new(CachedGlyph {
+        Some(Arc::new(CachedGlyph {
             key: GlyphKey(crate::graphics::next_font_id(), 0),
             smooth: true,
             width,
             height,
             coverage: pixmap.data().chunks_exact(4).map(|p| p[3]).collect(),
             pen: Some(Arc::new(WrittenStroke {
-                plan: Arc::new(plan),
+                plan: Arc::new(Plan::traced(width, height, &inked, radius)),
                 mark,
                 connection,
+                origin: [-left, -top],
+                advance: self.letter.width * X_HEIGHT * self.em,
             })),
-        })
+        }))
     }
-}
-
-fn advance_of(ch: char) -> Option<f32> {
-    advance(ch)
 }
 
 #[cfg(test)]
@@ -513,115 +411,156 @@ mod tests {
         editor_typography::VectorFont,
         graphics::DrawList,
     };
-    #[test]
-    fn routes_join_exactly_and_variants_are_stable() {
-        for word in ["мама", "пишу", "Україна", "щастя"] {
-            let mut previous = None;
-            for (i, ch) in word.chars().enumerate() {
-                let a = render(ch, previous, i as u32, 72.);
-                let b = render(ch, previous, i as u32, 72.);
-                assert!(!a.is_empty());
-                assert_eq!(a[0].coverage, b[0].coverage);
-                let p = &a[0].pen.as_ref().unwrap().plan;
-                let start = p.tip(0.).unwrap().0;
-                let end = p.tip(1.).unwrap().0;
-                if previous.is_some() {
-                    assert!(start[0].abs() < 0.0001);
-                }
-                assert!((end[0] - 1.).abs() < 0.0001);
-                if previous.is_some() {
-                    assert!((start[1] - end[1]).abs() < 0.0001);
-                }
-                for step in 0..100 {
-                    assert!(p.tip(step as f32 / 100.).is_some(), "lift inside {ch}");
-                }
-                assert_eq!(p.coverage(&a[0], 1.), a[0].coverage);
-                previous = Some(ch);
-            }
-        }
-        assert_ne!(
-            render('а', Some('м'), 1, 72.)[0].coverage,
-            render('а', Some('м'), 2, 72.)[0].coverage
-        );
+    const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяabcdefghijklmnopqrstuvwxyz";
+
+    /// The nib's position in cell pixels at `time` along a layer.
+    fn nib(layer: &CachedGlyph, time: f32) -> Point {
+        let pen = layer.pen.as_ref().unwrap();
+        let at = pen.plan.tip(time).unwrap().0;
+        [
+            at[0] * layer.width as f32 - pen.origin[0],
+            at[1] * layer.height as f32 - pen.origin[1],
+        ]
     }
     #[test]
-    fn full_ukrainian_alphabet_has_connected_routes_and_correct_marks() {
-        for (i, ch) in "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяАБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯ"
+    fn every_letter_digit_and_common_sign_is_authored() {
+        let upper = SMALL.to_uppercase();
+        for ch in SMALL
             .chars()
-            .enumerate()
+            .chain(upper.chars())
+            .chain("0123456789.,:;!?…-–—'’«»„“”()/+=".chars())
         {
-            let layers = render(ch, Some('а'), i as u32, 64.);
-            assert!(!layers.is_empty(), "missing {ch}");
-            assert!(layers[0].coverage.iter().any(|&a| a > 128), "empty {ch}");
-            let plan = &layers[0].pen.as_ref().unwrap().plan;
-            let a = plan.tip(0.).unwrap().0;
-            let b = plan.tip(1.).unwrap().0;
-            assert!(
-                a[0].abs() < 0.0001 && (has_connection(ch) || (b[0] - 1.).abs() < 0.0001),
-                "broken join {ch}"
-            );
-            for step in 0..100 {
-                if let Some((p, _)) = plan.tip(step as f32 / 100.) {
-                    assert!((0.0..=1.0).contains(&p[1]), "clipped {ch}");
+            assert!(advance(ch).is_some(), "missing {ch}");
+            for seed in 0..12 {
+                let layers = render(ch, None, seed, 32.);
+                let marked = !letter(ch).unwrap().marks.is_empty();
+                assert_eq!(layers.len(), 1 + usize::from(marked), "marks of {ch}");
+                for layer in &layers {
+                    assert!(layer.coverage.iter().any(|&a| a > 128), "empty {ch}");
+                    let pen = layer.pen.as_ref().unwrap();
+                    assert!(
+                        pen.origin[1] <= 0.
+                            && layer.height as f32 - pen.origin[1] <= (32. * LINE).ceil() + 1.,
+                        "{ch} leaves its line"
+                    );
+                    assert_eq!(pen.plan.coverage(layer, 1.), layer.coverage);
                 }
             }
+        }
+    }
+    #[test]
+    fn no_writing_of_any_letter_is_cut_by_its_line() {
+        let upper = SMALL.to_uppercase();
+        for ch in SMALL
+            .chars()
+            .chain(upper.chars())
+            .chain("0123456789„“()/?!".chars())
+        {
+            for seed in 0..400 {
+                let hand = Hand::new(letter(ch).unwrap(), seed, 1.);
+                let marks = hand.letter.marks.iter().map(|m| trace(m));
+                for p in hand.body(None).into_iter().chain(marks).flatten() {
+                    let y = hand.place(p)[1];
+                    assert!(
+                        y > NIB * 1.2 && y < LINE - NIB * 1.2,
+                        "{ch} is cut at {y} with seed {seed}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn joins_meet_for_every_pair_whatever_the_variants() {
+        for a in SMALL.chars().chain("АДКМЯALRZ".chars()) {
+            for b in SMALL.chars() {
+                let Some(join) = join(a, b) else {
+                    assert_eq!(letter(a).unwrap().exit, Exit::Lift);
+                    continue;
+                };
+                for (left, right) in [(1, 2), (37, 912)] {
+                    let link = connection(a, join, left, 24.).unwrap();
+                    let next = render(b, Some(join), right, 24.);
+                    let (end, start) = (nib(&link, 1.), nib(&next[0], 0.));
+                    let width = advance(a).unwrap() * 24.;
+                    assert!(
+                        (end[0] - width - start[0]).abs() < 0.05
+                            && (end[1] - start[1]).abs() < 0.05,
+                        "gap in {a}{b}: {end:?} {start:?}"
+                    );
+                }
+            }
+        }
+        for pair in ["аА", "О.", "а1", "1а", "а ", "’я"] {
+            let mut chars = pair.chars();
             assert_eq!(
-                layers.len(),
-                if matches!(ch, 'і' | 'ї' | 'й' | 'Ї' | 'Й') {
-                    2
-                } else {
-                    1
-                },
-                "marks {ch}"
+                join(chars.next().unwrap(), chars.next().unwrap()),
+                None,
+                "{pair}"
             );
         }
     }
     #[test]
-    fn contextual_connections_meet_every_lowercase_without_seed_dependent_gaps() {
-        for previous in ['о', 'О', 'в', 'ь', 'б'] {
-            for ch in "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя".chars() {
-                let link = connection(previous, ch, 91, 72.).unwrap();
-                let end = link.pen.as_ref().unwrap().plan.tip(1.).unwrap().0;
-                for seed in [0, 37, 912] {
-                    let right = render(ch, Some(previous), seed, 72.);
-                    let start = right[0].pen.as_ref().unwrap().plan.tip(0.).unwrap().0;
-                    assert!(
-                        (end[1] - start[1]).abs() < 0.0001,
-                        "gap in {previous}{ch} seed {seed}"
-                    );
-                    assert!(start[0].abs() < 0.0001 && (end[0] - 1.).abs() < 0.0001);
-                }
-                assert_eq!(
-                    link.pen.as_ref().unwrap().plan.coverage(&link, 1.),
-                    link.coverage
+    fn a_joined_letter_and_its_exit_are_one_line() {
+        for ch in SMALL
+            .chars()
+            .filter(|&c| letter(c).unwrap().forms.iter().all(|f| f.leave.is_none()))
+        {
+            for seed in 0..6 {
+                let body = render(ch, None, seed, 72.);
+                let link = connection(ch, Join::Middle, seed, 72.).unwrap();
+                let (end, start) = (nib(&body[0], 1.), nib(&link, 0.));
+                assert!(
+                    (end[0] - start[0]).hypot(end[1] - start[1]) < 0.05,
+                    "{ch} breaks before its join"
                 );
             }
         }
-        let high = connection('о', 'о', 0, 72.).unwrap();
-        let low = connection('о', 'я', 0, 72.).unwrap();
-        assert!(
-            high.pen.as_ref().unwrap().plan.tip(1.).unwrap().0[1]
-                < low.pen.as_ref().unwrap().plan.tip(1.).unwrap().0[1] - 0.2
-        );
-        assert!(connection('о', ' ', 0, 72.).is_none());
     }
     #[test]
-    fn oval_motion_is_counterclockwise_and_separate_strokes_lift_the_nib() {
-        for ch in ['о', 'О'] {
+    fn the_same_letter_is_written_visibly_differently_but_never_changes_afterwards() {
+        for ch in SMALL.chars() {
+            let trail = |seed: u32| -> Vec<Point> {
+                let layer = render(ch, None, seed, 100.);
+                (0..=60)
+                    .map(|i| {
+                        layer[0]
+                            .pen
+                            .as_ref()
+                            .unwrap()
+                            .plan
+                            .tip(i as f32 / 60.)
+                            .map_or([0., 0.], |_| nib(&layer[0], i as f32 / 60.))
+                    })
+                    .collect()
+            };
+            assert_eq!(trail(5), trail(5));
+            // Average distance between neighbouring writings, in ems.
+            let mut apart = 0.;
+            for seed in 0..10 {
+                let (a, b) = (trail(seed), trail(seed + 1));
+                apart += a
+                    .iter()
+                    .zip(&b)
+                    .map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]))
+                    .sum::<f32>()
+                    / a.len() as f32
+                    / 100.;
+            }
+            assert!(apart / 10. > 0.015, "{ch} varies only by {}", apart / 10.);
+        }
+    }
+    #[test]
+    fn ovals_run_counterclockwise_and_separate_strokes_lift_the_nib() {
+        for ch in ['о', 'О', 'a', 'с'] {
             let ink = render(ch, None, 17, 96.);
-            let plan = &ink[0].pen.as_ref().unwrap().plan;
-            let points: Vec<_> = (0..=300)
-                .map(|i| plan.tip(i as f32 / 300.).unwrap().0)
-                .collect();
-            let signed_area: f32 = points
+            let points: Vec<_> = (0..=300).map(|i| nib(&ink[0], i as f32 / 300.)).collect();
+            let area: f32 = points
                 .windows(2)
                 .map(|p| p[0][0] * p[1][1] - p[1][0] * p[0][1])
                 .sum();
-            assert!(signed_area < -0.05, "oval motion reversed: {ch}");
-            assert!((points[0][0] - points[300][0]).abs() < 0.0001);
-            assert!((points[0][1] - points[300][1]).abs() < 0.0001);
+            assert!(area < 0., "oval motion reversed: {ch}");
         }
-        for ch in ['Н', 'П', 'Т'] {
+        for ch in ['Н', 'П', 'Т', 'к', 'ю'] {
             let ink = render(ch, None, 17, 96.);
             let plan = &ink[0].pen.as_ref().unwrap().plan;
             assert!(
@@ -629,76 +568,62 @@ mod tests {
                 "missing pen lift in {ch}"
             );
         }
-        let link = connection('б', 'а', 17, 96.).unwrap();
-        assert!((0..1000).any(|i| link
-            .pen
-            .as_ref()
-            .unwrap()
-            .plan
-            .tip(i as f32 / 1000.)
-            .is_none()));
-        let ink = render('б', None, 17, 96.);
-        let plan = &ink[0].pen.as_ref().unwrap().plan;
-        let start = plan.tip(0.).unwrap().0;
-        let end = plan.tip(1.).unwrap().0;
-        assert!(
-            end[1] < start[1] - 0.2,
-            "б must finish with the rising flag"
-        );
     }
     #[test]
-    fn alphabet_review() {
+    fn sheets_review() {
         review(
             "alphabet",
             &[
                 "а б в г ґ д е є ж з и і ї й к л м",
                 "н о п р с т у ф х ц ч ш щ ь ю я",
-                "А Б В Г Ґ Д Е Є Ж З И І Ї Й К Л М",
-                "Н О П Р С Т У Ф Х Ц Ч Ш Щ Ь Ю Я",
-                "Їжак щойно з’їв яблуко. Єдність і любов.",
-                "Ґанок біля хати. Дніпро, Київ, Львів.",
+                "А Б В Г Ґ Д Е Є Ж З И І Ї Й К Л",
+                "М Н О П Р С Т У Ф Х Ц Ч Ш",
+                "Щ Ь Ю Я  0 1 2 3 4 5 6 7 8 9",
+                "« » „ “ ( ) ? ! : ; … - – — + = /",
             ],
         );
-    }
-    #[test]
-    fn oval_review() {
         review(
-            "pairs",
+            "latin",
             &[
-                "о а оо аа оа ао Оо Аа Оа Ао",
-                "об ов ог од ое оє ож оз ои оі ої ой",
-                "ок ол ом он оп ор ос от оу оф ох",
-                "оц оч ош ощ оь ою оя Оо Оі Ом Он",
-                "Око коло молоко слово основа",
-                "Аа Бб Вв Гг Ґґ Дд Ее Єє Жж Зз",
+                "a b c d e f g h i j k l m n o",
+                "p q r s t u v w x y z",
+                "A B C D E F G H I J K L M",
+                "N O P Q R S T U V W X Y Z",
+                "The quick brown fox jumps over",
+                "the lazy dog. Suviy editor, hello!",
             ],
         );
-    }
-    #[test]
-    fn words_review() {
         review(
             "words",
             &[
-                "Щоденник записую щовечора удома",
+                "Щоденник записую щовечора вдома",
                 "Сьогодні добре працював, їжа смачна",
-                "вікно жовте, хліб, цукор, буква Ґ",
-                "аааааааа  нннннннн  оооооооо",
-                "дддддддд  кккккккк  рррррррр",
+                "Жовте вікно, хліб, цукор, буква Ґ",
+                "Diary: Привіт, hello, 25 грудня 2026",
                 "тепле літо, зелений ліс, глибока ріка",
+                "з’їв яблуко — любов, юшка, об’єднання",
             ],
         );
-    }
-    #[test]
-    fn copybook_review() {
         review(
-            "copybook",
+            "repeats",
             &[
-                "о О оо оя оа ао ом он ол ор",
-                "р ри ра ро ру ря мир море",
-                "б би бо об уб дуб баба боби",
-                "в ви во вв ь ьи ьо нь льон",
-                "Ее Не Ні На Пп Па По Тт Та Ти",
-                "Емма Ніна Полтава Тарас Дніпро",
+                "аааааааа  нннннннн  оооооооо",
+                "дддддддд  кккккккк  рррррррр",
+                "вввввввв  зззззззз  уууууууу",
+                "ееееееее  тттттттт  яяяяяяяя",
+                "мама мама мама мама мама",
+                "вода вода вода  book book book",
+            ],
+        );
+        review(
+            "pairs",
+            &[
+                "ол ом оя ов оо об од ок ос от ою",
+                "вл вм вя ви ве во вв ьо ью юл юм",
+                "ал ам ая аб ав аг аґ ад ає аж аз",
+                "ху цу чу шу щу фу єю її йо лл мм",
+                "бо ба би бу бр фа фо фі рр ро ря",
+                "br os we vi wo th ff ll sh qu ing",
             ],
         );
     }
@@ -741,50 +666,5 @@ mod tests {
             ppm,
         )
         .unwrap();
-    }
-    #[test]
-    fn prototype_review() {
-        let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
-            return;
-        };
-        let mut draws = DrawList::default();
-        draws.reset(0x23201b);
-        for (row, (family, text)) in [
-            (VectorFontFamily::Caveat, "мама   пишу   Україна   щастя"),
-            (VectorFontFamily::Cursive, "мама   пишу   Україна   щастя"),
-            (VectorFontFamily::Cursive, "мама мама мама   пишу пишу"),
-            (VectorFontFamily::Cursive, "Україна   щастя   і ї й"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut font = VectorFont::new(VectorTypography {
-                family,
-                size_px: 72,
-                ..Default::default()
-            });
-            font.draw_at(
-                &mut draws,
-                text,
-                [24., 15. + row as f32 * 120.],
-                [0., 0., 1100., 520.],
-                0xf2e5cd,
-                row,
-                0,
-            );
-        }
-        let mut raster = crate::raster::Rasterizer::default();
-        let pixels = raster
-            .render(
-                &draws,
-                1100,
-                520,
-                crate::framebuffer::ScreenMapping::new((1100, 520), None),
-            )
-            .unwrap();
-        let mut ppm = b"P6\n1100 520\n255\n".to_vec();
-        ppm.extend(pixels);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(std::path::PathBuf::from(dir).join("cursive.ppm"), ppm).unwrap();
     }
 }

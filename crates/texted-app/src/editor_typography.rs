@@ -30,8 +30,8 @@ pub(crate) struct VectorFont {
     pub(crate) source: Option<texted_buffer::BufferSnapshot>,
     shapes: RefCell<BoundedCache<String, Arc<ShapedText>>>,
     ink: BoundedCache<Vec<u32>, Option<Ink>>,
-    cursive: BoundedCache<(char, Option<char>, u32), Vec<Arc<CachedGlyph>>>,
-    connections: BoundedCache<(char, Option<char>, u32), Arc<CachedGlyph>>,
+    cursive: BoundedCache<(char, Option<crate::cursive::Join>, u32), Vec<Arc<CachedGlyph>>>,
+    connections: BoundedCache<(char, Option<crate::cursive::Join>, u32), Arc<CachedGlyph>>,
 }
 impl VectorFont {
     pub fn new(mut settings: VectorTypography) -> Self {
@@ -66,7 +66,9 @@ impl VectorFont {
                 self.settings.family,
                 &chunk,
                 self.settings.kerning,
-                self.settings.ligatures,
+                // Handwriting joins letters itself; a ligature would hide them from it.
+                self.settings.ligatures
+                    && self.settings.family != crate::appearance::VectorFontFamily::Cursive,
             ) {
                 run.source = run.source.start + at..run.source.end + at;
                 if chars[run.source.clone()].iter().all(|c| c.is_control()) {
@@ -179,10 +181,14 @@ impl VectorFont {
                             ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9)
                     },
                 ) ^ ch as u32;
-                let previous = crate::cursive::entry_class(previous, ch);
-                let key = (ch, previous, seed);
+                let cell = [
+                    origin[0] + shaped.metrics.carets[run.source.start],
+                    origin[1],
+                ];
+                let entry = previous.and_then(|p| crate::cursive::join(p, ch));
+                let key = (ch, entry, seed);
                 if self.cursive.get(&key).is_none() {
-                    let layers = crate::cursive::render(ch, previous, seed, em);
+                    let layers = crate::cursive::render(ch, entry, seed, em);
                     let cost = layers
                         .iter()
                         .map(|g| {
@@ -191,44 +197,23 @@ impl VectorFont {
                         .sum();
                     self.cursive.insert(key, layers, cost);
                 }
-                if let Some(layers) = self.cursive.get(&key) {
-                    for mask in layers {
-                        target.push_within(
-                            [
-                                origin[0] + shaped.metrics.carets[run.source.start],
-                                origin[1],
-                                run.cluster.advance * em,
-                                em * 1.12,
-                            ],
-                            area,
-                            color,
-                            Some(mask.clone()),
-                        );
-                    }
+                for mask in self.cursive.get(&key).into_iter().flatten() {
+                    let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                    target.push_within(rect, area, color, Some(mask.clone()));
                 }
-                if let Some(&next) = chars.get(run.source.end).filter(|&&next| {
-                    crate::cursive::has_connection(ch) && crate::cursive::advance(next).is_some()
-                }) {
-                    let key = (ch, crate::cursive::entry_class(Some(ch), next), seed);
+                let next = chars.get(run.source.end);
+                if let Some(join) = next.and_then(|&next| crate::cursive::join(ch, next)) {
+                    let key = (ch, Some(join), seed);
                     if self.connections.get(&key).is_none() {
-                        if let Some(mask) = crate::cursive::connection(ch, next, seed, em) {
+                        if let Some(mask) = crate::cursive::connection(ch, join, seed, em) {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
                             self.connections.insert(key, mask, cost);
                         }
                     }
                     if let Some(mask) = self.connections.get(&key) {
-                        target.push_within(
-                            [
-                                origin[0] + shaped.metrics.carets[run.source.start],
-                                origin[1],
-                                run.cluster.advance * em,
-                                em * 1.12,
-                            ],
-                            area,
-                            color,
-                            Some(mask.clone()),
-                        );
+                        let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                        target.push_within(rect, area, color, Some(mask.clone()));
                     }
                 }
                 continue;
@@ -458,7 +443,7 @@ mod tests {
                 .draws
                 .iter()
                 .filter_map(|d| d.glyph.as_ref())
-                .filter(|g| g.pen.as_ref().is_some_and(|p| !p.mark));
+                .filter(|g| g.pen.as_ref().is_some_and(|p| !p.mark && !p.connection));
             let ids = (0..snap.content.len_chars())
                 .filter(|&i| crate::cursive::advance(snap.content.char(i)).is_some())
                 .map(|i| snap.character_ids.get(i).unwrap());
