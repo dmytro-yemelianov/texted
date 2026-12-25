@@ -518,6 +518,10 @@ impl Appearance {
             self.editor_typography().line_spacing
         }
     }
+    /// Whether the editor writes with the handwriting face.
+    pub fn handwriting(&self) -> bool {
+        self.vector_editor() && self.vector_typography.family == VectorFontFamily::Cursive
+    }
     pub fn vector_editor(&self) -> bool {
         self.editor_render == EditorRender::Vector
     }
@@ -628,6 +632,22 @@ pub struct VectorTypography {
     pub line_spacing: u16,
     pub kerning: bool,
     pub ligatures: bool,
+    /// How far the handwriting nib is turned, in percent: 0 is a round point, 100 a broad
+    /// edge that thickens downstrokes. Left out of files while unused.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub nib_tilt: u8,
+    /// How hurried the handwriting is, in percent: 0 is careful, 100 a doctor's scrawl.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub writing_speed: u8,
+    /// Whether letters typed faster are also written faster.
+    #[serde(skip_serializing_if = "is_true")]
+    pub typing_pace: bool,
+}
+fn is_true(v: &bool) -> bool {
+    *v
+}
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 impl Default for VectorTypography {
     fn default() -> Self {
@@ -638,6 +658,9 @@ impl Default for VectorTypography {
             line_spacing: 150,
             kerning: true,
             ligatures: true,
+            nib_tilt: 0,
+            writing_speed: 0,
+            typing_pace: true,
         }
     }
 }
@@ -646,6 +669,8 @@ impl VectorTypography {
         self.size_px = self.size_px.clamp(12, 96);
         self.zoom_percent = self.zoom_percent.clamp(10, 800);
         self.line_spacing = self.line_spacing.clamp(100, 180);
+        self.nib_tilt = self.nib_tilt.min(100);
+        self.writing_speed = self.writing_speed.min(100);
     }
     pub fn pixels(self) -> f32 {
         f32::from(self.size_px) * f32::from(self.zoom_percent) / 100.0
@@ -968,11 +993,16 @@ mod editor_vector_compatibility {
             line_spacing: 999,
             kerning: false,
             ligatures: false,
+            nib_tilt: 200,
+            writing_speed: 200,
+            typing_pace: false,
         };
         value.normalize().unwrap();
         assert_eq!(value.vector_typography.size_px, 96);
         assert_eq!(value.vector_typography.zoom_percent, 800);
         assert_eq!(value.vector_typography.line_spacing, 180);
+        assert_eq!(value.vector_typography.nib_tilt, 100);
+        assert_eq!(value.vector_typography.writing_speed, 100);
         assert_eq!(value.typography, pixel);
         let restored: Appearance =
             serde_json::from_str(&serde_json::to_string(&value).unwrap()).unwrap();

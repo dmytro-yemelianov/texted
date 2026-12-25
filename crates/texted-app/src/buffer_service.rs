@@ -45,7 +45,7 @@ pub enum Command {
     LoadAnnotated {
         content: ropey::Rope,
         paragraphs: Vec<texted_buffer::paragraphs::ParagraphMark>,
-        handwriting: Option<texted_buffer::character_ids::SavedCharacterIds>,
+        handwriting: Option<Box<texted_buffer::character_ids::SavedCharacterIds>>,
     },
     ParagraphStyle {
         context: EditContext,
@@ -547,7 +547,7 @@ mod tests {
                 Command::LoadAnnotated {
                     content: snapshot.content.clone(),
                     paragraphs: vec![],
-                    handwriting: Some(saved.clone()),
+                    handwriting: Some(Box::new(saved.clone())),
                 },
             ),
         );
@@ -565,7 +565,7 @@ mod tests {
                 Command::LoadAnnotated {
                     content: ropey::Rope::from_str("інше"),
                     paragraphs: vec![],
-                    handwriting: Some(saved),
+                    handwriting: Some(Box::new(saved)),
                 },
             ),
         );
@@ -595,7 +595,7 @@ mod tests {
                 Command::LoadAnnotated {
                     content: snapshot.content.clone(),
                     paragraphs: snapshot.paragraphs.as_ref().clone(),
-                    handwriting: Some(snapshot.character_ids.archive(&snapshot.content)),
+                    handwriting: Some(Box::new(snapshot.character_ids.archive(&snapshot.content))),
                 },
             ),
         );

@@ -25,7 +25,7 @@ impl Feedback {
     pub fn bursts(command: &crate::commands::EditorCommand) -> usize {
         use crate::commands::EditorCommand as C;
         match command {
-            C::Insert(text) => text.chars().take(32).count(),
+            C::Insert(text) | C::Write { text, .. } => text.chars().take(32).count(),
             C::Delete { .. }
             | C::Move { .. }
             | C::MoveVisual { .. }

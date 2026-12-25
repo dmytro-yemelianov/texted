@@ -25,13 +25,15 @@ struct Ink {
     mask: Arc<CachedGlyph>,
     rect: page::Rect,
 }
+/// A written letter: character, join, seed, typing pace and whether a digit follows a digit.
+type WrittenKey = (char, Option<crate::cursive::Join>, u32, u8, bool);
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
     pub(crate) source: Option<texted_buffer::BufferSnapshot>,
     shapes: RefCell<BoundedCache<String, Arc<ShapedText>>>,
     ink: BoundedCache<Vec<u32>, Option<Ink>>,
-    cursive: BoundedCache<(char, Option<char>, u32), Vec<Arc<CachedGlyph>>>,
-    connections: BoundedCache<(char, Option<char>, u32), Arc<CachedGlyph>>,
+    cursive: BoundedCache<WrittenKey, Vec<Arc<CachedGlyph>>>,
+    connections: BoundedCache<WrittenKey, Arc<CachedGlyph>>,
 }
 impl VectorFont {
     pub fn new(mut settings: VectorTypography) -> Self {
@@ -66,7 +68,9 @@ impl VectorFont {
                 self.settings.family,
                 &chunk,
                 self.settings.kerning,
-                self.settings.ligatures,
+                // Handwriting joins letters itself; a ligature would hide them from it.
+                self.settings.ligatures
+                    && self.settings.family != crate::appearance::VectorFontFamily::Cursive,
             ) {
                 run.source = run.source.start + at..run.source.end + at;
                 if chars[run.source.clone()].iter().all(|c| c.is_control()) {
@@ -156,6 +160,7 @@ impl VectorFont {
     ) {
         let shaped = self.shape(text);
         let em = self.settings.pixels();
+        let style = crate::cursive::Style::of(&self.settings);
         let chars: Vec<_> = text.chars().collect();
         for run in &shaped.runs {
             if self.settings.family == crate::appearance::VectorFontFamily::Cursive
@@ -167,22 +172,31 @@ impl VectorFont {
                 let identity = self.source.as_ref().and_then(|snap| {
                     (line < snap.total_lines)
                         .then(|| snap.content.line_to_char(line) + source_col + run.source.start)
-                        .and_then(|at| snap.character_ids.get(at))
+                        .and_then(|at| snap.character_ids.written(at))
                 });
+                let pace = identity
+                    .filter(|_| self.settings.typing_pace)
+                    .map_or(0, |(_, pace)| pace);
+                let mut style = style.at_pace(pace);
+                style.among = ch.is_ascii_digit() && previous.is_some_and(|p| p.is_ascii_digit());
                 let seed = identity.map_or_else(
                     || {
                         (line as u32).wrapping_mul(0x9e3779b9)
                             ^ ((source_col + run.source.start) as u32).wrapping_mul(0x85ebca6b)
                     },
-                    |id| {
+                    |(id, _)| {
                         (id as u32).wrapping_mul(0x85ebca6b)
                             ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9)
                     },
                 ) ^ ch as u32;
-                let previous = crate::cursive::entry_class(previous, ch);
-                let key = (ch, previous, seed);
+                let cell = [
+                    origin[0] + shaped.metrics.carets[run.source.start],
+                    origin[1],
+                ];
+                let entry = previous.and_then(|p| crate::cursive::join(p, ch));
+                let key = (ch, entry, seed, pace, style.among);
                 if self.cursive.get(&key).is_none() {
-                    let layers = crate::cursive::render(ch, previous, seed, em);
+                    let layers = crate::cursive::render(ch, entry, seed, em, style);
                     let cost = layers
                         .iter()
                         .map(|g| {
@@ -191,44 +205,23 @@ impl VectorFont {
                         .sum();
                     self.cursive.insert(key, layers, cost);
                 }
-                if let Some(layers) = self.cursive.get(&key) {
-                    for mask in layers {
-                        target.push_within(
-                            [
-                                origin[0] + shaped.metrics.carets[run.source.start],
-                                origin[1],
-                                run.cluster.advance * em,
-                                em * 1.12,
-                            ],
-                            area,
-                            color,
-                            Some(mask.clone()),
-                        );
-                    }
+                for mask in self.cursive.get(&key).into_iter().flatten() {
+                    let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                    target.push_within(rect, area, color, Some(mask.clone()));
                 }
-                if let Some(&next) = chars.get(run.source.end).filter(|&&next| {
-                    crate::cursive::has_connection(ch) && crate::cursive::advance(next).is_some()
-                }) {
-                    let key = (ch, crate::cursive::entry_class(Some(ch), next), seed);
+                let next = chars.get(run.source.end);
+                if let Some(join) = next.and_then(|&next| crate::cursive::join(ch, next)) {
+                    let key = (ch, Some(join), seed, pace, style.among);
                     if self.connections.get(&key).is_none() {
-                        if let Some(mask) = crate::cursive::connection(ch, next, seed, em) {
+                        if let Some(mask) = crate::cursive::connection(ch, join, seed, em, style) {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
                             self.connections.insert(key, mask, cost);
                         }
                     }
                     if let Some(mask) = self.connections.get(&key) {
-                        target.push_within(
-                            [
-                                origin[0] + shaped.metrics.carets[run.source.start],
-                                origin[1],
-                                run.cluster.advance * em,
-                                em * 1.12,
-                            ],
-                            area,
-                            color,
-                            Some(mask.clone()),
-                        );
+                        let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                        target.push_within(rect, area, color, Some(mask.clone()));
                     }
                 }
                 continue;
@@ -435,6 +428,44 @@ mod tests {
         }
     }
     #[test]
+    fn letters_typed_faster_are_written_faster_without_touching_their_neighbours() {
+        let paint = |paces: [u8; 4], typing_pace: bool| {
+            let mut font = FontEngine::with_editor_settings(&Appearance {
+                editor_render: EditorRender::Vector,
+                vector_typography: VectorTypography {
+                    family: crate::appearance::VectorFontFamily::Cursive,
+                    typing_pace,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut b = TextBuffer::new();
+            for (ch, pace) in "нами".chars().zip(paces) {
+                b.insert_at_pace(b.cursor_offset(), &ch.to_string(), pace);
+            }
+            let snap = b.create_snapshot();
+            font.bind_snapshot(&snap);
+            let c = config(&font, 600.);
+            let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
+            let mut draws = DrawList::default();
+            font.draw_document_row(&mut draws, &layout.visible_lines[0], &c, 2000, 0xffffff);
+            draws
+                .draws
+                .iter()
+                .filter_map(|d| d.glyph.as_ref())
+                .filter(|g| g.pen.as_ref().is_some_and(|p| !p.mark && !p.connection))
+                .map(|g| g.coverage.clone())
+                .collect::<Vec<_>>()
+        };
+        let calm = paint([0; 4], true);
+        let hurried = paint([0, 0, 10, 0], true);
+        assert_eq!(calm.len(), 4);
+        for i in 0..4 {
+            assert_eq!(calm[i] == hurried[i], i != 2, "letter {i}");
+        }
+        assert_eq!(paint([0, 0, 10, 0], false), calm, "switched off");
+    }
+    #[test]
     fn cursive_existing_ink_survives_insert_delete_newlines_and_undo() {
         use std::collections::HashMap;
         let mut font = FontEngine::with_editor_settings(&Appearance {
@@ -458,7 +489,7 @@ mod tests {
                 .draws
                 .iter()
                 .filter_map(|d| d.glyph.as_ref())
-                .filter(|g| g.pen.as_ref().is_some_and(|p| !p.mark));
+                .filter(|g| g.pen.as_ref().is_some_and(|p| !p.mark && !p.connection));
             let ids = (0..snap.content.len_chars())
                 .filter(|&i| crate::cursive::advance(snap.content.char(i)).is_some())
                 .map(|i| snap.character_ids.get(i).unwrap());

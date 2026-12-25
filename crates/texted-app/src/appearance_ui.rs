@@ -121,7 +121,10 @@ const BACKGROUND_MODE: usize = TYPEWRITER + 19;
 const BACKGROUND_STRENGTH: usize = TYPEWRITER + 20;
 const BACKGROUND_SPEED: usize = TYPEWRITER + 21;
 const INITIAL_PEN: usize = TYPEWRITER + 22;
-const FIELDS: usize = TYPEWRITER + 23;
+const NIB_TILT: usize = TYPEWRITER + 23;
+const WRITING_SPEED: usize = TYPEWRITER + 24;
+const TYPING_PACE: usize = TYPEWRITER + 25;
+const FIELDS: usize = TYPEWRITER + 26;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -148,6 +151,9 @@ const TABS: [Tab; 14] = [
             4,
             EDITOR_KERN,
             EDITOR_LIGA,
+            NIB_TILT,
+            WRITING_SPEED,
+            TYPING_PACE,
             5,
         ],
     },
@@ -307,7 +313,7 @@ fn tab_of(field: usize) -> usize {
 /// Whether a Visuals row only works in a window. Graphics terminals draw lace through
 /// the shared raster, so only cell terminals lose the Lace rows.
 fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> bool {
-    field != TYPEWRITER
+    !matches!(field, TYPEWRITER | NIB_TILT | WRITING_SPEED | TYPING_PACE)
         && field >= STYLE_FIELDS
         && (cell_backend
             || (terminal_graphics
@@ -343,6 +349,8 @@ fn slider(field: usize) -> bool {
             | SPARK_WIND
             | SPARK_GUSTS
             | SPARK_SWIRL
+            | NIB_TILT
+            | WRITING_SPEED
     ) || (FLOURISH_SHAPE..FLOURISH_END).contains(&field)
         || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
         || ((FIRST_EFFECT..SHADOW).contains(&field)
@@ -1052,6 +1060,16 @@ impl AppearanceUi {
     pub fn sliding(&self) -> bool {
         self.slide.is_some()
     }
+    /// Why a text row has no effect with the chosen rendering or face.
+    fn idle_row(&self, row: usize) -> Option<&'static str> {
+        match row {
+            EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
+            NIB_TILT | WRITING_SPEED | TYPING_PACE if !self.settings.handwriting() => {
+                Some("Лише «Почерк»")
+            }
+            _ => None,
+        }
+    }
     /// Whether a row shows a slider here; rows a terminal manages stay plain.
     fn is_slider(&self, field: usize) -> bool {
         slider(field)
@@ -1504,6 +1522,9 @@ impl AppearanceUi {
             EDITOR_RENDER => Value::EditorRender(self.settings.editor_render),
             EDITOR_KERN => Value::Kerning(self.settings.vector_typography.kerning),
             EDITOR_LIGA => Value::FontLigatures(self.settings.vector_typography.ligatures),
+            NIB_TILT => Value::NibTilt(self.settings.vector_typography.nib_tilt),
+            WRITING_SPEED => Value::WritingSpeed(self.settings.vector_typography.writing_speed),
+            TYPING_PACE => Value::TypingPace(self.settings.vector_typography.typing_pace),
             INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
             INITIAL_LINES => Value::InitialLines(self.settings.editor_initial_style.lines),
             INITIAL_SCOPE => {
@@ -1682,6 +1703,13 @@ impl AppearanceUi {
             Value::VectorFont(family) => family.name().into(),
             Value::EditorRender(mode) => mode.name().into(),
             Value::EditorInitials(on) => if on { "Увімк." } else { "Вимк." }.into(),
+            Value::TypingPace(on) => self
+                .idle_row(field)
+                .unwrap_or(if on { "Увімк." } else { "Вимк." })
+                .into(),
+            Value::NibTilt(v) | Value::WritingSpeed(v) => {
+                self.idle_row(field).map_or(format!("{v}%"), Into::into)
+            }
             Value::Kerning(on) | Value::FontLigatures(on) => if self.settings.vector_editor() {
                 if on {
                     "Увімк."
@@ -1777,9 +1805,9 @@ impl AppearanceUi {
                 enabled: false,
             }]);
         }
-        if matches!(row, EDITOR_KERN | EDITOR_LIGA) && !self.settings.vector_editor() {
+        if let Some(reason) = self.idle_row(row) {
             return Arc::new(vec![Choice {
-                label: "Лише вектор".into(),
+                label: reason.into(),
                 value: self.selected(row),
                 enabled: false,
             }]);
@@ -1907,6 +1935,22 @@ impl AppearanceUi {
                         },
                     )
                 })
+                .collect(),
+            TYPING_PACE => [false, true]
+                .map(|on| {
+                    Choice::new(
+                        if on { "Увімк." } else { "Вимк." }.into(),
+                        Value::TypingPace(on),
+                    )
+                })
+                .into(),
+            NIB_TILT => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::NibTilt(v)))
+                .collect(),
+            WRITING_SPEED => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::WritingSpeed(v)))
                 .collect(),
             EDITOR_RENDER => [
                 crate::appearance::EditorRender::Pixel,
@@ -2294,7 +2338,7 @@ impl AppearanceUi {
     }
     fn open_dropdown(&mut self, row: usize, width: usize, height: usize, compact: bool) {
         self.cancel_preview();
-        if matches!(row, EDITOR_KERN | EDITOR_LIGA) && !self.settings.vector_editor() {
+        if self.idle_row(row).is_some() {
             return;
         }
         if row == SPARK_MOTION {
@@ -3144,7 +3188,7 @@ impl AppearanceUi {
                 c.text,
                 room,
             );
-            if !matches!(field, EDITOR_KERN | EDITOR_LIGA) || self.settings.vector_editor() {
+            if self.idle_row(field).is_none() {
                 label(
                     draws,
                     font,
@@ -3698,6 +3742,12 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (BACKGROUND_STRENGTH, _) => return "Сила",
         (BACKGROUND_SPEED, _) => return "Темп",
         (TYPEWRITER, true) => return "Машинка",
+        (NIB_TILT, true) => return "Нахил",
+        (NIB_TILT, false) => return "Нахил пера",
+        (TYPING_PACE, true) => return "Темп",
+        (TYPING_PACE, false) => return "Швидкість від друку",
+        (WRITING_SPEED, true) => return "Швидк.",
+        (WRITING_SPEED, false) => return "Швидкість письма",
         (INITIAL_LINES, true) => return "Висота",
         (INITIAL_LINES, false) => return "Висота буквиці",
         (INITIAL_SCOPE, true) => return "Абзаци",
@@ -4752,6 +4802,9 @@ mod tests {
                 4,
                 EDITOR_KERN,
                 EDITOR_LIGA,
+                NIB_TILT,
+                WRITING_SPEED,
+                TYPING_PACE,
                 5
             ]
         );
@@ -4921,6 +4974,31 @@ mod tests {
         assert_eq!(ui.settings.vector_typography, typography);
     }
 
+    #[test]
+    fn handwriting_sliders_work_only_for_the_handwriting_face() {
+        let mut ui = AppearanceUi::new(Appearance::default());
+        for field in [NIB_TILT, WRITING_SPEED] {
+            assert!(!ui.is_slider(field));
+            assert_eq!(ui.field_text(field), "Лише «Почерк»");
+        }
+        ui.settings.editor_render = crate::appearance::EditorRender::Vector;
+        assert!(!ui.is_slider(NIB_TILT), "other vector faces have no nib");
+        ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Cursive;
+        // Older versions reject unknown settings, so an unused one is not written.
+        let json = serde_json::to_string(&ui.settings).unwrap();
+        assert!(!json.contains("nib_tilt") && !json.contains("writing_speed"));
+        assert!(ui.is_slider(NIB_TILT) && ui.is_slider(WRITING_SPEED));
+        ui.step_slider(NIB_TILT, 8);
+        ui.step_slider(WRITING_SPEED, 12);
+        assert_eq!(ui.field_text(WRITING_SPEED), "60%");
+        assert!(ui.settings.vector_typography.typing_pace);
+        pick(&mut ui, TYPING_PACE, "Вимк.");
+        let restored: Appearance =
+            serde_json::from_str(&serde_json::to_string(&ui.settings).unwrap()).unwrap();
+        assert!(!restored.vector_typography.typing_pace);
+        assert_eq!(restored.vector_typography.nib_tilt, 40);
+        assert_eq!(restored.vector_typography.writing_speed, 60);
+    }
     #[test]
     fn editor_render_buttons_keep_pixel_and_vector_preferences_independent() {
         let mut ui = AppearanceUi::new(Appearance::default());
@@ -5524,7 +5602,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 64);
+        assert_eq!(FIELDS, INSET_Y + 67);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");
