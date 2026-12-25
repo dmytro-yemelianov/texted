@@ -494,7 +494,7 @@ mod tests {
     }
     #[test]
     fn joins_meet_for_every_pair_whatever_the_variants() {
-        for a in SMALL.chars().chain("АДКМЯALRZ".chars()) {
+        for a in SMALL.chars().chain("АБВЗДКМОЮЯALORSZ".chars()) {
             for b in SMALL.chars() {
                 let Some(join) = join(a, b) else {
                     let (a, b) = (letter(a).unwrap(), letter(b).unwrap());
@@ -662,6 +662,21 @@ mod tests {
         for (page, rows) in rows.chunks(4).enumerate() {
             let rows: Vec<_> = rows.iter().map(String::as_str).collect();
             review_at(&format!("small-{page:02}"), &rows, 98);
+        }
+    }
+    #[test]
+    fn capitals_review() {
+        let upper = SMALL.to_uppercase();
+        let rows: Vec<String> = upper
+            .chars()
+            .chain("0123456789".chars())
+            .collect::<Vec<_>>()
+            .chunks(3)
+            .map(|c| c.iter().map(|c| format!("{c} {c} {c}а{c}он  ")).collect())
+            .collect();
+        for (page, rows) in rows.chunks(6).enumerate() {
+            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+            review(&format!("capitals-{page:02}"), &rows);
         }
     }
     #[test]
