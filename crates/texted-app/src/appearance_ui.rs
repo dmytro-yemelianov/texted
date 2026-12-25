@@ -125,7 +125,8 @@ const NIB_TILT: usize = TYPEWRITER + 23;
 const WRITING_SPEED: usize = TYPEWRITER + 24;
 const TYPING_PACE: usize = TYPEWRITER + 25;
 const PEN_GUIDE: usize = TYPEWRITER + 26;
-const FIELDS: usize = TYPEWRITER + 27;
+const CAPITALS: usize = TYPEWRITER + 27;
+const FIELDS: usize = TYPEWRITER + 28;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -155,6 +156,7 @@ const TABS: [Tab; 14] = [
             NIB_TILT,
             WRITING_SPEED,
             TYPING_PACE,
+            CAPITALS,
             PEN_GUIDE,
             5,
         ],
@@ -315,8 +317,10 @@ fn tab_of(field: usize) -> usize {
 /// Whether a Visuals row only works in a window. Graphics terminals draw lace through
 /// the shared raster, so only cell terminals lose the Lace rows.
 fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> bool {
-    !matches!(field, TYPEWRITER | NIB_TILT | WRITING_SPEED | TYPING_PACE)
-        && field >= STYLE_FIELDS
+    !matches!(
+        field,
+        TYPEWRITER | NIB_TILT | WRITING_SPEED | TYPING_PACE | CAPITALS
+    ) && field >= STYLE_FIELDS
         && (cell_backend
             || (terminal_graphics
                 && (!(LACE..FIELDS).contains(&field)
@@ -1070,6 +1074,13 @@ impl AppearanceUi {
             NIB_TILT | WRITING_SPEED | TYPING_PACE if !self.settings.handwriting() => {
                 Some("Лише рукопис")
             }
+            CAPITALS
+                if !self.settings.vector_editor()
+                    || self.settings.vector_typography.family
+                        != crate::appearance::VectorFontFamily::Chancery =>
+            {
+                Some("Лише «Канцелярський»")
+            }
             PEN_GUIDE
                 if !self
                     .settings
@@ -1549,6 +1560,7 @@ impl AppearanceUi {
             EDITOR_LIGA => Value::FontLigatures(self.settings.vector_typography.ligatures),
             NIB_TILT => Value::NibTilt(self.settings.vector_typography.nib_tilt),
             WRITING_SPEED => Value::WritingSpeed(self.settings.vector_typography.writing_speed),
+            CAPITALS => Value::CapitalFlourishes(self.settings.vector_typography.flourishes),
             TYPING_PACE => Value::TypingPace(self.settings.vector_typography.typing_pace),
             INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
             INITIAL_LINES => Value::InitialLines(self.settings.editor_initial_style.lines),
@@ -1728,6 +1740,7 @@ impl AppearanceUi {
             Value::VectorFont(family) => family.name().into(),
             Value::EditorRender(mode) => mode.name().into(),
             Value::EditorInitials(on) => if on { "Увімк." } else { "Вимк." }.into(),
+            Value::CapitalFlourishes(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::TypingPace(on) => self
                 .idle_row(field)
                 .unwrap_or(if on { "Увімк." } else { "Вимк." })
@@ -1970,6 +1983,9 @@ impl AppearanceUi {
                 })
                 .into_iter()
                 .collect(),
+            CAPITALS => crate::appearance::Flourishes::ALL
+                .map(|v| Choice::new(v.name().into(), Value::CapitalFlourishes(v)))
+                .into(),
             TYPING_PACE => [false, true]
                 .map(|on| {
                     Choice::new(
@@ -3778,6 +3794,8 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (TYPEWRITER, true) => return "Машинка",
         (NIB_TILT, true) => return "Нахил",
         (NIB_TILT, false) => return "Нахил пера",
+        (CAPITALS, true) => return "Розч.",
+        (CAPITALS, false) => return "Розчерки",
         (TYPING_PACE, true) => return "Темп",
         (TYPING_PACE, false) => return "Швидкість від друку",
         (WRITING_SPEED, true) => return "Швидк.",
@@ -4841,6 +4859,7 @@ mod tests {
                 NIB_TILT,
                 WRITING_SPEED,
                 TYPING_PACE,
+                CAPITALS,
                 PEN_GUIDE,
                 5
             ]
@@ -4887,7 +4906,7 @@ mod tests {
             assert_eq!(effect(e), FIRST_EFFECT + index, "{}", e.title());
         }
         assert_eq!(ROWS, TABS.iter().map(|t| t.fields.len()).max().unwrap());
-        assert_eq!(ROWS, 12, "Motion includes wind, gusts and swirl controls");
+        assert_eq!(ROWS, 13, "Text includes the handwriting controls");
     }
     #[test]
     fn a_window_shows_every_tab_without_scrolling() {
@@ -5023,10 +5042,17 @@ mod tests {
         ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Chancery;
         assert_eq!(ui.idle_row(NIB_TILT), Some("Лише «Почерк»"));
         assert_eq!(ui.idle_row(WRITING_SPEED), None);
+        pick(&mut ui, CAPITALS, "Пишні");
+        assert_eq!(
+            ui.settings.vector_typography.flourishes,
+            crate::appearance::Flourishes::Rich
+        );
+        pick(&mut ui, CAPITALS, "Скромні");
         ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Cursive;
         // Older versions reject unknown settings, so an unused one is not written.
         let json = serde_json::to_string(&ui.settings).unwrap();
         assert!(!json.contains("nib_tilt") && !json.contains("writing_speed"));
+        assert!(!json.contains("\"modest\""));
         assert!(ui.is_slider(NIB_TILT) && ui.is_slider(WRITING_SPEED));
         ui.step_slider(NIB_TILT, 8);
         ui.step_slider(WRITING_SPEED, 12);
@@ -5642,7 +5668,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 68);
+        assert_eq!(FIELDS, INSET_Y + 69);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");

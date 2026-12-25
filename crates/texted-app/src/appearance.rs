@@ -607,6 +607,30 @@ impl EditorRender {
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Flourishes {
+    Off,
+    #[default]
+    Modest,
+    Rich,
+    /// Long sweeps over the word before and under the line.
+    Grand,
+}
+impl Flourishes {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Modest, Self::Rich, Self::Grand];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Вимк.",
+            Self::Modest => "Скромні",
+            Self::Rich => "Пишні",
+            Self::Grand => "Розмашисті",
+        }
+    }
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum VectorFontFamily {
     #[default]
     CormorantGaramond,
@@ -653,6 +677,9 @@ pub struct VectorTypography {
     /// Whether letters typed faster are also written faster.
     #[serde(skip_serializing_if = "is_true")]
     pub typing_pace: bool,
+    /// The spirals that chancery capitals grow.
+    #[serde(skip_serializing_if = "Flourishes::is_default")]
+    pub flourishes: Flourishes,
 }
 fn is_true(v: &bool) -> bool {
     *v
@@ -672,6 +699,7 @@ impl Default for VectorTypography {
             nib_tilt: 0,
             writing_speed: 0,
             typing_pace: true,
+            flourishes: Flourishes::default(),
         }
     }
 }
@@ -1007,6 +1035,7 @@ mod editor_vector_compatibility {
             nib_tilt: 200,
             writing_speed: 200,
             typing_pace: false,
+            flourishes: Flourishes::Rich,
         };
         value.normalize().unwrap();
         assert_eq!(value.vector_typography.size_px, 96);

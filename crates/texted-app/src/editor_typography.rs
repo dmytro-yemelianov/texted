@@ -61,7 +61,11 @@ impl VectorFont {
         match self.settings.family {
             Cursive => crate::cursive::advance(chars[at]),
             Chancery => {
-                let context = crate::chancery::Context::of(chars, at);
+                let context = crate::chancery::Context::of(chars, at).flourished(
+                    chars,
+                    at,
+                    self.settings.flourishes,
+                );
                 crate::chancery::advance(chars[at], context).or_else(|| {
                     crate::cursive::advance(chars[at]).map(|a| a * crate::chancery::PLAIN)
                 })
@@ -188,7 +192,11 @@ impl VectorFont {
                 let chancery =
                     self.settings.family == crate::appearance::VectorFontFamily::Chancery;
                 let own = chancery && crate::chancery::has(ch);
-                let context = crate::chancery::Context::of(&chars, at);
+                let context = crate::chancery::Context::of(&chars, at).flourished(
+                    &chars,
+                    at,
+                    self.settings.flourishes,
+                );
                 // The two hands never join each other.
                 let plain = |c: &char| !chancery || !crate::chancery::has(*c);
                 let previous = at.checked_sub(1).map(|i| chars[i]);
@@ -244,9 +252,14 @@ impl VectorFont {
                         .sum();
                     self.cursive.insert(key, layers, cost);
                 }
+                // The sweep of a row's first capital may run out into the margin.
+                let mut room = area;
+                if at == 0 && own && cell[0] >= area[0] {
+                    room[0] = (area[0] - em).max(0.);
+                }
                 for mask in self.cursive.get(&key).into_iter().flatten() {
                     let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
-                    target.push_within(rect, area, color, Some(mask.clone()));
+                    target.push_within(rect, room, color, Some(mask.clone()));
                 }
                 let next = chars.get(run.source.end);
                 let join = next
@@ -265,9 +278,14 @@ impl VectorFont {
                     let key = (ch, towards, seed, pace, style.among);
                     if self.connections.get(&key).is_none() {
                         let mask = match join {
-                            _ if own => {
-                                crate::chancery::connection(&chars, at, seed, em, style.speed)
-                            }
+                            _ if own => crate::chancery::connection(
+                                &chars,
+                                at,
+                                context,
+                                seed,
+                                em,
+                                style.speed,
+                            ),
                             Some(join) => crate::cursive::connection(ch, join, seed, size, style),
                             None => None,
                         };
@@ -484,6 +502,30 @@ mod tests {
             show_line_numbers: false,
             ..Default::default()
         }
+    }
+    #[test]
+    fn a_sweep_reaches_into_the_margin_only_at_the_start_of_a_row() {
+        let mut font = VectorFont::new(VectorTypography {
+            family: crate::appearance::VectorFontFamily::Chancery,
+            size_px: 48,
+            flourishes: crate::appearance::Flourishes::Grand,
+            ..Default::default()
+        });
+        let mut leftmost = |text: &str, x: f32| {
+            let mut draws = DrawList::default();
+            font.draw(&mut draws, text, [x, 100.], [80., 0., 900., 400.], 0xffffff);
+            draws
+                .draws
+                .iter()
+                .map(|d| d.rect[0])
+                .fold(f32::MAX, f32::min)
+        };
+        assert!(leftmost("Лев", 80.) < 75.);
+        assert!(leftmost("лев", 80.) >= 32.);
+        assert!(
+            leftmost("Лев", 40.) >= 80.,
+            "a row scrolled aside stays inside"
+        );
     }
     #[test]
     fn letters_typed_faster_are_written_faster_without_touching_their_neighbours() {
