@@ -51,8 +51,8 @@ struct Letter {
     width: f32,
     exit: Exit,
     forms: Vec<(Exit, Vec<Stroke>)>,
-    /// Whether spirals of this letter would reach out to the left.
-    sweeps: bool,
+    /// Whether spirals of this letter would reach out to the left, above and below.
+    sweeps: [bool; 2],
 }
 
 /// What stands before a letter, as far as its shape cares.
@@ -82,12 +82,17 @@ enum Swirl {
 impl Swirl {
     /// Room on the left, in x-heights, so that a sweep never closes the gap between words.
     fn bearing(self, letter: &Letter) -> f32 {
+        let [above, below] = letter.sweeps;
         match self {
-            _ if !letter.sweeps => 0.,
+            _ if !above && !below => 0.,
             Self::None => 0.,
             Self::Modest => 0.3,
-            Self::Rich | Self::Opening => 0.7,
-            Self::Grand | Self::GrandOpening => 1.2,
+            Self::Rich => 0.7,
+            Self::Opening => 1.,
+            // It passes under the word before.
+            Self::Grand if !above => 0.3,
+            Self::Grand => 1.2,
+            Self::GrandOpening => 1.8,
         }
     }
 }
@@ -113,15 +118,10 @@ impl Context {
             swirl: Swirl::None,
         }
     }
-    /// Lets a capital that begins a word grow spirals. `opening` marks the first character
-    /// of a paragraph.
-    pub fn flourished(
-        mut self,
-        chars: &[char],
-        at: usize,
-        style: Flourishes,
-        opening: bool,
-    ) -> Self {
+    /// Lets a capital that begins a word grow spirals. The first one in a row
+    /// has the margin to itself.
+    pub fn flourished(mut self, chars: &[char], at: usize, style: Flourishes) -> Self {
+        let opening = at == 0;
         let inside = at.checked_sub(1).is_some_and(|i| {
             let previous = chars[i];
             previous.is_alphanumeric() || "’'ʼ-".contains(previous)
@@ -159,7 +159,7 @@ fn parse(row: &forms::Row) -> Letter {
     };
     let mut letter = Letter {
         entry: row.1,
-        sweeps: false,
+        sweeps: [false; 2],
         width: row.2 + SPACING,
         exit: row.3,
         forms: row
@@ -168,7 +168,9 @@ fn parse(row: &forms::Row) -> Letter {
             .map(|(exit, text)| (*exit, text.split(';').map(stroke).collect()))
             .collect(),
     };
-    letter.sweeps = row.0.is_uppercase() && swirls::reach_left(&letter);
+    if row.0.is_uppercase() {
+        letter.sweeps = swirls::reach_left(&letter);
+    }
     letter
 }
 fn find(ch: char) -> Option<&'static Letter> {
@@ -644,24 +646,23 @@ mod tests {
     }
     #[test]
     fn capitals_grow_spirals_only_where_a_word_begins() {
-        let of = |text: &str, at: usize, style, opening| {
+        let of = |text: &str, at: usize, style| {
             let chars: Vec<char> = text.chars().collect();
-            Context::of(&chars, at)
-                .flourished(&chars, at, style, opening)
-                .swirl
+            Context::of(&chars, at).flourished(&chars, at, style).swirl
         };
-        assert_eq!(of("Або", 0, Flourishes::Modest, true), Swirl::Modest);
-        assert_eq!(of("Або", 0, Flourishes::Rich, true), Swirl::Opening);
-        assert_eq!(of("і Або", 2, Flourishes::Rich, false), Swirl::Rich);
-        assert_eq!(of("Або", 0, Flourishes::Off, true), Swirl::None);
-        assert_eq!(of("або", 0, Flourishes::Rich, true), Swirl::None);
-        assert_eq!(of("АБО", 1, Flourishes::Rich, false), Swirl::None);
+        assert_eq!(of("Або", 0, Flourishes::Modest), Swirl::Modest);
+        assert_eq!(of("Або", 0, Flourishes::Rich), Swirl::Opening);
+        assert_eq!(of("і Або", 2, Flourishes::Rich), Swirl::Rich);
+        assert_eq!(of("Або", 0, Flourishes::Off), Swirl::None);
+        assert_eq!(of("або", 0, Flourishes::Rich), Swirl::None);
+        assert_eq!(of("АБО", 1, Flourishes::Rich), Swirl::None);
     }
     #[test]
     fn spirals_stay_near_the_letter_and_leave_its_exit_alone() {
         let mut grown = 0;
-        for ch in [SMALL, LATIN].concat().to_uppercase().chars() {
-            let plain = Hand::new(ch, Context::default(), 4, 48., 0.).unwrap();
+        let all = [SMALL, LATIN].concat().to_uppercase();
+        for (ch, seed) in all.chars().flat_map(|c| (0..24).map(move |s| (c, s))) {
+            let plain = Hand::new(ch, Context::default(), seed, 48., 0.).unwrap();
             for swirl in [
                 Swirl::Modest,
                 Swirl::Rich,
@@ -669,7 +670,7 @@ mod tests {
                 Swirl::Grand,
                 Swirl::GrandOpening,
             ] {
-                let mut hand = Hand::new(ch, Context::default(), 4, 48., 0.).unwrap();
+                let mut hand = Hand::new(ch, Context::default(), seed, 48., 0.).unwrap();
                 hand.context.swirl = swirl;
                 let strokes = hand.strokes();
                 let count = |s: &[Stroke]| s.iter().map(Vec::len).sum::<usize>();
@@ -677,24 +678,50 @@ mod tests {
                 for [x, y, _] in strokes.iter().flat_map(|s| trace(s, 0)) {
                     let x = x - swirl.bearing(hand.letter);
                     // Between the tails of the line above and the capitals of the one below.
-                    assert!((-2.8..3.8).contains(&y), "{ch} {swirl:?} y {y}");
-                    assert!((-4.5..4.5).contains(&x), "{ch} {swirl:?} x {x}");
+                    assert!((-3.0..3.8).contains(&y), "{ch} {seed} {swirl:?} y {y}");
+                    assert!((-4.5..4.5).contains(&x), "{ch} {seed} {swirl:?} x {x}");
                     // Inside a line a sweep may only pass over the word before or under it.
                     let opening = matches!(swirl, Swirl::Opening | Swirl::GrandOpening);
                     let clear = opening || !(-0.1..0.8).contains(&y) || x > -1.;
-                    assert!(clear, "{ch} {swirl:?} runs into the word before at {x},{y}");
+                    assert!(
+                        clear,
+                        "{ch} {seed} {swirl:?} runs into the word before at {x},{y}"
+                    );
                 }
                 if plain.exit() == Exit::Base {
                     let model = &hand.letter.forms[hand.form].1;
                     let mut swept = model.clone();
-                    swirls::grow(hand.letter, &mut swept, swirl, 4);
+                    swirls::grow(hand.letter, &mut swept, swirl, seed);
                     let end = |s: &[Stroke]| *s[Hand::leaving(s)].last().unwrap();
                     let (a, b) = (end(model), end(&swept));
-                    assert_eq!([a.x, a.y], [b.x, b.y], "{ch} {swirl:?} exit moved");
+                    assert_eq!([a.x, a.y], [b.x, b.y], "{ch} {seed} {swirl:?} exit moved");
                 }
             }
         }
-        assert!(grown > 200, "only {grown} capitals changed");
+        assert!(grown > 4800, "only {grown} capitals changed");
+    }
+    #[test]
+    fn no_two_sweeps_are_alike() {
+        let ends: Vec<[f32; 2]> = (0..40)
+            .map(|seed| {
+                let mut hand = Hand::new('Л', Context::default(), seed, 48., 0.).unwrap();
+                hand.context.swirl = Swirl::Grand;
+                let strokes = hand.strokes();
+                let far = |s: &&Stroke| s.iter().map(|n| n.x).fold(9., f32::min);
+                let swept = strokes
+                    .iter()
+                    .min_by(|a, b| far(a).total_cmp(&far(b)))
+                    .unwrap();
+                [swept.last().unwrap().x, swept.last().unwrap().y]
+            })
+            .collect();
+        for (i, a) in ends.iter().enumerate() {
+            for b in &ends[..i] {
+                assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 0.005, "{a:?} twice");
+            }
+        }
+        let xs = ends.iter().map(|e| e[0]);
+        assert!(xs.clone().fold(-9., f32::max) - xs.fold(9., f32::min) > 1.);
     }
     #[test]
     fn a_letter_ignores_what_follows_it() {
@@ -746,11 +773,11 @@ mod tests {
                 "flourishes",
                 72,
                 [
-                    "Щастя Жити Мова Казка",
-                    "Аби Ранок Ґанок Весна Дім",
-                    "Лев Їжак Юнак Чумак Зоря",
-                    "Suviy Hello Quiet Morning",
-                    "Boat Night Winter Zero КИЇВ",
+                    "Мова Мова Мова Мова",
+                    "Лев Лев Лев Лев Лев Лев",
+                    "Іван і Марія їдуть у Львів",
+                    "Тарас, Галя, Юрій, Настя",
+                    "Suviy Hello Hello Morning",
                 ],
             ),
             (

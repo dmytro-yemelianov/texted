@@ -65,7 +65,6 @@ impl VectorFont {
                     chars,
                     at,
                     self.settings.flourishes,
-                    false,
                 );
                 crate::chancery::advance(chars[at], context).or_else(|| {
                     crate::cursive::advance(chars[at]).map(|a| a * crate::chancery::PLAIN)
@@ -197,7 +196,6 @@ impl VectorFont {
                     &chars,
                     at,
                     self.settings.flourishes,
-                    source_col + run.source.start == 0,
                 );
                 // The two hands never join each other.
                 let plain = |c: &char| !chancery || !crate::chancery::has(*c);
@@ -254,9 +252,14 @@ impl VectorFont {
                         .sum();
                     self.cursive.insert(key, layers, cost);
                 }
+                // The sweep of a row's first capital may run out into the margin.
+                let mut room = area;
+                if at == 0 && own && cell[0] >= area[0] {
+                    room[0] = (area[0] - em).max(0.);
+                }
                 for mask in self.cursive.get(&key).into_iter().flatten() {
                     let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
-                    target.push_within(rect, area, color, Some(mask.clone()));
+                    target.push_within(rect, room, color, Some(mask.clone()));
                 }
                 let next = chars.get(run.source.end);
                 let join = next
@@ -499,6 +502,30 @@ mod tests {
             show_line_numbers: false,
             ..Default::default()
         }
+    }
+    #[test]
+    fn a_sweep_reaches_into_the_margin_only_at_the_start_of_a_row() {
+        let mut font = VectorFont::new(VectorTypography {
+            family: crate::appearance::VectorFontFamily::Chancery,
+            size_px: 48,
+            flourishes: crate::appearance::Flourishes::Grand,
+            ..Default::default()
+        });
+        let mut leftmost = |text: &str, x: f32| {
+            let mut draws = DrawList::default();
+            font.draw(&mut draws, text, [x, 100.], [80., 0., 900., 400.], 0xffffff);
+            draws
+                .draws
+                .iter()
+                .map(|d| d.rect[0])
+                .fold(f32::MAX, f32::min)
+        };
+        assert!(leftmost("Лев", 80.) < 75.);
+        assert!(leftmost("лев", 80.) >= 32.);
+        assert!(
+            leftmost("Лев", 40.) >= 80.,
+            "a row scrolled aside stays inside"
+        );
     }
     #[test]
     fn letters_typed_faster_are_written_faster_without_touching_their_neighbours() {
