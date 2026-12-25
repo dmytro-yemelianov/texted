@@ -2,7 +2,6 @@
 //! Coppenol's plates (Amsterdam, 1618). The letter comes from the chancery hand and one
 //! unbroken line loops around it. The same strokes paint the ink and drive the pen.
 use crate::{
-    chancery::{curve, noise},
     cursive::WrittenStroke,
     ink_path::Plan,
     publication::InitialArt,
@@ -12,6 +11,7 @@ use std::{
     f32::consts::{PI, TAU},
     sync::Arc,
 };
+use suviy_hand::{chancery::curve, noise};
 
 /// Width of the tile the shapes are drawn for, as a share of its height.
 const ASPECT: f32 = 0.85;
@@ -22,7 +22,7 @@ type Stroke = Vec<[f32; 3]>;
 
 /// The chancery capital, centred. `None` for characters that hand does not write.
 fn letter(ch: char) -> Option<Vec<Stroke>> {
-    let strokes = crate::chancery::strokes(ch)?;
+    let strokes = suviy_hand::chancery::strokes(ch)?;
     let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for &[x, y, _] in strokes.iter().flatten() {
         bounds[0] = bounds[0].min(x);
