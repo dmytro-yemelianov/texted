@@ -1,0 +1,726 @@
+//! A handwriting face whose letters, rules and flourishes are data.
+//!
+//! Every point of a letter has a pressure of its own. `docs/handwriting-format.md` describes
+//! the files; a face carries no code, so one from a stranger is safe to open.
+use crate::{noise, Layer, Writing};
+use std::collections::HashMap;
+mod read;
+mod sweeps;
+pub use read::{Error, Source};
+use read::{Hurry, Marks, Pen, Sweeps, Variation};
+
+/// A face, read and checked.
+#[derive(Debug)]
+pub struct Face {
+    pub id: String,
+    pub name: String,
+    pen: Pen,
+    variation: Variation,
+    hurry: Hurry,
+    marks: Marks,
+    letters: HashMap<char, Letter>,
+    /// Letters with a shape of their own after a certain other.
+    after: HashMap<(char, char), Letter>,
+    choices: Vec<Choice>,
+    sweeps: Sweeps,
+}
+/// Letters that take a form because of what stands before them.
+#[derive(Debug)]
+struct Choice {
+    letters: String,
+    /// Only with one of these among the two characters on the left.
+    near: Option<String>,
+    form: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Entry {
+    /// Nothing joins from the left.
+    Fresh,
+    /// Begins with a hook on the baseline: «л», «м», «я».
+    Low,
+    At(f32, f32),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Exit {
+    Lift,
+    Base,
+    High,
+}
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    x: f32,
+    y: f32,
+    w: f32,
+    sharp: bool,
+}
+type Stroke = Vec<Node>;
+#[derive(Debug)]
+struct Form {
+    name: String,
+    /// How often a hand takes it, against the letter's other forms.
+    weight: f32,
+    exit: Exit,
+    strokes: Vec<Stroke>,
+}
+#[derive(Debug)]
+struct Letter {
+    entry: Entry,
+    width: f32,
+    exit: Exit,
+    forms: Vec<Form>,
+    /// Whether spirals of this letter would reach out to the left, above and below.
+    sweeps: [bool; 2],
+}
+
+/// What stands before a letter, as far as its shape cares.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Context {
+    /// The previous letter joins into this one.
+    joined: bool,
+    /// The two characters on the left, the nearest first.
+    before: [Option<char>; 2],
+    swirl: Swirl,
+}
+/// How far a capital that begins a word may sweep out.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Flourishes {
+    Off,
+    #[default]
+    Modest,
+    Rich,
+    Grand,
+}
+/// The sweeps a capital grows here.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+enum Swirl {
+    #[default]
+    None,
+    Modest,
+    Rich,
+    /// Rich, with nothing on the left to run into.
+    Opening,
+    Grand,
+    /// Grand, with nothing on the left to run into.
+    GrandOpening,
+}
+impl Swirl {
+    fn opens(self) -> bool {
+        matches!(self, Self::Opening | Self::GrandOpening)
+    }
+}
+impl Context {
+    /// Lets a capital that begins a word sweep out. The first one in a row has the margin
+    /// to itself.
+    pub fn flourished(mut self, chars: &[char], at: usize, style: Flourishes) -> Self {
+        let opening = at == 0;
+        let inside = at.checked_sub(1).is_some_and(|i| {
+            let previous = chars[i];
+            previous.is_alphanumeric() || "’'ʼ-".contains(previous)
+        });
+        self.swirl = match style {
+            _ if inside || !chars[at].is_uppercase() => Swirl::None,
+            Flourishes::Off => Swirl::None,
+            Flourishes::Modest => Swirl::Modest,
+            Flourishes::Rich if opening => Swirl::Opening,
+            Flourishes::Rich => Swirl::Rich,
+            Flourishes::Grand if opening => Swirl::GrandOpening,
+            Flourishes::Grand => Swirl::Grand,
+        };
+        self
+    }
+}
+
+impl Face {
+    /// What `chars[at]` has to know about the characters on its left.
+    pub fn context(&self, chars: &[char], at: usize) -> Context {
+        let before = [1, 2].map(|back| at.checked_sub(back).map(|i| chars[i]));
+        let previous = before[0].and_then(|c| self.letters.get(&c));
+        let joined = match (previous, self.letters.get(&chars[at])) {
+            (Some(p), Some(l)) => {
+                p.exit != Exit::Lift
+                    && l.entry != Entry::Fresh
+                    // A line from the top of «о» down to the hook of «л» would make it an «а».
+                    && !(p.exit == Exit::High && l.entry == Entry::Low)
+            }
+            _ => false,
+        };
+        Context {
+            joined,
+            before,
+            swirl: Swirl::None,
+        }
+    }
+    fn letter(&self, ch: char, context: Context) -> Option<&Letter> {
+        let special = context.before[0].and_then(|before| self.after.get(&(ch, before)));
+        special.or_else(|| self.letters.get(&ch))
+    }
+    pub fn has(&self, ch: char) -> bool {
+        self.letters.contains_key(&ch)
+    }
+    /// The height of small letters in ems.
+    pub fn x_height(&self) -> f32 {
+        self.pen.x_height
+    }
+    /// From the top of the line to the foot of the letters, in ems.
+    pub fn baseline(&self) -> f32 {
+        self.pen.baseline
+    }
+    /// Room on the left, in x-heights, so that a sweep never closes the gap between words.
+    fn bearing(&self, swirl: Swirl, letter: &Letter) -> f32 {
+        let Some(level) = self.sweeps.level(swirl) else {
+            return 0.;
+        };
+        match letter.sweeps {
+            [false, false] => 0.,
+            _ if swirl.opens() => level.room.opening.unwrap_or(level.room.above),
+            [true, _] => level.room.above,
+            _ => level.room.below,
+        }
+    }
+    /// The width of the letter's cell in ems.
+    pub fn advance(&self, ch: char, context: Context) -> Option<f32> {
+        let letter = self.letter(ch, context)?;
+        Some((letter.width + self.bearing(context.swirl, letter)) * self.pen.x_height)
+    }
+    /// Which form this writing takes: the one a rule asks for, or one by weight.
+    fn choose(&self, ch: char, letter: &Letter, context: Context, seed: u32) -> usize {
+        let near = |set: &String| context.before.iter().flatten().any(|c| set.contains(*c));
+        let ruled = self
+            .choices
+            .iter()
+            .filter(|c| c.letters.contains(ch) && c.near.as_ref().is_none_or(near))
+            .find_map(|c| letter.forms.iter().position(|f| f.name == c.form));
+        ruled.unwrap_or_else(|| {
+            let total: f32 = letter.forms.iter().map(|f| f.weight).sum();
+            let mut left = (noise(seed ^ 11) + 1.) / 2. * total;
+            let last = letter.forms.len() - 1;
+            (0..last)
+                .find(|&i| {
+                    left -= letter.forms[i].weight;
+                    left < 0.
+                })
+                .unwrap_or(last)
+        })
+    }
+    /// The model form of a letter, slanted, in x-heights with `y` up.
+    pub fn strokes(&self, ch: char) -> Option<Vec<Vec<[f32; 3]>>> {
+        let lean = |[x, y, w]: [f32; 3]| [x + self.pen.slant * y, y, w];
+        let strokes = &self.letters.get(&ch)?.forms[0].strokes;
+        Some(
+            strokes
+                .iter()
+                .map(|s| trace(s, 0).into_iter().map(lean).collect())
+                .collect(),
+        )
+    }
+    /// The letter's ink and, apart, the dots and breves written once the word is done.
+    pub fn render(
+        &self,
+        ch: char,
+        context: Context,
+        seed: u32,
+        em: f32,
+        speed: f32,
+    ) -> Vec<Writing> {
+        let Some(hand) = Hand::new(self, ch, context, seed, em, speed) else {
+            return Vec::new();
+        };
+        let above = if ch.is_lowercase() {
+            self.marks.small
+        } else {
+            self.marks.capital
+        };
+        let (marks, body): (Vec<_>, Vec<_>) = hand
+            .body()
+            .into_iter()
+            .partition(|s| s.iter().all(|n| n.y > above));
+        let ink = |strokes: Vec<Stroke>| strokes.iter().map(|s| trace(s, 0)).collect::<Vec<_>>();
+        let mut layers = Vec::new();
+        layers.extend(hand.paint(ink(body), false, false));
+        if !marks.is_empty() {
+            layers.extend(hand.paint(ink(marks), true, false));
+        }
+        layers
+    }
+    /// The stroke from `chars[at]` towards whatever follows it. It exists only once
+    /// something does.
+    pub fn connection(
+        &self,
+        chars: &[char],
+        at: usize,
+        context: Context,
+        seed: u32,
+        em: f32,
+        speed: f32,
+    ) -> Option<Writing> {
+        let next = *chars.get(at + 1)?;
+        let hand = Hand::new(self, chars[at], context, seed, em, speed)?;
+        let path = hand.connection(next, self.context(chars, at + 1))?;
+        hand.paint(vec![path], false, true)
+    }
+}
+
+fn node(x: f32, y: f32, w: f32) -> Node {
+    Node {
+        x,
+        y,
+        w,
+        sharp: false,
+    }
+}
+
+/// One writing of one letter.
+struct Hand<'a> {
+    face: &'a Face,
+    letter: &'a Letter,
+    form: usize,
+    context: Context,
+    seed: u32,
+    em: f32,
+    speed: f32,
+}
+impl<'a> Hand<'a> {
+    fn new(
+        face: &'a Face,
+        ch: char,
+        context: Context,
+        seed: u32,
+        em: f32,
+        speed: f32,
+    ) -> Option<Self> {
+        let letter = face.letter(ch, context)?;
+        Some(Self {
+            face,
+            letter,
+            form: face.choose(ch, letter, context, seed),
+            context,
+            seed,
+            em,
+            speed,
+        })
+    }
+    fn width(&self) -> f32 {
+        self.letter.width + self.face.bearing(self.context.swirl, self.letter)
+    }
+    fn exit(&self) -> Exit {
+        self.letter.forms[self.form].exit
+    }
+    /// The form as this hand wrote it: every point strays a little.
+    fn strokes(&self) -> Vec<Stroke> {
+        let bearing = self.face.bearing(self.context.swirl, self.letter);
+        let mut salt = 0;
+        let mut stray = |v: f32| {
+            salt += 1;
+            v + noise(self.seed ^ (salt * 7919)) * self.face.variation.stray * (1. + self.speed)
+        };
+        let mut strokes = self.letter.forms[self.form].strokes.clone();
+        if let Some(level) = self.face.sweeps.level(self.context.swirl) {
+            let opens = self.context.swirl.opens();
+            let hair = self.face.pen.hair;
+            sweeps::grow(self.letter, &mut strokes, level, opens, hair, self.seed);
+        }
+        strokes
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .map(|n| Node {
+                        x: stray(n.x) + bearing,
+                        y: stray(n.y),
+                        ..*n
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+    /// Which stroke lets the pen go to the right.
+    fn leaving(strokes: &[Stroke]) -> usize {
+        let end = |s: &Stroke| s.last().map_or(f32::MIN, |n| n.x);
+        (0..strokes.len())
+            .max_by(|&a, &b| end(&strokes[a]).total_cmp(&end(&strokes[b])))
+            .unwrap_or(0)
+    }
+    /// The last stretch of an exit waits for the next character.
+    fn held(&self, stroke: &Stroke) -> Node {
+        let (a, b) = (stroke[stroke.len() - 2], stroke[stroke.len() - 1]);
+        node(
+            a.x + (b.x - a.x) * 0.35,
+            a.y + (b.y - a.y) * 0.35,
+            self.face.pen.hair,
+        )
+    }
+    fn body(&self) -> Vec<Stroke> {
+        let mut strokes = self.strokes();
+        if self.exit() == Exit::Base {
+            let at = Self::leaving(&strokes);
+            let held = self.held(&strokes[at]);
+            *strokes[at].last_mut().unwrap() = held;
+        }
+        if self.context.joined && self.letter.entry == Entry::Low {
+            // The join itself makes the hook.
+            strokes[0].drain(..3);
+        }
+        strokes
+    }
+    /// From where the body stops into `next`, or into the hairline that ends a word.
+    fn connection(&self, next: char, context: Context) -> Option<Vec<[f32; 3]>> {
+        let exit = self.exit();
+        if exit == Exit::Lift {
+            return None;
+        }
+        let strokes = self.strokes();
+        let from = &strokes[Self::leaving(&strokes)];
+        let last = *from.last().unwrap();
+        let end = if exit == Exit::Base {
+            self.held(from)
+        } else {
+            last
+        };
+        let mut path = vec![from[from.len() - 2], end];
+        let width = self.width();
+        let high = exit == Exit::High;
+        let hair = self.face.pen.hair;
+        match self.face.letter(next, context).map(|l| (l, l.entry)) {
+            Some((_, Entry::At(x, y))) => {
+                // Over the top into the crown of an oval rather than into its side.
+                let to = if high && y == 0.5 {
+                    [width + 0.24, 0.97]
+                } else {
+                    [width + x, y]
+                };
+                if !high {
+                    let lift = if y > 0.8 { 0.04 } else { -0.04 };
+                    path.push(node(
+                        (last.x + to[0]) / 2. - 0.03,
+                        last.y * 0.8 + to[1] * 0.2 + lift,
+                        hair,
+                    ));
+                }
+                path.push(node(to[0], to[1], hair));
+            }
+            Some((l, Entry::Low)) if !high => {
+                path.push(node(width - 0.10, 0.10, hair));
+                path.push(node(width - 0.01, 0.02, 0.05));
+                let first = l.forms[0].strokes[0][3];
+                path.push(node(width + first.x, first.y, first.w));
+            }
+            _ if high => path.push(node(last.x + 0.16, last.y + 0.08, hair)),
+            _ => path.push(last),
+        }
+        Some(trace(&path, 1))
+    }
+    fn paint(&self, strokes: Vec<Vec<[f32; 3]>>, mark: bool, connection: bool) -> Option<Writing> {
+        let Face {
+            pen,
+            variation,
+            hurry,
+            sweeps,
+            ..
+        } = self.face;
+        let unit = pen.x_height * self.em;
+        let slant = pen.slant + self.speed * hurry.slant;
+        let weight = 1. + noise(self.seed ^ 71) * variation.weight;
+        // A hairline thinner than a pixel would fade away on small text.
+        let thick = |w: f32| (w * weight * unit).max(1.05);
+        let radius = 0.05 * unit;
+        let inked = strokes
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .map(|&[x, y, w]| {
+                        // A hurried hand lies lower.
+                        let y = y * (1. - self.speed * hurry.lower);
+                        (
+                            [(x + slant * y) * unit, pen.baseline * self.em - y * unit],
+                            thick(w) / 2. / radius,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        Writing::frame(
+            inked,
+            radius,
+            |w| w * radius + 1.,
+            None,
+            Layer {
+                advance: self.width() * unit,
+                seconds: match sweeps.level(self.context.swirl) {
+                    _ if mark || connection => 0.18,
+                    None => 0.65,
+                    Some(level) => level.seconds,
+                },
+                mark,
+                connection,
+            },
+        )
+    }
+}
+
+/// A centripetal Catmull–Rom curve through the nodes, leaving out the first `skip` spans.
+fn trace(nodes: &[Node], skip: usize) -> Vec<[f32; 3]> {
+    const STEPS: usize = 14;
+    let mut out: Vec<[f32; 3]> = Vec::new();
+    if let [n] = nodes {
+        return vec![[n.x, n.y, n.w], [n.x + 0.005, n.y, n.w]];
+    }
+    let at = |n: &Node| [n.x, n.y];
+    let mirror = |a: [f32; 2], b: [f32; 2]| [2. * a[0] - b[0], 2. * a[1] - b[1]];
+    for i in skip..nodes.len() - 1 {
+        let (n, m) = (&nodes[i], &nodes[i + 1]);
+        let (b, c) = (at(n), at(m));
+        let a = if i > 0 && !n.sharp {
+            at(&nodes[i - 1])
+        } else {
+            mirror(b, c)
+        };
+        let d = if i + 2 < nodes.len() && !m.sharp {
+            at(&nodes[i + 2])
+        } else {
+            mirror(c, b)
+        };
+        let knot = |p: [f32; 2], q: [f32; 2]| (q[0] - p[0]).hypot(q[1] - p[1]).sqrt().max(1e-3);
+        let t1 = knot(a, b);
+        let t2 = t1 + knot(b, c);
+        let t3 = t2 + knot(c, d);
+        let mix = |p: [f32; 2], q: [f32; 2], from: f32, to: f32, t: f32| -> [f32; 2] {
+            let k = (t - from) / (to - from);
+            [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]
+        };
+        for step in usize::from(!out.is_empty())..=STEPS {
+            let share = step as f32 / STEPS as f32;
+            let t = t1 + (t2 - t1) * share;
+            let (p, q, r) = (
+                mix(a, b, 0., t1, t),
+                mix(b, c, t1, t2, t),
+                mix(c, d, t2, t3, t),
+            );
+            let [x, y] = mix(mix(p, q, 0., t2, t), mix(q, r, t1, t3, t), t1, t2, t);
+            let press = share * share * (3. - 2. * share);
+            out.push([x, y, n.w + (m.w - n.w) * press]);
+        }
+    }
+    out
+}
+
+/// A smooth curve through points `x, y, width`.
+pub fn curve(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let nodes: Vec<_> = points.iter().map(|p| node(p[0], p[1], p[2])).collect();
+    trace(&nodes, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chancery::face;
+    const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя";
+
+    const LATIN: &str = "abcdefghijklmnopqrstuvwxyz";
+    const OTHER: &str = "0123456789.,!?:;-–—()«»";
+
+    #[test]
+    fn every_character_is_written_in_every_context() {
+        let all = [
+            SMALL,
+            LATIN,
+            &SMALL.to_uppercase(),
+            &LATIN.to_uppercase(),
+            OTHER,
+        ]
+        .concat();
+        for ch in all.chars() {
+            assert!(face().has(ch), "{ch} is missing");
+            assert!(face().advance(ch, Context::default()).unwrap() > 0.1);
+            // Alone, joined, beside a long tail and in the shape made for «ст».
+            for before in ["", "а", "р", "с"] {
+                let mut chars: Vec<char> = before.chars().collect();
+                chars.push(ch);
+                let context = face().context(&chars, chars.len() - 1);
+                for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
+                    let layers = face().render(ch, context, seed, 32., speed);
+                    assert!(!layers.is_empty(), "{before}{ch}");
+                    assert!(layers.iter().all(|l| !l.strokes.is_empty()));
+                }
+            }
+        }
+    }
+    #[test]
+    fn joins_begin_on_the_letter_they_leave() {
+        for set in [SMALL, LATIN] {
+            for (a, b) in set.chars().flat_map(|a| set.chars().map(move |b| (a, b))) {
+                let chars = [a, b];
+                let mut hand = Hand::new(face(), a, face().context(&chars, 0), 7, 48., 0.).unwrap();
+                for form in 0..hand.letter.forms.len() {
+                    hand.form = form;
+                    let Some(path) = hand.connection(b, face().context(&chars, 1)) else {
+                        continue;
+                    };
+                    let start = path[0];
+                    let near = hand
+                        .body()
+                        .iter()
+                        .flat_map(|s| trace(s, 0))
+                        .map(|p| (p[0] - start[0]).hypot(p[1] - start[1]))
+                        .fold(f32::MAX, f32::min);
+                    assert!(near < 0.02, "{a}{b} form {form} starts {near} away");
+                    assert!(path.iter().all(|p| p.iter().all(|v| v.is_finite())));
+                }
+            }
+        }
+    }
+    #[test]
+    fn every_form_takes_a_join_where_its_letter_does() {
+        for ch in [SMALL, LATIN].concat().chars() {
+            let letter = face().letters.get(&ch).unwrap();
+            for (i, Form { strokes, .. }) in letter.forms.iter().enumerate() {
+                match letter.entry {
+                    Entry::At(x, y) => {
+                        let near = strokes
+                            .iter()
+                            .flat_map(|s| trace(s, 0))
+                            .map(|p| (p[0] - x).hypot(p[1] - y))
+                            .fold(f32::MAX, f32::min);
+                        assert!(near < 0.14, "{ch} form {i} is {near} from its join");
+                    }
+                    // The join replaces this hook, whichever form follows it.
+                    Entry::Low => {
+                        for (a, b) in strokes[0].iter().zip(&letter.forms[0].strokes[0]).take(4) {
+                            assert_eq!([a.x, a.y, a.w], [b.x, b.y, b.w], "{ch} form {i}");
+                        }
+                    }
+                    Entry::Fresh => {}
+                }
+            }
+        }
+    }
+    #[test]
+    fn frequent_letters_come_in_several_forms() {
+        for ch in "оеиінтрвсклмп".chars() {
+            let count = face().letters.get(&ch).unwrap().forms.len();
+            let mut seen = vec![false; count];
+            for seed in 0..200 {
+                seen[Hand::new(face(), ch, Context::default(), seed, 48., 0.)
+                    .unwrap()
+                    .form] = true;
+            }
+            assert!(count > 1 && (ch == 'р' || seen.iter().all(|&s| s)), "{ch}");
+        }
+    }
+    #[test]
+    fn a_round_letter_lifts_the_pen_before_a_hook() {
+        for (word, joined) in [("ол", false), ("вя", false), ("ел", true), ("он", true)] {
+            let chars: Vec<char> = word.chars().collect();
+            assert_eq!(face().context(&chars, 1).joined, joined, "{word}");
+            let hand = Hand::new(face(), chars[0], face().context(&chars, 0), 5, 48., 0.).unwrap();
+            let end = *hand
+                .connection(chars[1], face().context(&chars, 1))
+                .unwrap()
+                .last()
+                .unwrap();
+            assert!(joined || end[1] > 0.7, "{word} runs down to {}", end[1]);
+        }
+    }
+    #[test]
+    fn capitals_grow_spirals_only_where_a_word_begins() {
+        let of = |text: &str, at: usize, style| {
+            let chars: Vec<char> = text.chars().collect();
+            face()
+                .context(&chars, at)
+                .flourished(&chars, at, style)
+                .swirl
+        };
+        assert_eq!(of("Або", 0, Flourishes::Modest), Swirl::Modest);
+        assert_eq!(of("Або", 0, Flourishes::Rich), Swirl::Opening);
+        assert_eq!(of("і Або", 2, Flourishes::Rich), Swirl::Rich);
+        assert_eq!(of("Або", 0, Flourishes::Off), Swirl::None);
+        assert_eq!(of("або", 0, Flourishes::Rich), Swirl::None);
+        assert_eq!(of("АБО", 1, Flourishes::Rich), Swirl::None);
+    }
+    #[test]
+    fn spirals_stay_near_the_letter_and_leave_its_exit_alone() {
+        let mut grown = 0;
+        let all = [SMALL, LATIN].concat().to_uppercase();
+        for (ch, seed) in all.chars().flat_map(|c| (0..24).map(move |s| (c, s))) {
+            let plain = Hand::new(face(), ch, Context::default(), seed, 48., 0.).unwrap();
+            for swirl in [
+                Swirl::Modest,
+                Swirl::Rich,
+                Swirl::Opening,
+                Swirl::Grand,
+                Swirl::GrandOpening,
+            ] {
+                let mut hand = Hand::new(face(), ch, Context::default(), seed, 48., 0.).unwrap();
+                hand.context.swirl = swirl;
+                let strokes = hand.strokes();
+                let count = |s: &[Stroke]| s.iter().map(Vec::len).sum::<usize>();
+                grown += usize::from(count(&strokes) != count(&plain.strokes()));
+                for [x, y, _] in strokes.iter().flat_map(|s| trace(s, 0)) {
+                    let x = x - face().bearing(swirl, hand.letter);
+                    // Between the tails of the line above and the capitals of the one below.
+                    assert!((-3.0..3.8).contains(&y), "{ch} {seed} {swirl:?} y {y}");
+                    assert!((-4.5..4.5).contains(&x), "{ch} {seed} {swirl:?} x {x}");
+                    // Inside a line a sweep may only pass over the word before or under it.
+                    let opening = matches!(swirl, Swirl::Opening | Swirl::GrandOpening);
+                    let clear = opening || !(-0.1..0.8).contains(&y) || x > -1.;
+                    assert!(
+                        clear,
+                        "{ch} {seed} {swirl:?} runs into the word before at {x},{y}"
+                    );
+                }
+                if plain.exit() == Exit::Base {
+                    let model = &hand.letter.forms[hand.form].strokes;
+                    let mut swept = model.clone();
+                    let level = face().sweeps.level(swirl).unwrap();
+                    let hair = face().pen.hair;
+                    sweeps::grow(hand.letter, &mut swept, level, swirl.opens(), hair, seed);
+                    let end = |s: &[Stroke]| *s[Hand::leaving(s)].last().unwrap();
+                    let (a, b) = (end(model), end(&swept));
+                    assert_eq!([a.x, a.y], [b.x, b.y], "{ch} {seed} {swirl:?} exit moved");
+                }
+            }
+        }
+        assert!(grown > 4800, "only {grown} capitals changed");
+    }
+    #[test]
+    fn no_two_sweeps_are_alike() {
+        let ends: Vec<[f32; 2]> = (0..40)
+            .map(|seed| {
+                let mut hand = Hand::new(face(), 'Л', Context::default(), seed, 48., 0.).unwrap();
+                hand.context.swirl = Swirl::Grand;
+                let strokes = hand.strokes();
+                let far = |s: &&Stroke| s.iter().map(|n| n.x).fold(9., f32::min);
+                let swept = strokes
+                    .iter()
+                    .min_by(|a, b| far(a).total_cmp(&far(b)))
+                    .unwrap();
+                [swept.last().unwrap().x, swept.last().unwrap().y]
+            })
+            .collect();
+        for (i, a) in ends.iter().enumerate() {
+            for b in &ends[..i] {
+                assert!((a[0] - b[0]).hypot(a[1] - b[1]) > 0.005, "{a:?} twice");
+            }
+        }
+        let xs = ends.iter().map(|e| e[0]);
+        assert!(xs.clone().fold(-9., f32::max) - xs.fold(9., f32::min) > 1.);
+    }
+    #[test]
+    fn a_letter_ignores_what_follows_it() {
+        let all: Vec<char> = "Щастя, дзвони й сузір’я".chars().collect();
+        for at in 0..all.len() {
+            assert_eq!(face().context(&all, at), face().context(&all[..=at], at));
+        }
+    }
+    #[test]
+    fn long_tails_make_room_for_each_other() {
+        let chars: Vec<char> = "ру".chars().collect();
+        let hand = Hand::new(face(), 'у', face().context(&chars, 1), 3, 48., 0.).unwrap();
+        assert_eq!(hand.letter.forms[hand.form].name, "short");
+        assert_eq!(
+            Hand::new(face(), 'у', Context::default(), 3, 48., 0.)
+                .unwrap()
+                .form,
+            0
+        );
+    }
+}

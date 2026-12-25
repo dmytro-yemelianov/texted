@@ -61,14 +61,17 @@ impl VectorFont {
         match self.settings.family {
             Cursive => crate::cursive::advance(chars[at]),
             Chancery => {
-                let context = crate::chancery::Context::of(chars, at).flourished(
+                let context = crate::chancery::face().context(chars, at).flourished(
                     chars,
                     at,
                     self.settings.flourishes.into(),
                 );
-                crate::chancery::advance(chars[at], context).or_else(|| {
-                    crate::cursive::advance(chars[at]).map(|a| a * crate::chancery::PLAIN)
-                })
+                crate::chancery::face()
+                    .advance(chars[at], context)
+                    .or_else(|| {
+                        crate::cursive::advance(chars[at])
+                            .map(|a| a * crate::chancery::plain_size())
+                    })
             }
             _ => None,
         }
@@ -191,14 +194,14 @@ impl VectorFont {
                 let ch = chars[at];
                 let chancery =
                     self.settings.family == crate::appearance::VectorFontFamily::Chancery;
-                let own = chancery && crate::chancery::has(ch);
-                let context = crate::chancery::Context::of(&chars, at).flourished(
+                let own = chancery && crate::chancery::face().has(ch);
+                let context = crate::chancery::face().context(&chars, at).flourished(
                     &chars,
                     at,
                     self.settings.flourishes.into(),
                 );
                 // The two hands never join each other.
-                let plain = |c: &char| !chancery || !crate::chancery::has(*c);
+                let plain = |c: &char| !chancery || !crate::chancery::face().has(*c);
                 let previous = at.checked_sub(1).map(|i| chars[i]);
                 let identity = self.source.as_ref().and_then(|snap| {
                     (line < snap.total_lines)
@@ -223,8 +226,8 @@ impl VectorFont {
                 ) ^ ch as u32;
                 let (size, drop) = if chancery && !own {
                     (
-                        em * crate::chancery::PLAIN,
-                        em * crate::chancery::PLAIN_DROP,
+                        em * crate::chancery::plain_size(),
+                        em * crate::chancery::plain_drop(),
                     )
                 } else {
                     (em, 0.)
@@ -270,7 +273,7 @@ impl VectorFont {
                     (Some(&next), _) if own => Some(Joining::Towards(
                         context,
                         next,
-                        crate::chancery::Context::of(&chars, at + 1),
+                        crate::chancery::face().context(&chars, at + 1),
                     )),
                     (_, Some(join)) => Some(Joining::Plain(Some(join))),
                     _ => None,

@@ -1,8 +1,17 @@
 //! «Канцелярський» in the editor: `suviy_hand::chancery` painted into masks.
 use crate::{appearance, cursive::paint, graphics::CachedGlyph};
 use std::sync::Arc;
-use suviy_hand::chancery::{self, Flourishes};
-pub(crate) use suviy_hand::chancery::{advance, has, Context, PLAIN, PLAIN_DROP};
+use suviy_hand::Flourishes;
+pub(crate) use suviy_hand::{chancery::face, Context};
+
+/// Characters this hand lacks are written by the plain handwriting at this size.
+pub(crate) fn plain_size() -> f32 {
+    face().x_height() / suviy_hand::cursive::X_HEIGHT
+}
+/// How far to lower a plain character's cell, in ems, to share the baseline.
+pub(crate) fn plain_drop() -> f32 {
+    face().baseline() * (1. - plain_size())
+}
 
 impl From<appearance::Flourishes> for Flourishes {
     fn from(chosen: appearance::Flourishes) -> Self {
@@ -23,7 +32,7 @@ pub(crate) fn render(
     em: f32,
     speed: f32,
 ) -> Vec<Arc<CachedGlyph>> {
-    let layers = chancery::render(ch, context, seed, em, speed);
+    let layers = face().render(ch, context, seed, em, speed);
     layers.into_iter().filter_map(paint).collect()
 }
 /// The stroke from `chars[at]` towards whatever follows it.
@@ -35,7 +44,7 @@ pub(crate) fn connection(
     em: f32,
     speed: f32,
 ) -> Option<Arc<CachedGlyph>> {
-    paint(chancery::connection(chars, at, context, seed, em, speed)?)
+    paint(face().connection(chars, at, context, seed, em, speed)?)
 }
 
 #[cfg(test)]
@@ -56,7 +65,7 @@ mod tests {
             for before in ["", "а", "р", "с"] {
                 let mut chars: Vec<char> = before.chars().collect();
                 chars.push(ch);
-                let context = Context::of(&chars, chars.len() - 1);
+                let context = face().context(&chars, chars.len() - 1);
                 for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
                     let layers = render(ch, context, seed, 32., speed);
                     assert!(!layers.is_empty(), "{before}{ch}");

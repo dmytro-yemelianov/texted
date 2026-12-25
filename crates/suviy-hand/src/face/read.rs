@@ -1,0 +1,601 @@
+//! Reads a face from its files and refuses anything the engine could not write.
+use super::{Choice, Entry, Exit, Face, Form, Letter, Node, Stroke, Swirl};
+use serde::Deserialize;
+use std::{collections::HashMap, fmt, ops::RangeInclusive};
+
+/// The only version of the format so far.
+const FORMAT: u32 = 1;
+const LARGEST_FILE: usize = 1 << 20;
+const MOST_LETTERS: usize = 4096;
+const MOST_FORMS: usize = 16;
+const MOST_POINTS: usize = 512;
+/// How far a point may lie from the letter's origin, in x-heights.
+const FARTHEST: f32 = 12.;
+
+/// The text of a face's files, each with the name to use in messages.
+pub struct Source<'a> {
+    pub face: (&'a str, &'a str),
+    pub rules: (&'a str, &'a str),
+    pub letters: &'a [(&'a str, &'a str)],
+}
+/// What is wrong with a face, and where.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Error {
+    pub file: String,
+    pub line: Option<usize>,
+    pub message: String,
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.line {
+            Some(line) => write!(f, "{}:{line}: {}", self.file, self.message),
+            None => write!(f, "{}: {}", self.file, self.message),
+        }
+    }
+}
+impl std::error::Error for Error {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Passport {
+    format: u32,
+    id: String,
+    name: String,
+    // Facts for people and catalogues; the engine only insists on a licence.
+    #[serde(rename = "version")]
+    _version: String,
+    license: String,
+    #[serde(default, rename = "source")]
+    _source: String,
+    pen: Pen,
+    #[serde(default)]
+    variation: Variation,
+    #[serde(default)]
+    hurry: Hurry,
+    marks: Marks,
+}
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pen {
+    pub x_height: f32,
+    pub baseline: f32,
+    pub slant: f32,
+    pub hair: f32,
+    #[serde(default)]
+    pub spacing: f32,
+}
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct Variation {
+    pub stray: f32,
+    pub weight: f32,
+}
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct Hurry {
+    pub slant: f32,
+    pub lower: f32,
+}
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Marks {
+    pub small: f32,
+    pub capital: f32,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct Rules {
+    class: HashMap<String, String>,
+    choose: Vec<Rule>,
+    sweeps: Sweeps,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    letters: String,
+    near: Option<String>,
+    form: String,
+}
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct Sweeps {
+    modest: Option<Level>,
+    rich: Option<Level>,
+    grand: Option<Level>,
+}
+impl Sweeps {
+    pub fn level(&self, swirl: Swirl) -> Option<&Level> {
+        match swirl {
+            Swirl::None => None,
+            Swirl::Modest => self.modest.as_ref(),
+            Swirl::Rich | Swirl::Opening => self.rich.as_ref(),
+            Swirl::Grand | Swirl::GrandOpening => self.grand.as_ref(),
+        }
+    }
+}
+/// How the sweeps of one level look.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Level {
+    /// How long the pen takes over such a letter.
+    pub seconds: f64,
+    /// Whether a sweep may make a small loop on its way.
+    #[serde(default)]
+    pub loops: bool,
+    /// How far the bar of «Г» waves on.
+    pub bar: Option<f32>,
+    #[serde(default)]
+    pub hangs: bool,
+    pub room: Room,
+    pub top: Shape,
+    pub right: Shape,
+    pub below: Shape,
+    pub paired: Shape,
+    pub opening: Option<Opening>,
+}
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Room {
+    pub above: f32,
+    pub below: f32,
+    pub opening: Option<f32>,
+}
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Opening {
+    pub below: Shape,
+    pub paired: Shape,
+}
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Shape {
+    pub radius: f32,
+    /// How far it runs, and how far it rises, before it turns.
+    pub lead: f32,
+    pub rise: f32,
+    pub turns: f32,
+}
+
+fn toml<'a, T: Deserialize<'a>>((file, text): (&str, &'a str)) -> Result<T, Error> {
+    let error = |line, message| Error {
+        file: file.into(),
+        line,
+        message,
+    };
+    if text.len() > LARGEST_FILE {
+        return Err(error(None, "the file is too large".into()));
+    }
+    toml::from_str(text).map_err(|e| {
+        let line = e.span().map(|s| 1 + text[..s.start].matches('\n').count());
+        error(line, e.message().into())
+    })
+}
+fn within(value: f32, range: RangeInclusive<f32>, what: &str) -> Result<(), String> {
+    if range.contains(&value) {
+        return Ok(());
+    }
+    let (from, to) = range.into_inner();
+    Err(format!("{what} is {value}, expected {from} to {to}"))
+}
+
+impl Face {
+    pub fn read(source: &Source) -> Result<Self, Error> {
+        let passport: Passport = toml(source.face)?;
+        let rules: Rules = toml(source.rules)?;
+        let whole = |file: &str, message: String| Error {
+            file: file.into(),
+            line: None,
+            message,
+        };
+        check_passport(&passport).map_err(|m| whole(source.face.0, m))?;
+        check_sweeps(&rules.sweeps).map_err(|m| whole(source.rules.0, m))?;
+        let mut face = Self {
+            id: passport.id,
+            name: passport.name,
+            pen: passport.pen,
+            variation: passport.variation,
+            hurry: passport.hurry,
+            marks: passport.marks,
+            letters: HashMap::new(),
+            after: HashMap::new(),
+            choices: Vec::new(),
+            sweeps: rules.sweeps,
+        };
+        for &(file, text) in source.letters {
+            face.read_letters(text).map_err(|(line, message)| Error {
+                file: file.into(),
+                line: Some(line),
+                message,
+            })?;
+        }
+        if face.letters.is_empty() {
+            return Err(whole(source.face.0, "the face has no letters".into()));
+        }
+        for rule in rules.choose {
+            let choice = face
+                .choice(rule, &rules.class)
+                .map_err(|m| whole(source.rules.0, m))?;
+            face.choices.push(choice);
+        }
+        Ok(face)
+    }
+    fn choice(&self, rule: Rule, classes: &HashMap<String, String>) -> Result<Choice, String> {
+        let set = |text: String| match text.strip_prefix('@') {
+            Some(name) if !name.is_empty() => classes
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("there is no class «{name}»")),
+            _ => Ok(text),
+        };
+        let letters = set(rule.letters)?;
+        for ch in letters.chars() {
+            let letter = self.letters.get(&ch);
+            let letter = letter.ok_or_else(|| format!("a rule names «{ch}», which is missing"))?;
+            if !letter.forms.iter().any(|f| f.name == rule.form) {
+                return Err(format!("«{ch}» has no form «{}»", rule.form));
+            }
+        }
+        Ok(Choice {
+            letters,
+            near: rule.near.map(set).transpose()?,
+            form: rule.form,
+        })
+    }
+    fn read_letters(&mut self, text: &str) -> Result<(), (usize, String)> {
+        if text.len() > LARGEST_FILE {
+            return Err((1, "the file is too large".into()));
+        }
+        let mut open: Option<Draft> = None;
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            let at = i + 1;
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("letter ") {
+                if let Some(draft) = open.take() {
+                    self.close(draft)?;
+                }
+                open = Some(Draft::new(rest, at, self.pen.spacing).map_err(|m| (at, m))?);
+                continue;
+            }
+            let Some(draft) = &mut open else {
+                return Err((at, "expected «letter»".into()));
+            };
+            match line.strip_prefix("form ") {
+                Some(rest) => draft.form(rest),
+                None => draft.points(line, self.pen.hair),
+            }
+            .map_err(|m| (at, m))?;
+        }
+        match open {
+            Some(draft) => self.close(draft),
+            None => Ok(()),
+        }
+    }
+    fn close(&mut self, draft: Draft) -> Result<(), (usize, String)> {
+        let Draft {
+            ch,
+            after,
+            line,
+            mut letter,
+        } = draft;
+        check_letter(&letter).map_err(|m| (line, format!("«{ch}»: {m}")))?;
+        if ch.is_uppercase() {
+            letter.sweeps = super::sweeps::reach_left(&letter);
+        }
+        let taken = match after {
+            Some(before) => self.after.insert((ch, before), letter).is_some(),
+            None => self.letters.insert(ch, letter).is_some(),
+        };
+        if taken {
+            return Err((line, format!("«{ch}» is here twice")));
+        }
+        if self.letters.len() + self.after.len() > MOST_LETTERS {
+            return Err((line, "too many letters".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A letter while its lines are being read.
+struct Draft {
+    ch: char,
+    after: Option<char>,
+    line: usize,
+    letter: Letter,
+}
+fn number(text: &str) -> Result<f32, String> {
+    let value: f32 = text.parse().map_err(|_| format!("«{text}» is no number"))?;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(format!("«{text}» is no number"))
+    }
+}
+fn single(text: Option<&str>) -> Result<char, String> {
+    let mut chars = text.unwrap_or_default().chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => Ok(ch),
+        _ => Err("expected one character".into()),
+    }
+}
+fn exit(text: Option<&str>) -> Result<Exit, String> {
+    match text {
+        Some("lift") => Ok(Exit::Lift),
+        Some("base") => Ok(Exit::Base),
+        Some("high") => Ok(Exit::High),
+        _ => Err("an exit is lift, base or high".into()),
+    }
+}
+impl Draft {
+    /// `а  width 0.88  entry 0.03,0.5  exit base`
+    fn new(text: &str, line: usize, spacing: f32) -> Result<Self, String> {
+        let mut words = text.split_whitespace();
+        let ch = single(words.next())?;
+        let mut after = None;
+        let mut width = None;
+        let mut letter = Letter {
+            entry: Entry::Fresh,
+            width: 0.,
+            exit: Exit::Lift,
+            forms: Vec::new(),
+            sweeps: [false; 2],
+        };
+        while let Some(word) = words.next() {
+            match word {
+                "after" => after = Some(single(words.next())?),
+                "width" => width = Some(number(words.next().unwrap_or_default())?),
+                "exit" => letter.exit = exit(words.next())?,
+                "entry" => {
+                    letter.entry = match words.next() {
+                        Some("low") => Entry::Low,
+                        Some(at) => {
+                            let (x, y) = at.split_once(',').ok_or("an entry is x,y or low")?;
+                            Entry::At(number(x)?, number(y)?)
+                        }
+                        None => return Err("an entry is x,y or low".into()),
+                    }
+                }
+                _ => return Err(format!("unknown word «{word}»")),
+            }
+        }
+        letter.width = width.ok_or("the letter has no width")? + spacing;
+        Ok(Self {
+            ch,
+            after,
+            line,
+            letter,
+        })
+    }
+    /// `up  weight 40  exit lift`
+    fn form(&mut self, text: &str) -> Result<(), String> {
+        let mut words = text.split_whitespace();
+        let name = words.next().ok_or("the form has no name")?;
+        let mut form = Form {
+            name: name.into(),
+            weight: 1.,
+            exit: self.letter.exit,
+            strokes: vec![Stroke::new()],
+        };
+        while let Some(word) = words.next() {
+            match word {
+                "weight" => form.weight = number(words.next().unwrap_or_default())?,
+                "exit" => form.exit = exit(words.next())?,
+                _ => return Err(format!("unknown word «{word}»")),
+            }
+        }
+        within(form.weight, 0.001..=1000., "the weight")?;
+        if self.letter.forms.iter().any(|f| f.name == form.name) {
+            return Err(format!("form «{name}» is here twice"));
+        }
+        if self.letter.forms.len() == MOST_FORMS {
+            return Err(format!("more than {MOST_FORMS} forms"));
+        }
+        self.letter.forms.push(form);
+        Ok(())
+    }
+    /// `0.5,0.66 0.56,1! 0.55,0.98,0.15 ; 0.1,1.6,0.1`
+    fn points(&mut self, text: &str, hair: f32) -> Result<(), String> {
+        let form = self.letter.forms.last_mut().ok_or("expected «form»")?;
+        for word in text.split_whitespace() {
+            if word == ";" {
+                form.strokes.push(Stroke::new());
+                continue;
+            }
+            let plain = word.strip_suffix('!');
+            let mut values = plain.unwrap_or(word).split(',').map(number);
+            let mut next = || values.next().transpose();
+            let (Some(x), Some(y), w, None) = (next()?, next()?, next()?, next()?) else {
+                return Err(format!("«{word}» is not x,y or x,y,width"));
+            };
+            for value in [x, y] {
+                within(value, -FARTHEST..=FARTHEST, "a point")?;
+            }
+            let w = w.unwrap_or(hair);
+            within(w, 0.001..=2., "a stroke's width")?;
+            let sharp = plain.is_some();
+            form.strokes
+                .last_mut()
+                .expect("a form has a stroke")
+                .push(Node { x, y, w, sharp });
+        }
+        if form.strokes.iter().map(Vec::len).sum::<usize>() > MOST_POINTS {
+            return Err(format!("more than {MOST_POINTS} points"));
+        }
+        Ok(())
+    }
+}
+
+fn check_passport(p: &Passport) -> Result<(), String> {
+    if p.format != FORMAT {
+        return Err(format!("format {} is unknown, expected {FORMAT}", p.format));
+    }
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if p.id.is_empty() || p.id.len() > 64 || !p.id.chars().all(plain) {
+        return Err("an id is made of a–z, 0–9 and -".into());
+    }
+    if p.name.trim().is_empty() || p.license.trim().is_empty() {
+        return Err("a face needs a name and a license".into());
+    }
+    within(p.pen.x_height, 0.05..=0.8, "x_height")?;
+    within(p.pen.baseline, 0.2..=1.2, "baseline")?;
+    within(p.pen.slant, -1. ..=1., "slant")?;
+    within(p.pen.hair, 0.001..=0.5, "hair")?;
+    within(p.pen.spacing, -0.5..=1., "spacing")?;
+    within(p.variation.stray, 0. ..=0.2, "stray")?;
+    within(p.variation.weight, 0. ..=0.5, "weight")?;
+    within(p.hurry.slant, -1. ..=1., "hurry.slant")?;
+    within(p.hurry.lower, 0. ..=0.6, "hurry.lower")?;
+    within(p.marks.small, 0. ..=FARTHEST, "marks.small")?;
+    within(p.marks.capital, 0. ..=FARTHEST, "marks.capital")
+}
+fn check_sweeps(sweeps: &Sweeps) -> Result<(), String> {
+    for level in [&sweeps.modest, &sweeps.rich, &sweeps.grand] {
+        let Some(level) = level else { continue };
+        within(level.seconds as f32, 0.05..=5., "seconds")?;
+        within(level.bar.unwrap_or(0.), 0. ..=4., "bar")?;
+        let Room {
+            above,
+            below,
+            opening,
+        } = level.room;
+        for room in [above, below, opening.unwrap_or(above)] {
+            within(room, 0. ..=6., "room")?;
+        }
+        let opening = level.opening.iter().flat_map(|o| [&o.below, &o.paired]);
+        let shapes = [&level.top, &level.right, &level.below, &level.paired];
+        for shape in shapes.into_iter().chain(opening) {
+            within(shape.radius, 0.05..=3., "radius")?;
+            within(shape.lead, 0. ..=5., "lead")?;
+            within(shape.rise, 0. ..=3., "rise")?;
+            within(shape.turns, 0.4..=4., "turns")?;
+        }
+    }
+    Ok(())
+}
+fn check_letter(letter: &Letter) -> Result<(), String> {
+    within(letter.width, 0.02..=8., "the width")?;
+    if let Entry::At(x, y) = letter.entry {
+        within(x, -2. ..=4., "the entry's x")?;
+        within(y, -2. ..=4., "the entry's y")?;
+    }
+    if letter.forms.is_empty() {
+        return Err("the letter has no form".into());
+    }
+    for form in &letter.forms {
+        let name = &form.name;
+        if form.strokes.iter().any(Vec::is_empty) {
+            return Err(format!("form «{name}» has an empty stroke"));
+        }
+        let leaving = &form.strokes[super::Hand::leaving(&form.strokes)];
+        if form.exit != Exit::Lift && leaving.len() < 2 {
+            return Err(format!("form «{name}» leaves from a single point"));
+        }
+        // The join replaces the first three points of a hook and lands on the fourth.
+        if letter.entry == Entry::Low && form.strokes[0].len() < 5 {
+            return Err(format!("form «{name}» is too short for a low entry"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FACE: &str = "format = 1\nid = \"test\"\nname = \"Test\"\nversion = \"1\"\nlicense = \"MIT\"\n[pen]\nx_height = 0.3\nbaseline = 0.76\nslant = 0.2\nhair = 0.03\n[marks]\nsmall = 1.25\ncapital = 2.8\n";
+    const LETTERS: &str = "letter о  width 0.7  entry 0,0.5  exit base\n  form round\n    0,0 0.3,1,0.1 0.6,0.2\nletter н  width 0.7\n  form plain\n    0,1 0,0\n    ; 0.4,1 0.4,0";
+
+    fn read(face: &str, rules: &str, letters: &str) -> Result<Face, String> {
+        Face::read(&Source {
+            face: ("face.toml", face),
+            rules: ("rules.toml", rules),
+            letters: &[("letters.txt", letters)],
+        })
+        .map_err(|e| e.to_string())
+    }
+    #[test]
+    fn a_small_face_writes() {
+        let face = read(FACE, "", LETTERS).unwrap();
+        assert!(face.has('о') && !face.has('x'));
+        let chars = ['о', 'н'];
+        for speed in [0., 1.] {
+            for flourishes in [
+                super::super::Flourishes::Off,
+                super::super::Flourishes::Grand,
+            ] {
+                let context = face.context(&chars, 0).flourished(&chars, 0, flourishes);
+                assert_eq!(face.render('о', context, 1, 40., speed).len(), 1);
+                assert!(face.connection(&chars, 0, context, 1, 40., speed).is_some());
+            }
+        }
+    }
+    #[test]
+    fn mistakes_name_their_place() {
+        for (rules, letters, message) in [
+            ("", "letter о  width x", "letters.txt:1: «x» is no number"),
+            ("", "letter о", "letters.txt:1: the letter has no width"),
+            (
+                "",
+                "\nletter о  width 1",
+                "letters.txt:2: «о»: the letter has no form",
+            ),
+            (
+                "",
+                "letter о  width 1\n  form a\n    0,0 1",
+                "letters.txt:3: «1» is not x,y or x,y,width",
+            ),
+            (
+                "",
+                "letter о  width 1\n  form a\n    0,99",
+                "letters.txt:3: a point is 99, expected -12 to 12",
+            ),
+            (
+                "",
+                "letter о  width 1\n  form a\n    0,NaN",
+                "letters.txt:3: «NaN» is no number",
+            ),
+            (
+                "",
+                "letter о  width 1  exit base\n  form a\n    0,0",
+                "letters.txt:1: «о»: form «a» leaves from a single point",
+            ),
+            (
+                "",
+                "letter л  width 1  entry low\n  form a\n    0,0 1,1",
+                "letters.txt:1: «л»: form «a» is too short for a low entry",
+            ),
+            (
+                "",
+                "letter о  width 1\n  form a\n    0,0 ;",
+                "letters.txt:1: «о»: form «a» has an empty stroke",
+            ),
+            (
+                "[[choose]]\nletters = \"о\"\nform = \"flat\"",
+                LETTERS,
+                "rules.toml: «о» has no form «flat»",
+            ),
+            (
+                "[[choose]]\nletters = \"о\"\nnear = \"@tails\"\nform = \"round\"",
+                LETTERS,
+                "rules.toml: there is no class «tails»",
+            ),
+        ] {
+            assert_eq!(read(FACE, rules, letters).unwrap_err(), message);
+        }
+        let twice = format!("{LETTERS}\n{LETTERS}");
+        let error = read(FACE, "", &twice).unwrap_err();
+        assert_eq!(error, "letters.txt:8: «о» is here twice");
+        let newer = FACE.replace("format = 1", "format = 2");
+        let error = read(&newer, "", LETTERS).unwrap_err();
+        assert_eq!(error, "face.toml: format 2 is unknown, expected 1");
+        let unknown = FACE.replace("hair", "hare");
+        let error = read(&unknown, "", LETTERS).unwrap_err();
+        assert!(
+            error.starts_with("face.toml:10: unknown field `hare`"),
+            "{error}"
+        );
+    }
+}
