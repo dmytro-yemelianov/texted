@@ -6,6 +6,7 @@ use crate::{
 };
 use std::sync::Arc;
 type Point = [f32; 2];
+pub(crate) mod export;
 mod letters;
 use letters::{letter, signs, Entry, Exit, Letter, Mood, Node};
 
@@ -73,24 +74,33 @@ impl WrittenStroke {
 pub(crate) enum Join {
     /// Along the baseline into a hook.
     Low,
-    /// The usual rising stroke.
+    /// From the baseline up to a stem or an oval.
     Middle,
+    /// From the baseline into a letter that begins low, as «е».
+    Loop,
     /// Across the top, as after «о».
     High,
+    /// From the top down into a letter that begins low.
+    Drop,
 }
 impl Join {
+    // Levels and directions that bend the pen least over every pair of letters.
     fn level(self) -> f32 {
         match self {
-            Self::Low => 0.05,
-            Self::Middle => 0.5,
-            Self::High => 0.66,
+            Self::Low => 0.06,
+            Self::Middle => 0.38,
+            Self::Loop => 0.26,
+            Self::High => 0.77,
+            Self::Drop => 0.57,
         }
     }
     fn direction(self) -> Point {
         match self {
-            Self::Low => [1., 0.],
-            Self::Middle => [1., 1.1],
-            Self::High => [1., 0.5],
+            Self::Low => [1., -0.6],
+            Self::Middle => [1., 2.1],
+            Self::Loop => [1., 0.6],
+            Self::High => [1., 0.35],
+            Self::Drop => [1., -0.6],
         }
     }
 }
@@ -102,13 +112,16 @@ pub(crate) fn advance(ch: char) -> Option<f32> {
 pub(crate) fn join(previous: char, next: char) -> Option<Join> {
     let before = letter(previous)?;
     let exit = before.exit;
-    let entry = letter(next)?.entry;
+    let next = letter(next)?;
+    let entry = next.entry;
     match (exit, entry) {
         (Exit::Lift, _) | (_, Entry::Fresh | Entry::Grid) => None,
         // «ол» joins from under the oval: a line from its top would read as «оч».
         (Exit::High, Entry::Low) => before.forms[0].low.map(|_| Join::Low),
         (Exit::Base, Entry::Low) => Some(Join::Low),
+        (Exit::Base, Entry::Middle) if next.begins_low() => Some(Join::Loop),
         (Exit::Base, Entry::Middle) => Some(Join::Middle),
+        (Exit::High, Entry::Middle) if next.begins_low() => Some(Join::Drop),
         (Exit::High, Entry::Middle) => Some(Join::High),
     }
 }
@@ -398,13 +411,25 @@ impl Hand {
             })
             .collect()
     }
+    /// The flourish that ends a word. The editor cannot know a word has ended without
+    /// changing ink on the page, so only the font uses it.
+    fn finish(&self, writing: usize) -> Vec<Point> {
+        let last = trace(self.letter.forms[self.form].strokes.last().unwrap());
+        let [reach, height] = [[0.10, 0.36], [0.18, 0.46], [0.06, 0.32], [0.14, 0.42]][writing % 4];
+        sweep(
+            *last.last().unwrap(),
+            direction_at_end(&last),
+            [self.letter.width + reach, height],
+            [1., 1.3],
+        )
+    }
     fn exit(&self, join: Join) -> Vec<Point> {
         let form = &self.letter.forms[self.form];
         let low = form.low.filter(|_| join == Join::Low);
         let (from, leaving) = match low.or(form.leave) {
             Some(at) if low.is_some() => (at, [1., 0.1]),
             // The bridge from a closed oval hangs down like a slack thread.
-            Some(at) if join == Join::High => (at, [1., -0.9]),
+            Some(at) if matches!(join, Join::High | Join::Drop) => (at, [1., -0.9]),
             Some(at) => (at, [1., 0.35]),
             None => {
                 let last = trace(form.strokes.last().unwrap());
@@ -440,10 +465,10 @@ impl Hand {
         }
         let mut free = 1.;
         if letter.entry != Entry::Fresh {
-            free *= ease(p[0] / 0.2);
+            free *= ease(p[0] / 0.3);
         }
         if letter.exit != Exit::Lift {
-            free *= ease((letter.width - p[0]) / 0.18);
+            free *= ease((letter.width - p[0]) / 0.3);
         }
         // Long loops and tails keep clear of the neighbouring lines.
         let y = if p[1] > 1. {
@@ -482,16 +507,11 @@ impl Hand {
             (BASELINE - y * X_HEIGHT) * self.em,
         ]
     }
-    fn paint(
-        &self,
-        strokes: &[Vec<Point>],
-        mark: bool,
-        connection: bool,
-    ) -> Option<Arc<CachedGlyph>> {
-        let radius = self.em * NIB;
+    /// The path of the pen in pixels, with its pressure as a share of the nib.
+    fn ink(&self, strokes: &[Vec<Point>]) -> Vec<Vec<(Point, f32)>> {
         let weight = (1. + noise(self.seed ^ 71) * 0.1) * (1. - 0.12 * self.style.speed);
         let nib = self.style.nib;
-        let mut inked: Vec<Vec<(Point, f32)>> = strokes
+        strokes
             .iter()
             .map(|stroke| {
                 if let [dot] = stroke[..] {
@@ -520,7 +540,17 @@ impl Hand {
                     })
                     .collect()
             })
-            .collect();
+            .collect()
+    }
+    fn paint(
+        &self,
+        strokes: &[Vec<Point>],
+        mark: bool,
+        connection: bool,
+    ) -> Option<Arc<CachedGlyph>> {
+        let radius = self.em * NIB;
+        let nib = self.style.nib;
+        let mut inked = self.ink(strokes);
         let edge = radius * (1.6 + nib) + 1.;
         let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for (p, _) in inked.iter().flatten() {
