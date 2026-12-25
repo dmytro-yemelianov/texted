@@ -14,6 +14,18 @@ The build deployment target is macOS 11.0. The workflows execute native tests on
 
 The application is now **Сувій / Suviy**. New bundles are `Suviy.app`; historical releases below retain their original Texted names. The bundle identifier, user-data directory, `.textedpub` format and legacy executable aliases are preserved for compatibility.
 
+## v0.5.0 preview
+
+Suviy v0.5.0 Preview integrates PRs #21–#23 and redraws the «Почерк» handwriting. Settings, sessions and documents carry over.
+
+- **One hand:** Ukrainian, Latin, digits and signs share the same pen, with several forms of each letter and smoother joins.
+- **More characters:** accented Latin, currency, mathematics, arrows, and box-drawing frames and shades. Letters differ in width, so frames around text do not line up in columns.
+- **Digits:** plainer when written fast or after another digit.
+- **Pen settings:** nib tilt and writing speed. The writing can also follow the rhythm of typing: the faster you type, the more hurried it looks.
+- **Suviy as a font:** the same letters are available separately as an [OpenType font](https://github.com/dmytro-yemelianov/texted/releases/tag/font-v1.000), Regular and Bold, under the SIL Open Font License; see [the font notes](handwriting-font.md).
+
+Text editing still uses Unicode scalar columns; IME composition and syntax highlighting remain future work. The bundle is signed ad hoc and is not notarized.
+
 ## v0.4.0 preview
 
 Suviy v0.4.0 Preview integrates PRs #18–#20. The application is renamed from Texted to **Suviy** (Сувій) and its interface is in Ukrainian by default. Settings, sessions, imported fonts and `.textedpub` files carry over. The bundle is now `Suviy.app`, so remove an older `Texted.app` yourself.
@@ -86,8 +98,8 @@ Update the workspace Cargo version, refresh the lockfile if necessary, commit al
 
 ```sh
 # The tag must exactly match the Cargo version, including any prerelease suffix.
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 The tagged source is tested and packaged again before publication. A mismatched tag fails before delivery. Rerunning the tag workflow updates the existing release assets.

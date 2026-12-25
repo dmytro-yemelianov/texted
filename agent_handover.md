@@ -148,6 +148,10 @@ Validation: 252 Rust tests (6 opt-in ignored), strict Clippy/formatting, four Py
 
 `v0.4.0` packages PRs #18–#20: the lace layer, the Suviy rename, publication pages with PDF and printing, the diary, vector typography and handwriting, `texted-mcp`, and the review fixes. The release is published only by pushing the `v0.4.0` tag; see [release delivery](docs/releases.md).
 
+## Release v0.5.0
+
+`v0.5.0` packages PRs #21–#23: the redrawn handwriting (`cursive.rs`, `cursive/letters.rs`), nib tilt, writing speed and typing pace, and the exporter behind the [standalone font](docs/handwriting-font.md). The font has its own `font-v*` tags, which do not start an application release.
+
 ## Lace layer (2026-11-10)
 
 `feat/lace` adds an opt-in Visuals layer that joins the document's own letters with connecting strokes drawn under the text ([design](docs/superpowers/specs/2026-11-09-lace-design.md), [plan](docs/superpowers/plans/2026-11-09-lace.md); the prototype's outputs are the expected answers). The document's glyphs are drawn exactly as before; only stroke sprites are added between the selection highlight and the text.
