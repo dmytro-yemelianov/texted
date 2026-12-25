@@ -627,6 +627,14 @@ mod tests {
             ],
         );
     }
+    #[test]
+    fn marks_review() {
+        let text = include_str!("../../../examples/handwriting-marks.txt");
+        let rows: Vec<_> = text.lines().filter(|l| !l.is_empty()).collect();
+        for (page, rows) in rows.chunks(6).enumerate() {
+            review(&format!("marks-{page:02}"), rows);
+        }
+    }
     fn review(name: &str, rows: &[&str]) {
         let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
             return;
