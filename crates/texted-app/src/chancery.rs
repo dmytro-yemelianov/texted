@@ -65,8 +65,15 @@ impl Context {
     pub fn of(chars: &[char], at: usize) -> Self {
         let ch = chars[at];
         let previous = at.checked_sub(1).map(|i| chars[i]);
-        let joined = previous.is_some_and(|p| find(p).is_some_and(|l| l.exit != Exit::Lift))
-            && find(ch).is_some_and(|l| l.entry != Entry::Fresh);
+        let joined = match (previous.and_then(find), find(ch)) {
+            (Some(p), Some(l)) => {
+                p.exit != Exit::Lift
+                    && l.entry != Entry::Fresh
+                    // A line from the top of «о» down to the hook of «л» would make it an «а».
+                    && !(p.exit == Exit::High && l.entry == Entry::Low)
+            }
+            _ => false,
+        };
         Self {
             joined,
             roofed: matches!((previous, ch), (Some('с'), 'т') | (Some('c'), 't')),
@@ -157,11 +164,16 @@ impl Hand {
         let letter = letter(ch, context)?;
         let form = if letter.forms.len() < 2 {
             0
-        } else if "уздyg".contains(ch) {
-            // Two long tails would tangle: take the form without one. «д» also varies freely.
-            usize::from(context.crowded || (ch == 'д' && noise(seed ^ 11) > 0.2))
+        } else if "узрygp".contains(ch) && context.crowded {
+            // Two long tails would tangle: take the form without one.
+            1
+        } else if "узyg".contains(ch) {
+            0
+        } else if ch == 'д' {
+            usize::from(context.crowded || noise(seed ^ 11) > 0.2)
         } else {
-            usize::from(noise(seed ^ 11) > 0.)
+            let count = letter.forms.len();
+            (((noise(seed ^ 11) + 1.) / 2. * count as f32) as usize).min(count - 1)
         };
         Some(Self {
             letter,
@@ -256,8 +268,8 @@ impl Hand {
                 }
                 path.push(node(to[0], to[1], HAIR));
             }
-            Some((l, Entry::Low)) => {
-                path.push(node(width - 0.10, if high { 0.30 } else { 0.10 }, HAIR));
+            Some((l, Entry::Low)) if !high => {
+                path.push(node(width - 0.10, 0.10, HAIR));
                 path.push(node(width - 0.01, 0.02, 0.05));
                 let first = l.forms[0].1[0][3];
                 path.push(node(width + first.x, first.y, first.w));
@@ -467,7 +479,7 @@ mod tests {
             assert!(advance(ch, Context::default()).unwrap() > 0.1);
             for context in contexts() {
                 // Only hooks and long tails look at their context.
-                let shaped = find(ch).unwrap().entry == Entry::Low || "уздyg".contains(ch);
+                let shaped = find(ch).unwrap().entry == Entry::Low || "узрдygp".contains(ch);
                 if context != Context::default() && !shaped {
                     continue;
                 }
@@ -486,20 +498,75 @@ mod tests {
         for set in [SMALL, LATIN] {
             for (a, b) in set.chars().flat_map(|a| set.chars().map(move |b| (a, b))) {
                 let chars = [a, b];
-                let hand = Hand::new(a, Context::of(&chars, 0), 7, 48., 0.).unwrap();
-                let Some(path) = hand.connection(b, Context::of(&chars, 1)) else {
-                    continue;
-                };
-                let start = path[0];
-                let near = hand
-                    .body()
-                    .iter()
-                    .flat_map(|s| trace(s, 0))
-                    .map(|p| (p[0] - start[0]).hypot(p[1] - start[1]))
-                    .fold(f32::MAX, f32::min);
-                assert!(near < 0.02, "{a}{b} starts {near} away");
-                assert!(path.iter().all(|p| p.iter().all(|v| v.is_finite())));
+                let mut hand = Hand::new(a, Context::of(&chars, 0), 7, 48., 0.).unwrap();
+                for form in 0..hand.letter.forms.len() {
+                    hand.form = form;
+                    let Some(path) = hand.connection(b, Context::of(&chars, 1)) else {
+                        continue;
+                    };
+                    let start = path[0];
+                    let near = hand
+                        .body()
+                        .iter()
+                        .flat_map(|s| trace(s, 0))
+                        .map(|p| (p[0] - start[0]).hypot(p[1] - start[1]))
+                        .fold(f32::MAX, f32::min);
+                    assert!(near < 0.02, "{a}{b} form {form} starts {near} away");
+                    assert!(path.iter().all(|p| p.iter().all(|v| v.is_finite())));
+                }
             }
+        }
+    }
+    #[test]
+    fn every_form_takes_a_join_where_its_letter_does() {
+        for ch in [SMALL, LATIN].concat().chars() {
+            let letter = find(ch).unwrap();
+            for (i, (_, strokes)) in letter.forms.iter().enumerate() {
+                match letter.entry {
+                    Entry::At(x, y) => {
+                        let near = strokes
+                            .iter()
+                            .flat_map(|s| trace(s, 0))
+                            .map(|p| (p[0] - x).hypot(p[1] - y))
+                            .fold(f32::MAX, f32::min);
+                        assert!(near < 0.14, "{ch} form {i} is {near} from its join");
+                    }
+                    // The join replaces this hook, whichever form follows it.
+                    Entry::Low => {
+                        for (a, b) in strokes[0].iter().zip(&letter.forms[0].1[0]).take(4) {
+                            assert_eq!([a.x, a.y, a.w], [b.x, b.y, b.w], "{ch} form {i}");
+                        }
+                    }
+                    Entry::Fresh => {}
+                }
+            }
+        }
+    }
+    #[test]
+    fn frequent_letters_come_in_several_forms() {
+        for ch in "оеиінтрвсклмп".chars() {
+            let count = find(ch).unwrap().forms.len();
+            let mut seen = vec![false; count];
+            for seed in 0..200 {
+                seen[Hand::new(ch, Context::default(), seed, 48., 0.)
+                    .unwrap()
+                    .form] = true;
+            }
+            assert!(count > 1 && (ch == 'р' || seen.iter().all(|&s| s)), "{ch}");
+        }
+    }
+    #[test]
+    fn a_round_letter_lifts_the_pen_before_a_hook() {
+        for (word, joined) in [("ол", false), ("вя", false), ("ел", true), ("он", true)] {
+            let chars: Vec<char> = word.chars().collect();
+            assert_eq!(Context::of(&chars, 1).joined, joined, "{word}");
+            let hand = Hand::new(chars[0], Context::of(&chars, 0), 5, 48., 0.).unwrap();
+            let end = *hand
+                .connection(chars[1], Context::of(&chars, 1))
+                .unwrap()
+                .last()
+                .unwrap();
+            assert!(joined || end[1] > 0.7, "{word} runs down to {}", end[1]);
         }
     }
     #[test]
@@ -557,6 +624,28 @@ mod tests {
                     "A B C D E F G H I J K L M",
                     "N O P Q R S T U V W X Y Z",
                     "0123456789 !?:;-—()«»",
+                ],
+            ),
+            (
+                "forms",
+                120,
+                [
+                    "ооооо еееее сссс",
+                    "ііііі иииии ннннн",
+                    "ттттт ппппп вввв",
+                    "",
+                    "",
+                ],
+            ),
+            (
+                "forms-2",
+                120,
+                [
+                    "кккк лллл мммм",
+                    "рано тепер коло",
+                    "століття мовлення",
+                    "",
+                    "",
                 ],
             ),
             (
