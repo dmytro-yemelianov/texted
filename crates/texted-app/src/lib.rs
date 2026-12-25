@@ -31,6 +31,7 @@ pub(crate) mod app;
 pub(crate) mod appearance_edit;
 pub(crate) mod appearance_ui;
 pub(crate) mod bounded_cache;
+pub(crate) mod chancery;
 pub(crate) mod chrome;
 pub(crate) mod context_menu;
 pub(crate) mod cursive;

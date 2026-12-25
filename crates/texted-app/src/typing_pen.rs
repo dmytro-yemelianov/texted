@@ -623,6 +623,105 @@ mod tests {
         }
     }
     #[test]
+    fn chancery_letters_append_without_restarting_existing_ink() {
+        use crate::{
+            appearance::{VectorFontFamily, VectorTypography},
+            editor_typography::VectorFont,
+            graphics::DrawList,
+        };
+        for clip_left in [0., 5.] {
+            let mut font = VectorFont::new(VectorTypography {
+                family: VectorFontFamily::Chancery,
+                size_px: 48,
+                ..Default::default()
+            });
+            let mut pen = Pen::default();
+            let mut text = String::new();
+            let mut bodies = Vec::new();
+            let mut original = DrawList::default();
+            for (i, ch) in "ооявіва".chars().enumerate() {
+                text.push(ch);
+                let now = i as f64 * 0.02;
+                pen.begin_frame(1, i as u64, text.len(), text.len(), now, true);
+                original = DrawList::default();
+                font.draw(
+                    &mut original,
+                    &text,
+                    [0., 0.],
+                    [clip_left, 0., 600., 120.],
+                    0xffffff,
+                );
+                let next_bodies: Vec<_> = original
+                    .draws
+                    .iter()
+                    .filter_map(|d| {
+                        let ink = d.glyph.as_ref()?;
+                        let stroke = ink.pen.as_ref()?;
+                        (!stroke.mark && !stroke.connection).then_some(ink.key)
+                    })
+                    .collect();
+                assert_eq!(
+                    &next_bodies[..bodies.len()],
+                    bodies.as_slice(),
+                    "append changed body masks"
+                );
+                bodies = next_bodies;
+                let shape = font.shape(&text);
+                pen.start_letter(
+                    &original.draws,
+                    [
+                        shape.metrics.carets[i],
+                        0.,
+                        shape.metrics.carets[i + 1] - shape.metrics.carets[i],
+                        120.,
+                    ],
+                    now,
+                    100,
+                    0xffffff,
+                    0,
+                    Some(ch),
+                );
+                assert_eq!(pen.letters[0].born, 0., "existing oval restarted");
+                if i == 1 || i == 2 || i == 4 || i == 6 {
+                    let owned: Vec<_> = pen
+                        .letters
+                        .iter()
+                        .filter(|l| l.character == Some(ch) && !l.mark)
+                        .collect();
+                    assert!(
+                        owned
+                            .windows(2)
+                            .any(|p| p[0].ink.pen.as_ref().unwrap().connection
+                                && !p[1].ink.pen.as_ref().unwrap().connection),
+                        "join not queued before {ch}"
+                    );
+                }
+                assert!(pen.apply(&mut copies(&original.draws), now).len() <= 1);
+            }
+            assert!(
+                pen.letters.last().unwrap().mark,
+                "pending і dot must follow the whole word, including joins"
+            );
+            assert!(pen.letters[..pen.letters.len() - 1].iter().all(|l| !l.mark));
+            let end = pen.letters.last().unwrap().born + pen.letters.last().unwrap().life;
+            for i in 15..(end * 120.).ceil() as usize {
+                assert!(
+                    pen.apply(&mut copies(&original.draws), i as f64 / 120.)
+                        .len()
+                        <= 1
+                );
+            }
+            let mut done = copies(&original.draws);
+            assert!(pen.apply(&mut done, end + 1.).is_empty());
+            for (a, b) in done.iter().zip(&original.draws) {
+                assert_eq!(
+                    a.glyph.as_ref().unwrap().coverage,
+                    b.glyph.as_ref().unwrap().coverage
+                );
+            }
+        }
+    }
+    #[test]
     fn contextual_joins_append_before_the_new_body_without_restarting_existing_ink() {
         use crate::{
             appearance::{VectorFontFamily, VectorTypography},

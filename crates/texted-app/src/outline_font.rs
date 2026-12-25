@@ -7,7 +7,7 @@ const CAVEAT: &[u8] = include_bytes!("../../../assets/fonts/outline/Caveat.ttf")
 pub(crate) fn data(family: VectorFontFamily) -> &'static [u8] {
     match family {
         VectorFontFamily::CormorantGaramond => crate::publication_vector::FONT,
-        VectorFontFamily::Caveat | VectorFontFamily::Cursive => CAVEAT,
+        VectorFontFamily::Caveat | VectorFontFamily::Cursive | VectorFontFamily::Chancery => CAVEAT,
     }
 }
 pub(crate) fn face(family: VectorFontFamily) -> &'static Face<'static> {
@@ -15,7 +15,7 @@ pub(crate) fn face(family: VectorFontFamily) -> &'static Face<'static> {
     static HAND: OnceLock<Face<'static>> = OnceLock::new();
     let slot = match family {
         VectorFontFamily::CormorantGaramond => &BOOK,
-        VectorFontFamily::Caveat | VectorFontFamily::Cursive => &HAND,
+        VectorFontFamily::Caveat | VectorFontFamily::Cursive | VectorFontFamily::Chancery => &HAND,
     };
     slot.get_or_init(|| {
         let mut face = Face::parse(data(family), 0).expect("embedded outline font");

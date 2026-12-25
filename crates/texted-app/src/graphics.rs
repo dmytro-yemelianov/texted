@@ -279,7 +279,7 @@ impl FontEngine {
     }
     pub(crate) fn bind_snapshot(&mut self, snapshot: &texted_buffer::BufferSnapshot) {
         if let Some(font) = &mut self.vector {
-            if font.settings.family == crate::appearance::VectorFontFamily::Cursive {
+            if font.settings.family.handwritten() {
                 font.source = Some(snapshot.clone());
             }
         }
