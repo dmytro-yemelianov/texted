@@ -549,5 +549,7 @@ GPU atlas. Sampling and dark-paper ink adaptation do not alter PDF geometry or
 stored colors.
 
 `visuals.lace.styles.typing_particles.motion` also accepts `"pen"` for native
-per-letter ink tracing. It alternates with selected particle modes; `lifetime`
-controls its duration. The common enable switch remains `caret_sparks`.
+per-letter ink tracing; `lifetime` controls its duration. The common enable switch remains `caret_sparks`.
+The pen writes every letter while the other effects take turns.
+`typing_particles.guide: false` hides letters until the pen reaches them; the field is omitted
+when on.
