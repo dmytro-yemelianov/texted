@@ -380,6 +380,10 @@ impl App {
         )));
     }
 
+    /// Whether open tabs and unsaved text are kept for the next start.
+    pub(crate) fn keeps_tabs(&self) -> bool {
+        self.store.is_some()
+    }
     pub(crate) fn render_failure(&self) -> Option<&str> {
         self.render_failure.as_deref()
     }
@@ -2338,6 +2342,15 @@ impl App {
             self.next_effect_frame = None;
             self.window.request_redraw();
         }
+        if self.failed && self.store.is_some() {
+            // Nobody can answer an invisible dialog; a failed session write is retried.
+            if self.dialogs.open() {
+                self.dialogs.cancel();
+            }
+            if !self.hot_exit {
+                self.begin_quit();
+            }
+        }
         self.poll_dialogs();
         let action = self.diary_browser.poll();
         self.diary_action(action);
@@ -2644,6 +2657,10 @@ impl App {
         }
         if self.panel_help.tick() {
             self.window.request_redraw();
+        }
+        // A failed window no longer paints, so asking it to would only spin.
+        if self.failed {
+            return false;
         }
         if (!self.session.page.open
             && self.session.viewport.blink.elapsed() >= Duration::from_millis(500))
@@ -3236,6 +3253,13 @@ impl App {
             Err(error) => {
                 self.failed = true;
                 self.render_failure = Some(error.clone());
+                self.next_effect_frame = None;
+                if self.store.is_some() {
+                    // The window can no longer show a question, so keep every tab with its
+                    // unsaved text for the next start and leave. runtime.rs reports why.
+                    self.begin_quit();
+                    return;
+                }
                 let _=self.session.files.enqueue(Action::ReportError(format!("Помилка відображення: {error}. Сувій закриється; перед закриттям можна зберегти зміни.")));
                 let _ = self.session.files.enqueue(Action::Close);
             }
@@ -3943,6 +3967,71 @@ mod tests {
         assert!(!cells.session.page.open);
     }
 
+    #[test]
+    fn a_render_failure_keeps_unsaved_tabs_and_leaves_instead_of_freezing() {
+        struct Broken;
+        impl std::io::Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("no display"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("suviy-render-failure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::from_shell(
+            Shell {
+                host: Host::cells(80, 24, Default::default()),
+                renderer: RenderBackend::cells(Some(Box::new(Broken))),
+                menus: None,
+                wake: Arc::new(|| {}),
+                preferences: None,
+            },
+            vec![],
+        );
+        app.keep_session(dir.clone());
+        let settle = |app: &mut App| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !app.settled() {
+                assert!(!app.tick() && Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        settle(&mut app);
+        app.edit(EditorCommand::Insert("перша".into()), true);
+        settle(&mut app);
+        app.open_tab(Action::New);
+        settle(&mut app);
+        app.edit(EditorCommand::Insert("друга".into()), true);
+        settle(&mut app);
+        // Even a question already on screen must not hold the exit up.
+        app.session.files.enqueue(Action::Close).unwrap();
+        for _ in 0..20 {
+            app.tick();
+        }
+        app.poll_dialogs();
+        assert!(app.dialogs.open());
+        app.redraw();
+        assert!(app.render_failure().is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app.tick() {
+            assert!(
+                Instant::now() < deadline,
+                "a failed window must close by itself"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(app);
+        let restored = SessionStore::open(dir.clone()).unwrap().load().unwrap();
+        let drafts: Vec<_> = restored
+            .tabs
+            .iter()
+            .map(|tab| std::fs::read_to_string(tab.draft.as_ref().unwrap()).unwrap())
+            .collect();
+        assert_eq!(drafts, ["перша", "друга"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn quitting_before_or_during_restore_keeps_every_unsaved_tab() {
         for start_first in [false, true] {

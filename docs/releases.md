@@ -24,6 +24,7 @@ Suviy v0.4.0 Preview integrates PRs #18–#20. The application is renamed from T
 - **Ornaments:** lace between letters, vines, dividers, UPA embroidery patterns, animated typing effects and backgrounds.
 - **Appearance:** settings grouped into Editor, Screen and Ornaments, with palette cards, sliders and ready-made designs.
 - **MCP server:** `suviy-mcp` gives other programs access to settings, publications and the diary. It is included in the app at `Contents/MacOS/suviy-mcp`; see [API and MCP access](api-mcp.md).
+- **Stability:** long handwriting sessions no longer freeze the window. If drawing ever fails, Suviy keeps every tab with its unsaved text, closes and says why.
 - **Data safety:** diary saves and MCP appends no longer overwrite each other, paragraph roles survive a reload from disk, and saving recreates a file deleted elsewhere.
 
 A4 line breaking now keeps a word that fits when only the following space overflows, so line and page breaks can move in documents made with development builds.
