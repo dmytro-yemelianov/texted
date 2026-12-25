@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "texted-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "bytemuck",
@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "texted-buffer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ropey",
  "serde",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "texted-io"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "encoding_rs",
  "ropey",
@@ -2064,14 +2064,14 @@ dependencies = [
 
 [[package]]
 name = "texted-kernel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crossbeam-channel",
 ]
 
 [[package]]
 name = "texted-layout"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "texted-buffer",
@@ -2081,7 +2081,7 @@ dependencies = [
 
 [[package]]
 name = "texted-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rmcp",
  "serde",

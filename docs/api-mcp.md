@@ -12,7 +12,13 @@ The `texted-mcp` executable and existing MCP registrations remain supported as c
 
 ## MCP server
 
-Build the local stdio server:
+Since v0.4.0 the server ships inside the application. Register it with:
+
+```sh
+codex mcp add suviy -- /Applications/Suviy.app/Contents/MacOS/suviy-mcp
+```
+
+To build it from source instead:
 
 ```sh
 cargo build --release -p texted-mcp
@@ -21,7 +27,7 @@ install -m 755 target/release/suviy-mcp ~/.local/bin/suviy-mcp
 codex mcp add suviy -- ~/.local/bin/suviy-mcp
 ```
 
-For Codex, the commands above install and register the local stdio server in
+For Codex, either command registers the local stdio server in
 the global Codex configuration. Restart/reload Codex if the tools do not show
 up in the current session. Other clients can register the binary directly as
 an stdio MCP server:
@@ -30,7 +36,7 @@ an stdio MCP server:
 {
   "mcpServers": {
     "suviy": {
-      "command": "/absolute/path/to/suviy-mcp",
+      "command": "/Applications/Suviy.app/Contents/MacOS/suviy-mcp",
       "env": {
         "TEXTED_SETTINGS_PATH": "/absolute/path/to/appearance.json"
       }

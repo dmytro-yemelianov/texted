@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
@@ -67,6 +68,39 @@ def verify_font_resources(resources):
                 raise ValueError(f"Missing or changed bundled font resource: {relative}")
 
 
+def verify_mcp_server(binary):
+    """Start the packaged MCP server over stdio and require it to list its tools."""
+    messages = (
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "package-check", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    )
+    server = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    # A server that never answers must fail packaging instead of hanging it.
+    watchdog = threading.Timer(30, server.kill)
+    watchdog.start()
+    try:
+        for message in messages:
+            server.stdin.write(json.dumps(message) + "\n")
+        server.stdin.flush()
+        for line in server.stdout:
+            reply = json.loads(line)
+            if reply.get("id") == 2:
+                names = {tool["name"] for tool in reply.get("result", {}).get("tools", [])}
+                if not {"get_appearance", "read_diary_entry", "export_publication_pdf"} <= names:
+                    raise ValueError("MCP server did not list its tools")
+                return
+        raise ValueError("MCP server did not answer")
+    except BrokenPipeError:
+        raise ValueError("MCP server did not answer") from None
+    finally:
+        watchdog.cancel()
+        server.kill()
+        server.communicate()
+
+
 def verify_bundle(app):
     with (app / "Contents/Info.plist").open("rb") as source:
         info = plistlib.load(source)
@@ -93,6 +127,12 @@ def verify_bundle(app):
     frame = json.loads(capture(terminal_executable, "--dump-grid", "80x24"))
     if frame["version"] != 1 or len(frame["cells"]) != 80 * 24:
         raise ValueError("Terminal executable did not produce the shared cell grid")
+    mcp_executable = binary.with_name("suviy-mcp")
+    if not os.access(mcp_executable, os.X_OK):
+        raise ValueError("MCP server is missing or not executable")
+    if set(capture("lipo", "-archs", mcp_executable).split()) != {"arm64", "x86_64"}:
+        raise ValueError("Expected both architectures in the MCP server")
+    verify_mcp_server(mcp_executable)
     for alias, target in (("texted", binary), ("texted-tui", terminal_executable)):
         delivered = binary.with_name(alias)
         if not delivered.is_symlink() or delivered.resolve() != target.resolve():
@@ -100,7 +140,7 @@ def verify_bundle(app):
         if capture(delivered, "--version") != capture(target, "--version"):
             raise ValueError(f"Compatibility executable version differs: {alias}")
     # Fail packaging if a local/Homebrew library accidentally enters the bundle's load commands.
-    for executable in (binary, terminal_executable):
+    for executable in (binary, terminal_executable, mcp_executable):
         dependencies = capture("otool", "-L", executable)
         for line in dependencies.splitlines():
             if not line.startswith("\t"):
@@ -124,7 +164,8 @@ def package(output, tag=None):
         raise FileExistsError("Delivery files already exist; use a new output directory")
     env = dict(os.environ, MACOSX_DEPLOYMENT_TARGET=MINIMUM_MACOS)
     for target in TARGETS:
-        run("cargo", "build", "--locked", "--release", "--bin", "suviy", "--bin", "suviy-tui", "--target", target, env=env)
+        run("cargo", "build", "--locked", "--release", "--bin", "suviy", "--bin", "suviy-tui",
+            "--bin", "suviy-mcp", "--target", target, env=env)
     with tempfile.TemporaryDirectory(prefix="texted-package-") as directory:
         work = Path(directory)
         staging = work / "delivery"
@@ -141,6 +182,9 @@ def package(output, tag=None):
         terminal_executable = executable.with_name("suviy-tui")
         run("lipo", "-create", *(target_dir / target / "release/suviy-tui" for target in TARGETS), "-output", terminal_executable)
         terminal_executable.chmod(0o755)
+        mcp_executable = executable.with_name("suviy-mcp")
+        run("lipo", "-create", *(target_dir / target / "release/suviy-mcp" for target in TARGETS), "-output", mcp_executable)
+        mcp_executable.chmod(0o755)
         executable.with_name("texted").symlink_to("suviy")
         executable.with_name("texted-tui").symlink_to("suviy-tui")
         with (app / "Contents/Info.plist").open("wb") as target:
@@ -148,7 +192,7 @@ def package(output, tag=None):
         build_icon(resources / "Suviy.icns", work)
         manifest = {
             "name": "Suviy", "version": version, "architectures": ["arm64", "x86_64"],
-            "executables": ["suviy", "suviy-tui"],
+            "executables": ["suviy", "suviy-tui", "suviy-mcp"],
             "compatibility_executables": ["texted", "texted-tui"],
             "minimum_macos": MINIMUM_MACOS, "commit": capture("git", "rev-parse", "HEAD"),
             "working_tree_dirty": bool(capture("git", "status", "--porcelain")),
@@ -161,6 +205,7 @@ def package(output, tag=None):
         shutil.copytree(ROOT / "assets/fonts", resources / "fonts")
         # Give arm64 executables a valid local signature after lipo assembles the two slices.
         run("codesign", "--force", "--sign", "-", "--timestamp=none", terminal_executable)
+        run("codesign", "--force", "--sign", "-", "--timestamp=none", mcp_executable)
         run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
         verify_bundle(app)
         run("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, paths[0])

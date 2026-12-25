@@ -14,6 +14,23 @@ The build deployment target is macOS 11.0. The workflows execute native tests on
 
 The application is now **Сувій / Suviy**. New bundles are `Suviy.app`; historical releases below retain their original Texted names. The bundle identifier, user-data directory, `.textedpub` format and legacy executable aliases are preserved for compatibility.
 
+## v0.4.0 preview
+
+Suviy v0.4.0 Preview integrates PRs #18–#20. The application is renamed from Texted to **Suviy** (Сувій) and its interface is in Ukrainian by default. Settings, sessions, imported fonts and `.textedpub` files carry over. The bundle is now `Suviy.app`, so remove an older `Texted.app` yourself.
+
+- **Pages:** an A4 preview with initials, frames, headings, sections and saved compositions, PDF export and the macOS print panel.
+- **Diary:** F12 opens today's entry, with autosave, browsing, search and a typewriter mode.
+- **Vector text:** Cormorant Garamond and Caveat with kerning and ligatures, and a connected Ukrainian handwriting prototype.
+- **Ornaments:** lace between letters, vines, dividers, UPA embroidery patterns, animated typing effects and backgrounds.
+- **Appearance:** settings grouped into Editor, Screen and Ornaments, with palette cards, sliders and ready-made designs.
+- **MCP server:** `suviy-mcp` gives other programs access to settings, publications and the diary. It is included in the app at `Contents/MacOS/suviy-mcp`; see [API and MCP access](api-mcp.md).
+- **Stability:** long handwriting sessions no longer freeze the window. If drawing ever fails, Suviy keeps every tab with its unsaved text, closes and says why.
+- **Data safety:** diary saves and MCP appends no longer overwrite each other, paragraph roles survive a reload from disk, and saving recreates a file deleted elsewhere.
+
+A4 line breaking now keeps a word that fits when only the following space overflows, so line and page breaks can move in documents made with development builds.
+
+Text editing still uses Unicode scalar columns; IME composition and syntax highlighting remain future work. The bundle is signed ad hoc and is not notarized.
+
 ## v0.3.0 preview
 
 [Texted v0.3.0 Preview](https://github.com/dmytro-yemelianov/texted/releases/tag/v0.3.0) integrates PRs #7–#16:
@@ -69,8 +86,8 @@ Update the workspace Cargo version, refresh the lockfile if necessary, commit al
 
 ```sh
 # The tag must exactly match the Cargo version, including any prerelease suffix.
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 The tagged source is tested and packaged again before publication. A mismatched tag fails before delivery. Rerunning the tag workflow updates the existing release assets.

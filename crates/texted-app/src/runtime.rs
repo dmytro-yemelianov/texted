@@ -121,6 +121,15 @@ pub fn main_entry(force_terminal: bool) {
         if !running.event(event, target) {
             return;
         }
+        if let Some(error) = running.render_failure().filter(|_| running.keeps_tabs()) {
+            rfd::MessageDialog::new()
+                .set_title("Сувій довелося закрити")
+                .set_description(format!(
+                    "Помилка відображення: {error}.\n\nВкладки й незбережений текст збережено. Вони відкриються під час наступного запуску."
+                ))
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
         if native_macos::terminate_pending() {
             // AppKit ends the process without unwinding this loop, and stopping the loop
             // would cancel the logout, so clean up here and let AppKit finish.

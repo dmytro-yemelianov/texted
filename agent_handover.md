@@ -144,6 +144,10 @@ Validation: 252 Rust tests (6 opt-in ignored), strict Clippy/formatting, four Py
 
 `v0.3.0` is the first release after `v0.2.0` and packages PRs #7–#16: themes and typography, native menus, platform framebuffers, Style dropdowns, aspect-fit scaling, bundled bitmap fonts and the Verba library, tabs and the command panel, the terminal cell grid and Kitty graphics, and #16 above. Next candidates recorded in the known limits: syntax highlighting (none in the tree), grapheme/complex-script shaping, IME composition and memory-mapped loading.
 
+## Release v0.4.0
+
+`v0.4.0` packages PRs #18–#20: the lace layer, the Suviy rename, publication pages with PDF and printing, the diary, vector typography and handwriting, `texted-mcp`, and the review fixes. The release is published only by pushing the `v0.4.0` tag; see [release delivery](docs/releases.md).
+
 ## Lace layer (2026-11-10)
 
 `feat/lace` adds an opt-in Visuals layer that joins the document's own letters with connecting strokes drawn under the text ([design](docs/superpowers/specs/2026-11-09-lace-design.md), [plan](docs/superpowers/plans/2026-11-09-lace.md); the prototype's outputs are the expected answers). The document's glyphs are drawn exactly as before; only stroke sprites are added between the selection highlight and the text.

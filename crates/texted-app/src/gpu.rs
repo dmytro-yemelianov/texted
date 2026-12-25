@@ -8,7 +8,9 @@ use std::{
 use winit::window::Window;
 
 const ATLAS_SIZE: u32 = 1024;
-const MAX_ATLAS_PAGES: usize = 8; // At most 8 MiB of GPU glyph coverage.
+const MAX_ATLAS_PAGES: usize = 8; // Normally at most 8 MiB of GPU glyph coverage.
+/// Only a single frame that truly needs more may grow the atlas this far.
+const MAX_FRAME_PAGES: usize = 32;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Instance {
@@ -79,6 +81,7 @@ struct Painter {
     sampler: wgpu::Sampler,
     smooth_sampler: wgpu::Sampler,
     pages: Vec<AtlasPage>,
+    page_limit: usize,
     glyphs: HashMap<GlyphKey, Region>,
     instances: Vec<Instance>,
     batches: Vec<Batch>,
@@ -206,6 +209,7 @@ impl Painter {
             sampler,
             smooth_sampler,
             pages: Vec::new(),
+            page_limit: MAX_ATLAS_PAGES,
             glyphs: HashMap::new(),
             instances: Vec::new(),
             batches: Vec::new(),
@@ -297,7 +301,7 @@ impl Painter {
                 .map(|(x, y)| (page, x, y))
         });
         if allocated.is_none() {
-            let page = if self.pages.len() < MAX_ATLAS_PAGES {
+            let page = if self.pages.len() < self.page_limit {
                 self.add_page();
                 self.pages.len() - 1
             } else {
@@ -355,9 +359,46 @@ impl Painter {
         if self.pages.is_empty() {
             self.add_page();
         }
+        if self.lay_out(list, false).is_err() {
+            // Old glyphs that are still visible can pin every page while most of each
+            // page is stale. Pack this frame again from nothing.
+            self.frame = self.frame.wrapping_add(1);
+            self.instances.clear();
+            self.batches.clear();
+            self.glyphs.clear();
+            for page in &mut self.pages {
+                page.shelf = Shelf::default();
+            }
+            self.page_limit = MAX_FRAME_PAGES;
+            let packed = self.lay_out(list, true);
+            self.page_limit = MAX_ATLAS_PAGES;
+            packed?;
+        }
+        let bytes = bytemuck::cast_slice(&self.instances);
+        if bytes.len() as u64 > self.instance_capacity {
+            self.instance_capacity = (bytes.len() as u64).next_power_of_two();
+            self.instance_buffer = Self::buffer(&self.device, self.instance_capacity);
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.instance_buffer, 0, bytes);
+        }
+        self.queue.write_buffer(
+            &self.viewport,
+            0,
+            bytemuck::cast_slice(&[width as f32, height as f32, 0.0, 0.0]),
+        );
+        Ok(())
+    }
+    /// Places every glyph and builds the batches. With `skip`, a glyph that cannot be
+    /// placed is left out: one missing mask must not end the application.
+    fn lay_out(&mut self, list: &DrawList, skip: bool) -> Result<(), String> {
         for draw in &list.draws {
             let (page, uv) = if let Some(glyph) = &draw.glyph {
-                let r = self.region(glyph)?;
+                let r = match self.region(glyph) {
+                    Ok(r) => r,
+                    Err(_) if skip => continue,
+                    Err(error) => return Err(error),
+                };
                 let [u0, v0, u1, v1] = draw.crop;
                 (
                     r.page,
@@ -391,19 +432,6 @@ impl Painter {
                 });
             }
         }
-        let bytes = bytemuck::cast_slice(&self.instances);
-        if bytes.len() as u64 > self.instance_capacity {
-            self.instance_capacity = (bytes.len() as u64).next_power_of_two();
-            self.instance_buffer = Self::buffer(&self.device, self.instance_capacity);
-        }
-        if !bytes.is_empty() {
-            self.queue.write_buffer(&self.instance_buffer, 0, bytes);
-        }
-        self.queue.write_buffer(
-            &self.viewport,
-            0,
-            bytemuck::cast_slice(&[width as f32, height as f32, 0.0, 0.0]),
-        );
         Ok(())
     }
     fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: u32) {
@@ -1006,6 +1034,62 @@ mod tests {
             assert_eq!(painter.pages.len(), MAX_ATLAS_PAGES);
             assert!(device.pop_error_scope().await.is_none());
             eprintln!("Hardware GPU validation passed: {:?}", adapter.get_info());
+        });
+    }
+    #[test]
+    #[ignore = "requires a hardware GPU; run on macOS with --ignored"]
+    fn visible_glyphs_scattered_over_a_stale_atlas_are_packed_again() {
+        pollster::block_on(async {
+            let adapter = instance()
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .unwrap();
+            let (device, queue) = device(&adapter).await.unwrap();
+            device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut painter = Painter::new(device.clone(), queue, wgpu::TextureFormat::Rgba8Unorm);
+            let glyph = |id: u64, side: u32| {
+                Arc::new(CachedGlyph {
+                    pen: None,
+                    key: GlyphKey(id, 0),
+                    width: side,
+                    height: side,
+                    coverage: vec![255; (side * side) as usize],
+                    smooth: true,
+                })
+            };
+            let frame = |glyphs: &[Arc<CachedGlyph>]| {
+                let mut list = DrawList::default();
+                for g in glyphs {
+                    let side = g.width as f32;
+                    list.push_within(
+                        [0., 0., side, side],
+                        [0., 0., 2048., 2048.],
+                        0xffffff,
+                        Some(g.clone()),
+                    );
+                }
+                list
+            };
+            // Like handwriting: every letter has its own mask, and a few old ones stay
+            // visible while later ones come and go.
+            let mut visible: Vec<Arc<CachedGlyph>> = Vec::new();
+            for id in 1..=600 {
+                let new = glyph(id, 200);
+                let mut now = visible.clone();
+                now.push(new.clone());
+                painter.prepare(&frame(&now), 2048, 2048).unwrap();
+                assert_eq!(painter.instances.len(), now.len());
+                if id % 16 == 0 && visible.len() < 40 {
+                    visible.push(new);
+                }
+            }
+            assert!(painter.pages.len() <= MAX_ATLAS_PAGES);
+            // A frame that really needs more grows the atlas; an impossible glyph is left out.
+            let mut many: Vec<_> = (1000..1300).map(|id| glyph(id, 200)).collect();
+            many.push(glyph(5000, ATLAS_SIZE));
+            painter.prepare(&frame(&many), 2048, 2048).unwrap();
+            assert_eq!(painter.instances.len(), 300);
+            assert!(device.pop_error_scope().await.is_none());
         });
     }
     fn present_bar(mapping: texted_app::framebuffer::ScreenMapping) -> Vec<u8> {
