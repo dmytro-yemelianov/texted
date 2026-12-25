@@ -4,12 +4,14 @@
 //! what stands before it, so typing never changes ink already on the page; whatever needs
 //! the next character is a separate connection.
 use crate::{
+    appearance::Flourishes,
     cursive::WrittenStroke,
     graphics::{CachedGlyph, GlyphKey},
     ink_path::Plan,
 };
 use std::{collections::HashMap, sync::Arc, sync::OnceLock};
 mod forms;
+mod swirls;
 
 const X_HEIGHT: f32 = 0.28;
 const BASELINE: f32 = 0.76;
@@ -49,6 +51,8 @@ struct Letter {
     width: f32,
     exit: Exit,
     forms: Vec<(Exit, Vec<Stroke>)>,
+    /// Whether spirals of this letter would reach out to the left.
+    sweeps: bool,
 }
 
 /// What stands before a letter, as far as its shape cares.
@@ -60,6 +64,32 @@ pub(crate) struct Context {
     roofed: bool,
     /// A long tail hangs close by on the left.
     crowded: bool,
+    swirl: Swirl,
+}
+/// The spirals a capital grows here.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+enum Swirl {
+    #[default]
+    None,
+    Modest,
+    Rich,
+    /// Rich, with nothing on the left to run into.
+    Opening,
+    Grand,
+    /// Grand, with nothing on the left to run into.
+    GrandOpening,
+}
+impl Swirl {
+    /// Room on the left, in x-heights, so that a sweep never closes the gap between words.
+    fn bearing(self, letter: &Letter) -> f32 {
+        match self {
+            _ if !letter.sweeps => 0.,
+            Self::None => 0.,
+            Self::Modest => 0.3,
+            Self::Rich | Self::Opening => 0.7,
+            Self::Grand | Self::GrandOpening => 1.2,
+        }
+    }
 }
 impl Context {
     pub fn of(chars: &[char], at: usize) -> Self {
@@ -80,7 +110,32 @@ impl Context {
             crowded: chars[at.saturating_sub(2)..at]
                 .iter()
                 .any(|c| "рфдзуfgjpqy".contains(*c)),
+            swirl: Swirl::None,
         }
+    }
+    /// Lets a capital that begins a word grow spirals. `opening` marks the first character
+    /// of a paragraph.
+    pub fn flourished(
+        mut self,
+        chars: &[char],
+        at: usize,
+        style: Flourishes,
+        opening: bool,
+    ) -> Self {
+        let inside = at.checked_sub(1).is_some_and(|i| {
+            let previous = chars[i];
+            previous.is_alphanumeric() || "’'ʼ-".contains(previous)
+        });
+        self.swirl = match style {
+            _ if inside || !chars[at].is_uppercase() => Swirl::None,
+            Flourishes::Off => Swirl::None,
+            Flourishes::Modest => Swirl::Modest,
+            Flourishes::Rich if opening => Swirl::Opening,
+            Flourishes::Rich => Swirl::Rich,
+            Flourishes::Grand if opening => Swirl::GrandOpening,
+            Flourishes::Grand => Swirl::Grand,
+        };
+        self
     }
 }
 
@@ -102,8 +157,9 @@ fn parse(row: &forms::Row) -> Letter {
             })
             .collect()
     };
-    Letter {
+    let mut letter = Letter {
         entry: row.1,
+        sweeps: false,
         width: row.2 + SPACING,
         exit: row.3,
         forms: row
@@ -111,7 +167,9 @@ fn parse(row: &forms::Row) -> Letter {
             .iter()
             .map(|(exit, text)| (*exit, text.split(';').map(stroke).collect()))
             .collect(),
-    }
+    };
+    letter.sweeps = row.0.is_uppercase() && swirls::reach_left(&letter);
+    letter
 }
 fn find(ch: char) -> Option<&'static Letter> {
     static LETTERS: OnceLock<HashMap<char, Letter>> = OnceLock::new();
@@ -131,7 +189,7 @@ pub(crate) fn has(ch: char) -> bool {
 }
 /// The width of the letter's cell in ems.
 pub(crate) fn advance(ch: char, context: Context) -> Option<f32> {
-    letter(ch, context).map(|l| l.width * X_HEIGHT)
+    letter(ch, context).map(|l| (l.width + context.swirl.bearing(l)) * X_HEIGHT)
 }
 
 pub(crate) fn noise(mut x: u32) -> f32 {
@@ -184,23 +242,30 @@ impl Hand {
             speed,
         })
     }
+    fn width(&self) -> f32 {
+        self.letter.width + self.context.swirl.bearing(self.letter)
+    }
     fn exit(&self) -> Exit {
         self.letter.forms[self.form].0
     }
     /// The form as this hand wrote it: every point strays a little.
     fn strokes(&self) -> Vec<Stroke> {
+        let bearing = self.context.swirl.bearing(self.letter);
         let mut salt = 0;
         let mut stray = |v: f32| {
             salt += 1;
             v + noise(self.seed ^ (salt * 7919)) * 0.014 * (1. + self.speed)
         };
-        self.letter.forms[self.form]
-            .1
+        let mut strokes = self.letter.forms[self.form].1.clone();
+        if self.context.swirl != Swirl::None {
+            swirls::grow(self.letter, &mut strokes, self.context.swirl, self.seed);
+        }
+        strokes
             .iter()
             .map(|s| {
                 s.iter()
                     .map(|n| Node {
-                        x: stray(n.x),
+                        x: stray(n.x) + bearing,
                         y: stray(n.y),
                         ..*n
                     })
@@ -248,7 +313,7 @@ impl Hand {
             last
         };
         let mut path = vec![from[from.len() - 2], end];
-        let width = self.letter.width;
+        let width = self.width();
         let high = exit == Exit::High;
         match letter(next, context).map(|l| (l, l.entry)) {
             Some((_, Entry::At(x, y))) => {
@@ -333,10 +398,16 @@ impl Hand {
             pen: Some(Arc::new(WrittenStroke {
                 plan: Arc::new(Plan::traced(width, height, &inked, radius)),
                 mark,
-                seconds: if mark || connection { 0.18 } else { 0.65 },
+                seconds: match self.context.swirl {
+                    _ if mark || connection => 0.18,
+                    Swirl::None => 0.65,
+                    Swirl::Modest => 0.85,
+                    Swirl::Rich | Swirl::Opening => 1.1,
+                    Swirl::Grand | Swirl::GrandOpening => 1.4,
+                },
                 connection,
                 origin: [-left, -top],
-                advance: self.letter.width * unit,
+                advance: self.width() * unit,
             })),
         }))
     }
@@ -434,12 +505,13 @@ pub(crate) fn render(
 pub(crate) fn connection(
     chars: &[char],
     at: usize,
+    context: Context,
     seed: u32,
     em: f32,
     speed: f32,
 ) -> Option<Arc<CachedGlyph>> {
     let next = *chars.get(at + 1)?;
-    let hand = Hand::new(chars[at], Context::of(chars, at), seed, em, speed)?;
+    let hand = Hand::new(chars[at], context, seed, em, speed)?;
     let path = hand.connection(next, Context::of(chars, at + 1))?;
     hand.paint(vec![path], false, true)
 }
@@ -462,6 +534,7 @@ mod tests {
             joined: i & 1 > 0,
             roofed: false,
             crowded: i & 2 > 0,
+            swirl: Swirl::None,
         })
     }
     #[test]
@@ -570,6 +643,60 @@ mod tests {
         }
     }
     #[test]
+    fn capitals_grow_spirals_only_where_a_word_begins() {
+        let of = |text: &str, at: usize, style, opening| {
+            let chars: Vec<char> = text.chars().collect();
+            Context::of(&chars, at)
+                .flourished(&chars, at, style, opening)
+                .swirl
+        };
+        assert_eq!(of("Або", 0, Flourishes::Modest, true), Swirl::Modest);
+        assert_eq!(of("Або", 0, Flourishes::Rich, true), Swirl::Opening);
+        assert_eq!(of("і Або", 2, Flourishes::Rich, false), Swirl::Rich);
+        assert_eq!(of("Або", 0, Flourishes::Off, true), Swirl::None);
+        assert_eq!(of("або", 0, Flourishes::Rich, true), Swirl::None);
+        assert_eq!(of("АБО", 1, Flourishes::Rich, false), Swirl::None);
+    }
+    #[test]
+    fn spirals_stay_near_the_letter_and_leave_its_exit_alone() {
+        let mut grown = 0;
+        for ch in [SMALL, LATIN].concat().to_uppercase().chars() {
+            let plain = Hand::new(ch, Context::default(), 4, 48., 0.).unwrap();
+            for swirl in [
+                Swirl::Modest,
+                Swirl::Rich,
+                Swirl::Opening,
+                Swirl::Grand,
+                Swirl::GrandOpening,
+            ] {
+                let mut hand = Hand::new(ch, Context::default(), 4, 48., 0.).unwrap();
+                hand.context.swirl = swirl;
+                let strokes = hand.strokes();
+                let count = |s: &[Stroke]| s.iter().map(Vec::len).sum::<usize>();
+                grown += usize::from(count(&strokes) != count(&plain.strokes()));
+                for [x, y, _] in strokes.iter().flat_map(|s| trace(s, 0)) {
+                    let x = x - swirl.bearing(hand.letter);
+                    // Between the tails of the line above and the capitals of the one below.
+                    assert!((-2.8..3.8).contains(&y), "{ch} {swirl:?} y {y}");
+                    assert!((-4.5..4.5).contains(&x), "{ch} {swirl:?} x {x}");
+                    // Inside a line a sweep may only pass over the word before or under it.
+                    let opening = matches!(swirl, Swirl::Opening | Swirl::GrandOpening);
+                    let clear = opening || !(-0.1..0.8).contains(&y) || x > -1.;
+                    assert!(clear, "{ch} {swirl:?} runs into the word before at {x},{y}");
+                }
+                if plain.exit() == Exit::Base {
+                    let model = &hand.letter.forms[hand.form].1;
+                    let mut swept = model.clone();
+                    swirls::grow(hand.letter, &mut swept, swirl, 4);
+                    let end = |s: &[Stroke]| *s[Hand::leaving(s)].last().unwrap();
+                    let (a, b) = (end(model), end(&swept));
+                    assert_eq!([a.x, a.y], [b.x, b.y], "{ch} {swirl:?} exit moved");
+                }
+            }
+        }
+        assert!(grown > 200, "only {grown} capitals changed");
+    }
+    #[test]
     fn a_letter_ignores_what_follows_it() {
         let all: Vec<char> = "Щастя, дзвони й сузір’я".chars().collect();
         for at in 0..all.len() {
@@ -613,6 +740,17 @@ mod tests {
                     "Т У Ф Х Ц Ч Ш Щ Ь Ю Я",
                     "Слава Україні! Жовтень",
                     "Київ, Львів, Юрій, Ґедзь",
+                ],
+            ),
+            (
+                "flourishes",
+                72,
+                [
+                    "Щастя Жити Мова Казка",
+                    "Аби Ранок Ґанок Весна Дім",
+                    "Лев Їжак Юнак Чумак Зоря",
+                    "Suviy Hello Quiet Morning",
+                    "Boat Night Winter Zero КИЇВ",
                 ],
             ),
             (
@@ -677,12 +815,13 @@ mod tests {
                 let mut font = VectorFont::new(VectorTypography {
                     family: VectorFontFamily::Chancery,
                     size_px,
+                    flourishes: Flourishes::Grand,
                     ..Default::default()
                 });
                 font.draw_at(
                     &mut draws,
                     text,
-                    [40., 12. + row as f32 * size_px as f32 * 1.6],
+                    [90., 12. + row as f32 * size_px as f32 * 1.6],
                     [0., 0., 1200., 660.],
                     0xf2e5cd,
                     row,

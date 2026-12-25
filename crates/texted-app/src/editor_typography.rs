@@ -61,7 +61,12 @@ impl VectorFont {
         match self.settings.family {
             Cursive => crate::cursive::advance(chars[at]),
             Chancery => {
-                let context = crate::chancery::Context::of(chars, at);
+                let context = crate::chancery::Context::of(chars, at).flourished(
+                    chars,
+                    at,
+                    self.settings.flourishes,
+                    false,
+                );
                 crate::chancery::advance(chars[at], context).or_else(|| {
                     crate::cursive::advance(chars[at]).map(|a| a * crate::chancery::PLAIN)
                 })
@@ -188,7 +193,12 @@ impl VectorFont {
                 let chancery =
                     self.settings.family == crate::appearance::VectorFontFamily::Chancery;
                 let own = chancery && crate::chancery::has(ch);
-                let context = crate::chancery::Context::of(&chars, at);
+                let context = crate::chancery::Context::of(&chars, at).flourished(
+                    &chars,
+                    at,
+                    self.settings.flourishes,
+                    source_col + run.source.start == 0,
+                );
                 // The two hands never join each other.
                 let plain = |c: &char| !chancery || !crate::chancery::has(*c);
                 let previous = at.checked_sub(1).map(|i| chars[i]);
@@ -265,9 +275,14 @@ impl VectorFont {
                     let key = (ch, towards, seed, pace, style.among);
                     if self.connections.get(&key).is_none() {
                         let mask = match join {
-                            _ if own => {
-                                crate::chancery::connection(&chars, at, seed, em, style.speed)
-                            }
+                            _ if own => crate::chancery::connection(
+                                &chars,
+                                at,
+                                context,
+                                seed,
+                                em,
+                                style.speed,
+                            ),
                             Some(join) => crate::cursive::connection(ch, join, seed, size, style),
                             None => None,
                         };
