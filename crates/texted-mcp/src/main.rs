@@ -199,48 +199,52 @@ impl SuviyServer {
     #[tool(
         description = "Read the complete Suviy appearance configuration, including visual effects, ligatures, ornaments, and global typography."
     )]
-    fn get_appearance(&self) -> String {
+    fn get_appearance(&self) -> Result<String, String> {
         match appearance_path().and_then(|path| preferences::load(&path)) {
             Ok(mut settings) => {
                 let visuals = settings.visuals();
                 settings.visuals = Some(visuals);
-                serde_json::to_string_pretty(&settings)
-                    .unwrap_or_else(|error| format!("Error: {error}"))
+                serde_json::to_string_pretty(&settings).map_err(|error| format!("Error: {error}"))
             }
-            Err(error) => format!("Error reading appearance settings: {error}"),
+            Err(error) => Err(format!("Error reading appearance settings: {error}")),
         }
     }
 
     #[tool(
         description = "Validate and save the complete Suviy appearance configuration. The app reads the settings file at startup, so restart Suviy to apply external MCP changes."
     )]
-    fn set_appearance(&self, Parameters(params): Parameters<AppearancePayload>) -> String {
+    fn set_appearance(
+        &self,
+        Parameters(params): Parameters<AppearancePayload>,
+    ) -> Result<String, String> {
         let result = (|| {
             let settings: Appearance =
                 serde_json::from_str(&params.appearance_json).map_err(|error| error.to_string())?;
             preferences::save_file(&appearance_path()?, &settings)
         })();
-        result.map_or_else(
-            |error| format!("Error saving appearance settings: {error}"),
-            |_| "Appearance settings saved".into(),
-        )
+        result
+            .map(|_| "Appearance settings saved".into())
+            .map_err(|error| format!("Error saving appearance settings: {error}"))
     }
 
     #[tool(
         description = "Read the current ornament and stitch settings without returning unrelated appearance fields."
     )]
-    fn get_ornament_settings(&self) -> String {
+    fn get_ornament_settings(&self) -> Result<String, String> {
         match appearance_path().and_then(|path| preferences::load(&path)) {
             Ok(settings) => serde_json::to_string_pretty(&settings.visuals().lace)
-                .unwrap_or_else(|error| format!("Error: {error}")),
-            Err(error) => format!("Error reading ornament settings: {error}"),
+                .map_err(|error| format!("Error: {error}")),
+            Err(error) => Err(format!("Error reading ornament settings: {error}")),
         }
     }
 
     #[tool(
         description = "Validate and save ornament/lace settings while preserving all other appearance options. Changes apply after Suviy restarts."
     )]
-    fn set_ornament_settings(&self, Parameters(params): Parameters<OrnamentPayload>) -> String {
+    fn set_ornament_settings(
+        &self,
+        Parameters(params): Parameters<OrnamentPayload>,
+    ) -> Result<String, String> {
         let result = (|| {
             let mut settings: Appearance = preferences::load(&appearance_path()?)?;
             let patch: serde_json::Value =
@@ -254,16 +258,18 @@ impl SuviyServer {
             settings.visuals = Some(visuals);
             preferences::save_file(&appearance_path()?, &settings)
         })();
-        result.map_or_else(
-            |error| format!("Error saving ornament settings: {error}"),
-            |_| "Ornament settings saved".into(),
-        )
+        result
+            .map(|_| "Ornament settings saved".into())
+            .map_err(|error| format!("Error saving ornament settings: {error}"))
     }
 
     #[tool(
         description = "Read a portable .textedpub project as JSON containing UTF-8 text and validated A4 page settings."
     )]
-    fn read_publication_project(&self, Parameters(params): Parameters<ProjectPath>) -> String {
+    fn read_publication_project(
+        &self,
+        Parameters(params): Parameters<ProjectPath>,
+    ) -> Result<String, String> {
         match publication_project::load(&PathBuf::from(params.path)) {
             Ok(project) => {
                 let mut value =
@@ -271,10 +277,9 @@ impl SuviyServer {
                 if !project.paragraphs.is_empty() {
                     value["paragraphs"] = serde_json::json!(project.paragraphs);
                 }
-                serde_json::to_string_pretty(&value)
-                    .unwrap_or_else(|error| format!("Error: {error}"))
+                serde_json::to_string_pretty(&value).map_err(|error| format!("Error: {error}"))
             }
-            Err(error) => format!("Error reading publication project: {error}"),
+            Err(error) => Err(format!("Error reading publication project: {error}")),
         }
     }
 
@@ -284,7 +289,7 @@ impl SuviyServer {
     async fn write_publication_project(
         &self,
         Parameters(params): Parameters<ProjectPayload>,
-    ) -> String {
+    ) -> Result<String, String> {
         let jobs = self.publication_jobs.clone();
         tokio::task::spawn_blocking(move || {
             let _guard = jobs
@@ -305,10 +310,8 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .map_or_else(
-            |error| format!("Error writing publication project: {error}"),
-            |()| "Publication project saved".into(),
-        )
+        .map(|()| "Publication project saved".into())
+        .map_err(|error| format!("Error writing publication project: {error}"))
     }
 
     #[tool(
@@ -317,7 +320,7 @@ impl SuviyServer {
     async fn export_publication_pdf(
         &self,
         Parameters(params): Parameters<ProjectPayload>,
-    ) -> String {
+    ) -> Result<String, String> {
         let jobs = self.publication_jobs.clone();
         let result = tokio::task::spawn_blocking(move || {
             let _guard = jobs
@@ -338,13 +341,16 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|error| Err(format!("Publication worker failed: {error}")));
-        result.unwrap_or_else(|e| format!("Error exporting PDF: {e}"))
+        result.map_err(|e| format!("Error exporting PDF: {e}"))
     }
 
     #[tool(
         description = "Request the native macOS print dialog for UTF-8 text and publication settings. Generates the same vector A4 PDF as export, then opens a Suviy print-panel process; only the user's confirmation in that dialog sends a printer job. Returns dialog_requested with its process ID, not a claim that printing completed."
     )]
-    async fn print_publication(&self, Parameters(params): Parameters<PrintPayload>) -> String {
+    async fn print_publication(
+        &self,
+        Parameters(params): Parameters<PrintPayload>,
+    ) -> Result<String, String> {
         let jobs = self.publication_jobs.clone();
         let result = tokio::task::spawn_blocking(move || {
             let _guard = jobs
@@ -362,7 +368,7 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|error| Err(format!("Publication worker failed: {error}")));
-        result.unwrap_or_else(|e| format!("Error requesting print dialog: {e}"))
+        result.map_err(|e| format!("Error requesting print dialog: {e}"))
     }
 
     #[tool(
@@ -371,7 +377,7 @@ impl SuviyServer {
     async fn list_publication_paragraphs(
         &self,
         Parameters(params): Parameters<ProjectPath>,
-    ) -> String {
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let project = publication_project::load(&PathBuf::from(params.path))?;
             let snapshot = project.snapshot()?;
@@ -379,7 +385,7 @@ impl SuviyServer {
                 "mark":mark, "excerpt":snapshot.content.slice(mark.range.clone()).chars().take(96).collect::<String>()
             })).collect();
             serde_json::to_string_pretty(&entries).map_err(|e|e.to_string())
-        }).await.unwrap_or_else(|e|Err(e.to_string())).unwrap_or_else(|e|format!("Error listing paragraph roles: {e}"))
+        }).await.unwrap_or_else(|e|Err(e.to_string())).map_err(|e| format!("Error listing paragraph roles: {e}"))
     }
     #[tool(
         description = "Set or clear an explicit paragraph role in a .textedpub project at a Unicode scalar offset. Roles: automatic (clear override), body, heading (rubric kept with following text), section (illuminated headpiece and new-page default). Atomically saves the project and returns all bindings. Section seeds vary independently from the document style."
@@ -387,7 +393,7 @@ impl SuviyServer {
     async fn set_publication_paragraph(
         &self,
         Parameters(params): Parameters<ParagraphPayload>,
-    ) -> String {
+    ) -> Result<String, String> {
         let jobs = self.publication_jobs.clone();
         tokio::task::spawn_blocking(move || {
             let _guard = jobs
@@ -417,13 +423,16 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error setting paragraph role: {e}"))
+        .map_err(|e| format!("Error setting paragraph role: {e}"))
     }
 
     #[tool(
         description = "List diary entries newest first, with date/path/byte size/modified time and an exclusive next_before cursor. Read-only, regular YYYY-MM-DD.txt files only; missing directory returns an empty page. Limit 1–500."
     )]
-    async fn list_diary_entries(&self, Parameters(params): Parameters<DiaryPage>) -> String {
+    async fn list_diary_entries(
+        &self,
+        Parameters(params): Parameters<DiaryPage>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let root = diary_root(params.directory)?;
             let page = texted_app::journal::list_entries(
@@ -435,12 +444,15 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error listing diary: {e}"))
+        .map_err(|e| format!("Error listing diary: {e}"))
     }
     #[tool(
         description = "Find the nearest existing previous (older) or next (newer) diary entry relative to day. Never creates a file. Returns entry or null; date defaults to today."
     )]
-    async fn adjacent_diary_entry(&self, Parameters(params): Parameters<DiaryNeighbor>) -> String {
+    async fn adjacent_diary_entry(
+        &self,
+        Parameters(params): Parameters<DiaryNeighbor>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let (root, day) = diary_target(&params.target)?;
             let direction = match params.direction {
@@ -452,12 +464,15 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error navigating diary: {e}"))
+        .map_err(|e| format!("Error navigating diary: {e}"))
     }
     #[tool(
         description = "Search all dated diary files for a case-insensitive literal query (1–256 characters, one line). Newest first, first match per entry, original UTF-8 byte boundaries and zero-based line/scalar columns plus excerpt. Limit 1–500. Each page reads at most 64 MiB; next_before resumes older entries, skipped counts unreadable/over-8-MiB files. Read-only."
     )]
-    async fn search_diary_entries(&self, Parameters(params): Parameters<DiarySearch>) -> String {
+    async fn search_diary_entries(
+        &self,
+        Parameters(params): Parameters<DiarySearch>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let root = diary_root(params.page.directory)?;
             let page = texted_app::journal::search_entries(
@@ -470,12 +485,15 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error searching diary: {e}"))
+        .map_err(|e| format!("Error searching diary: {e}"))
     }
     #[tool(
         description = "Create or locate a local daily UTF-8 .txt diary entry. Uses today's local date unless day=YYYY-MM-DD is supplied. Never replaces existing contents; returns path/date. GUI: F12 opens today's entry; Shift+F12 browses entries; Shift+F6 toggles typewriter mode."
     )]
-    async fn prepare_diary_entry(&self, Parameters(params): Parameters<DiaryPayload>) -> String {
+    async fn prepare_diary_entry(
+        &self,
+        Parameters(params): Parameters<DiaryPayload>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let (root, day) = diary_target(&params)?;
             let path = texted_app::journal::prepare(&root, &day)?;
@@ -483,18 +501,24 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error preparing diary: {e}"))
+        .map_err(|e| format!("Error preparing diary: {e}"))
     }
     #[tool(
         description = "Read a dated UTF-8 diary entry without creating or changing it. Returns the literal text and local path; maximum 8 MiB."
     )]
-    async fn read_diary_entry(&self, Parameters(params): Parameters<DiaryPayload>) -> String {
-        tokio::task::spawn_blocking(move||{let(root,day)=diary_target(&params)?;let text=texted_app::journal::read(&root,&day)?;Ok::<_,String>(serde_json::json!({"path":texted_app::journal::entry_path(&root,&day)?,"day":day,"text":text}).to_string())}).await.unwrap_or_else(|e|Err(e.to_string())).unwrap_or_else(|e|format!("Error reading diary: {e}"))
+    async fn read_diary_entry(
+        &self,
+        Parameters(params): Parameters<DiaryPayload>,
+    ) -> Result<String, String> {
+        tokio::task::spawn_blocking(move||{let(root,day)=diary_target(&params)?;let text=texted_app::journal::read(&root,&day)?;Ok::<_,String>(serde_json::json!({"path":texted_app::journal::entry_path(&root,&day)?,"day":day,"text":text}).to_string())}).await.unwrap_or_else(|e|Err(e.to_string())).map_err(|e| format!("Error reading diary: {e}"))
     }
     #[tool(
         description = "Append literal UTF-8 text to a dated local diary entry, creating it if needed. Preserves existing contents, serializes cooperating writers with a file lock, and flushes to disk. Text is required, maximum 1 MiB; newlines are supplied by the caller."
     )]
-    async fn append_diary_entry(&self, Parameters(params): Parameters<DiaryAppend>) -> String {
+    async fn append_diary_entry(
+        &self,
+        Parameters(params): Parameters<DiaryAppend>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let (root, day) = diary_target(&params.target)?;
             let path = texted_app::journal::append(&root, &day, &params.text)?;
@@ -504,13 +528,13 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error appending diary: {e}"))
+        .map_err(|e| format!("Error appending diary: {e}"))
     }
 
     #[tool(
         description = "List reusable publication compositions: built-in verse, essay and journal plus saved custom names, IDs and complete settings. Invalid saved files appear as warnings. The GUI refreshes this library when opening F8 preview."
     )]
-    async fn list_publication_styles(&self) -> String {
+    async fn list_publication_styles(&self) -> Result<String, String> {
         tokio::task::spawn_blocking(|| {
             let catalog = texted_app::publication_styles::list(
                 &texted_app::publication_styles::default_directory()?,
@@ -519,12 +543,15 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error listing compositions: {e}"))
+        .map_err(|e| format!("Error listing compositions: {e}"))
     }
     #[tool(
         description = "Resolve a saved composition ID to complete publication settings. write_publication_project, export_publication_pdf and print_publication accept style_id directly instead of settings_json."
     )]
-    async fn get_publication_style(&self, Parameters(params): Parameters<StyleId>) -> String {
+    async fn get_publication_style(
+        &self,
+        Parameters(params): Parameters<StyleId>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let settings = texted_app::publication_styles::resolve(
                 &texted_app::publication_styles::default_directory()?,
@@ -534,12 +561,15 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error reading composition: {e}"))
+        .map_err(|e| format!("Error reading composition: {e}"))
     }
     #[tool(
         description = "Save reusable publication settings under a custom name, without document text. Name is limited to 48 characters / 120 UTF-8 bytes. Built-in names are reserved; replacing an existing custom name requires replace=true. A missing font becomes Spleen for reproducibility."
     )]
-    async fn save_publication_style(&self, Parameters(params): Parameters<StylePayload>) -> String {
+    async fn save_publication_style(
+        &self,
+        Parameters(params): Parameters<StylePayload>,
+    ) -> Result<String, String> {
         tokio::task::spawn_blocking(move || {
             let settings =
                 serde_json::from_str(&params.settings_json).map_err(|e| e.to_string())?;
@@ -553,24 +583,24 @@ impl SuviyServer {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))
-        .unwrap_or_else(|e| format!("Error saving composition: {e}"))
+        .map_err(|e| format!("Error saving composition: {e}"))
     }
 
     #[tool(
         description = "List supported ornamental connection styles, including botanical, geometric, stitch, bead, rope, roots, spark, and flame styles."
     )]
-    fn list_ornament_styles(&self) -> String {
+    fn list_ornament_styles(&self) -> Result<String, String> {
         let styles: Vec<_> = texted_app::visuals::LaceStyle::ALL
             .into_iter()
             .map(|style| serde_json::json!({ "id": style, "name": style.name() }))
             .collect();
-        serde_json::to_string_pretty(&styles).unwrap_or_else(|error| format!("Error: {error}"))
+        serde_json::to_string_pretty(&styles).map_err(|error| format!("Error: {error}"))
     }
 
     #[tool(
         description = "List valid themes, fonts, framebuffer modes, cursors, and publication initial patterns, palettes and frame styles with default page settings."
     )]
-    fn list_appearance_options(&self) -> String {
+    fn list_appearance_options(&self) -> Result<String, String> {
         let options = serde_json::json!({
             "background": {"settings":"visuals.background","defaults":texted_app::visuals::Background::default(),"modes":texted_app::visuals::BackgroundMode::ALL.into_iter().map(|v|serde_json::json!({"id":v,"name":v.name()})).collect::<Vec<_>>(),"strength":[0,100],"speed":[0,100],"window_only":true},
             "typing_motions": texted_app::lace::sparks::Motion::ALL.into_iter().map(|v|serde_json::json!({"id":v,"name":v.name()})).collect::<Vec<_>>(),
@@ -605,13 +635,13 @@ impl SuviyServer {
             "framebuffers": texted_app::framebuffer::Framebuffer::ALL.into_iter().map(|value| serde_json::json!({"id": value, "name": value.name()})).collect::<Vec<_>>(),
             "mouse_cursors": texted_app::appearance::MouseCursor::ALL.into_iter().map(|value| serde_json::json!({"id": value, "name": value.name()})).collect::<Vec<_>>(),
         });
-        serde_json::to_string_pretty(&options).unwrap_or_else(|error| format!("Error: {error}"))
+        serde_json::to_string_pretty(&options).map_err(|error| format!("Error: {error}"))
     }
 
     #[tool(
         description = "List the built-in UPA embroidery patterns, including their persistent pattern number and source-page metadata."
     )]
-    fn list_embroidery_patterns(&self) -> String {
+    fn list_embroidery_patterns(&self) -> Result<String, String> {
         let patterns: Vec<_> = texted_app::lace::archive::patterns()
             .iter()
             .map(|pattern| {
@@ -625,7 +655,7 @@ impl SuviyServer {
                 })
             })
             .collect();
-        serde_json::to_string_pretty(&patterns).unwrap_or_else(|error| format!("Error: {error}"))
+        serde_json::to_string_pretty(&patterns).map_err(|error| format!("Error: {error}"))
     }
 }
 
@@ -677,6 +707,14 @@ mod tests {
         );
         assert!(publication_settings(Some("{\"version\":999}"), None).is_err());
     }
+    /// What a client sees: failures must carry the protocol's error flag.
+    fn is_error(result: Result<String, String>) -> bool {
+        use rmcp::handler::server::tool::IntoCallToolResult;
+        match result.into_call_tool_result().unwrap() {
+            rmcp::model::CallToolResponse::Complete(result) => result.is_error == Some(true),
+            other => panic!("unexpected response: {other:?}"),
+        }
+    }
     fn payload(path: &std::path::Path, text: &str) -> Parameters<ProjectPayload> {
         Parameters(ProjectPayload {
             path: path.to_string_lossy().into_owned(),
@@ -701,7 +739,7 @@ mod tests {
         let result = server
             .write_publication_project(payload(&path, "Щмама"))
             .await;
-        assert_eq!(result, "Publication project saved");
+        assert_eq!(result.unwrap(), "Publication project saved");
         let same = publication_project::load(&path).unwrap();
         assert_eq!(
             same.handwriting,
@@ -711,7 +749,7 @@ mod tests {
         let result = server
             .write_publication_project(payload(&path, "Щмама!"))
             .await;
-        assert_eq!(result, "Publication project saved");
+        assert_eq!(result.unwrap(), "Publication project saved");
         let edited = publication_project::load(&path)
             .unwrap()
             .snapshot()
@@ -726,7 +764,7 @@ mod tests {
             let result = server
                 .write_publication_project(payload(&other, "нове"))
                 .await;
-            assert!(result.starts_with("Error"), "{result}");
+            assert!(is_error(result));
             assert_eq!(std::fs::read_to_string(&other).unwrap(), "не проєкт");
         }
         std::fs::remove_dir_all(dir).unwrap();
@@ -741,13 +779,13 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, "не PDF").unwrap();
             let result = server.export_publication_pdf(payload(&path, "Їжак")).await;
-            assert!(result.starts_with("Error"), "{result}");
+            assert!(is_error(result));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "не PDF");
         }
         let path = dir.join("book.PDF");
         for text in ["Їжак", "Їжак удруге"] {
             let result = server.export_publication_pdf(payload(&path, text)).await;
-            assert!(!result.starts_with("Error"), "{result}");
+            assert!(!is_error(result));
             assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF-"));
         }
         std::fs::remove_dir_all(dir).unwrap();

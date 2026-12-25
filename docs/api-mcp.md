@@ -42,7 +42,9 @@ an stdio MCP server:
 If `TEXTED_SETTINGS_PATH` is omitted, the server uses Suviy's normal
 `~/Library/Application Support/Texted/appearance.json` path.
 
-Tools (19):
+A failed call returns its message with the protocol's `isError` flag set.
+
+Tools (22):
 
 - `prepare_diary_entry`, `read_diary_entry`, `append_diary_entry` manage local
   dated UTF-8 diary files; their date/directory arguments support the GUI workflow.
