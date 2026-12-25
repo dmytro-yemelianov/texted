@@ -234,6 +234,7 @@ impl Preview {
             self.next = now;
             self.key = Some(key);
         }
+        self.pen.show_guide(settings.guide);
         self.pen.begin_frame(
             0,
             0,

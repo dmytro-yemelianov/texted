@@ -2810,6 +2810,8 @@ impl App {
                 .motion
                 .contains(crate::lace::sparks::Motion::Pen)
             && !self.window.is_cells();
+        self.typing_pen
+            .show_guide(visuals.lace.styles.typing_particles.guide);
         self.typing_pen.begin_frame(
             (u128::from(self.session.id) << 64) | u128::from(p.document),
             p.snapshot.revision,

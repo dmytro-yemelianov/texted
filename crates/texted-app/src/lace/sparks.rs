@@ -162,6 +162,13 @@ pub struct Settings {
     pub wind: u8,
     pub gusts: u8,
     pub swirl: u8,
+    /// Letters waiting for the pen show faintly. Omitted when on: older versions reject
+    /// settings they do not know.
+    #[serde(skip_serializing_if = "shown")]
+    pub guide: bool,
+}
+fn shown(guide: &bool) -> bool {
+    *guide
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -175,6 +182,7 @@ impl Default for Settings {
             wind: 60,
             gusts: 65,
             swirl: 55,
+            guide: true,
         }
     }
 }

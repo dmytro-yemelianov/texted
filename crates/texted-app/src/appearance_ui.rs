@@ -124,7 +124,8 @@ const INITIAL_PEN: usize = TYPEWRITER + 22;
 const NIB_TILT: usize = TYPEWRITER + 23;
 const WRITING_SPEED: usize = TYPEWRITER + 24;
 const TYPING_PACE: usize = TYPEWRITER + 25;
-const FIELDS: usize = TYPEWRITER + 26;
+const PEN_GUIDE: usize = TYPEWRITER + 26;
+const FIELDS: usize = TYPEWRITER + 27;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -154,6 +155,7 @@ const TABS: [Tab; 14] = [
             NIB_TILT,
             WRITING_SPEED,
             TYPING_PACE,
+            PEN_GUIDE,
             5,
         ],
     },
@@ -317,7 +319,8 @@ fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> boo
         && field >= STYLE_FIELDS
         && (cell_backend
             || (terminal_graphics
-                && (!(LACE..FIELDS).contains(&field) || field >= BACKGROUND_MODE)))
+                && (!(LACE..FIELDS).contains(&field)
+                    || (field >= BACKGROUND_MODE && field != PEN_GUIDE))))
 }
 /// Rows whose values form an ordered scale: they show a slider and never open a list.
 fn slider(field: usize) -> bool {
@@ -1067,6 +1070,18 @@ impl AppearanceUi {
             NIB_TILT | WRITING_SPEED | TYPING_PACE if !self.settings.handwriting() => {
                 Some("Лише рукопис")
             }
+            PEN_GUIDE
+                if !self
+                    .settings
+                    .visuals()
+                    .lace
+                    .styles
+                    .typing_particles
+                    .motion
+                    .contains(crate::lace::sparks::Motion::Pen) =>
+            {
+                Some("Лише перо")
+            }
             // The chancery hand presses instead of turning a broad nib.
             NIB_TILT
                 if self.settings.vector_typography.family
@@ -1523,6 +1538,9 @@ impl AppearanceUi {
             SPARK_SWIRL => {
                 Value::SparkSwirl(self.settings.visuals().lace.styles.typing_particles.swirl)
             }
+            PEN_GUIDE => {
+                Value::PenGuide(self.settings.visuals().lace.styles.typing_particles.guide)
+            }
             SPARK_TRAILS => {
                 Value::SparkTrails(self.settings.visuals().lace.styles.typing_particles.trails)
             }
@@ -1704,7 +1722,7 @@ impl AppearanceUi {
             | Value::SparkSwirl(v)
             | Value::SparkSpread(v)
             | Value::SparkLife(v) => format!("{v}%"),
-            Value::Typewriter(on) | Value::SparkTrails(on) => {
+            Value::Typewriter(on) | Value::SparkTrails(on) | Value::PenGuide(on) => {
                 if on { "Увімк." } else { "Вимк." }.into()
             }
             Value::VectorFont(family) => family.name().into(),
@@ -1942,6 +1960,15 @@ impl AppearanceUi {
                         },
                     )
                 })
+                .collect(),
+            PEN_GUIDE => [false, true]
+                .map(|on| {
+                    Choice::new(
+                        if on { "Увімк." } else { "Вимк." }.into(),
+                        Value::PenGuide(on),
+                    )
+                })
+                .into_iter()
                 .collect(),
             TYPING_PACE => [false, true]
                 .map(|on| {
@@ -3781,6 +3808,8 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (SPARK_COUNT, _) => return "Частки",
         (SPARK_SPREAD, _) => return "Розліт",
         (SPARK_LIFE, _) => return "Час",
+        (PEN_GUIDE, true) => return "Ескіз",
+        (PEN_GUIDE, false) => return "Ескіз літер наперед",
         (SPARK_TRAILS, _) => return "Шлейфи",
         (SPARK_WIND, _) => return "Вітер",
         (SPARK_GUSTS, _) => return "Пориви",
@@ -4812,6 +4841,7 @@ mod tests {
                 NIB_TILT,
                 WRITING_SPEED,
                 TYPING_PACE,
+                PEN_GUIDE,
                 5
             ]
         );
@@ -5612,7 +5642,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 67);
+        assert_eq!(FIELDS, INSET_Y + 68);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");
@@ -5814,6 +5844,18 @@ mod tests {
         pick(&mut ui, SPARK_SPREAD, "150%");
         pick(&mut ui, SPARK_LIFE, "75%");
         pick(&mut ui, SPARK_TRAILS, "Вимк.");
+        // Older versions reject unknown settings, so the usual value is not written.
+        assert!(!serde_json::to_string(&ui.settings)
+            .unwrap()
+            .contains("\"guide\""));
+        assert_eq!(ui.idle_row(PEN_GUIDE), Some("Лише перо"));
+        let pen = crate::lace::sparks::Motion::ALL
+            .iter()
+            .position(|m| *m == crate::lace::sparks::Motion::Pen)
+            .unwrap();
+        ui.toggle_motion(pen);
+        pick(&mut ui, PEN_GUIDE, "Вимк.");
+        ui.toggle_motion(pen);
         pick(&mut ui, SPARK_WIND, "80%");
         pick(&mut ui, SPARK_GUSTS, "45%");
         pick(&mut ui, SPARK_SWIRL, "90%");
@@ -5834,6 +5876,7 @@ mod tests {
                 wind: 80,
                 gusts: 45,
                 swirl: 90,
+                guide: false,
             }
         );
         ui.reset();

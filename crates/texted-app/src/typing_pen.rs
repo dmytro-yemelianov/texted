@@ -51,10 +51,13 @@ impl Letter {
 }
 // Pending letters retain only bounded source masks. Skeletons are built on demand.
 const MAX_LETTERS: usize = 256;
+const GUIDE: f32 = 0.28;
 pub(crate) struct Pen {
     letters: Vec<Letter>,
     context: Option<(u128, u64, usize, usize)>,
     next: u64,
+    /// How strongly a letter shows before the pen reaches it.
+    guide: f32,
     cache: BoundedCache<Vec<u64>, Arc<CachedGlyph>>,
 }
 impl Default for Pen {
@@ -63,6 +66,7 @@ impl Default for Pen {
             letters: Vec::new(),
             context: None,
             next: 0,
+            guide: GUIDE,
             cache: BoundedCache::new(128, 4 * 1024 * 1024),
         }
     }
@@ -85,6 +89,14 @@ fn cell(d: &Draw) -> Option<[f32; 3]> {
     Some([left, left + pen.advance * scale[0], top])
 }
 impl Pen {
+    /// Whether waiting letters show faintly or stay hidden until their turn.
+    pub fn show_guide(&mut self, shown: bool) {
+        let guide = if shown { GUIDE } else { 0. };
+        if guide != self.guide {
+            self.guide = guide;
+            self.cache.clear();
+        }
+    }
     pub fn clear(&mut self) {
         self.letters.clear();
         self.cache.clear();
@@ -399,7 +411,7 @@ impl Pen {
                         continue;
                     }
                     let strength = match l.progress(now) {
-                        None => 0.28,
+                        None => self.guide,
                         Some(progress) => {
                             let progress = (progress * 30.).floor() / 30.;
                             let reveal = l.plan.as_ref().unwrap().reveal(
@@ -411,7 +423,7 @@ impl Pen {
                                 ],
                                 progress,
                             );
-                            0.28 + 0.72 * reveal
+                            self.guide + (1. - self.guide) * reveal
                         }
                     };
                     *a = (*a as f32 * strength).round() as u8;
@@ -629,6 +641,28 @@ mod tests {
                 a.glyph.as_ref().unwrap().coverage,
                 b.glyph.as_ref().unwrap().coverage
             );
+        }
+    }
+    #[test]
+    fn waiting_letters_stay_hidden_without_the_guide() {
+        let original = sample();
+        for shown in [true, false] {
+            let mut pen = Pen::default();
+            pen.show_guide(shown);
+            pen.begin_frame(1, 1, 32, 32, 0., true);
+            for d in &original {
+                pen.start(&original, d.rect, 0., 100, 0xffcc66, 0);
+            }
+            let mut frame = copies(&original);
+            pen.apply(&mut frame, 0.01);
+            let waiting = frame.last().unwrap().glyph.as_ref().unwrap();
+            assert_eq!(waiting.coverage.iter().any(|&a| a > 0), shown);
+            let mut done = copies(&original);
+            pen.begin_frame(1, 1, 32, 32, 60., true);
+            pen.apply(&mut done, 60.);
+            for (a, b) in done.iter().zip(&original) {
+                assert!(a.glyph.as_ref().unwrap().coverage == b.glyph.as_ref().unwrap().coverage);
+            }
         }
     }
     #[test]
