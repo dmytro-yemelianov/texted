@@ -110,6 +110,7 @@ pub(crate) struct App {
     sparks: crate::lace::sparks::Sparks,
     spark_feedback: crate::typing_effects::Feedback,
     typing_pen: crate::typing_pen::Pen,
+    typing_pace: crate::typing_pace::Pace,
     // Destroy the main-thread window last, after the renderer and document state.
     // Worker callbacks must notify `wake`, never capture this native window.
     window: Arc<Host>,
@@ -278,6 +279,7 @@ impl App {
             sparks: Default::default(),
             spark_feedback: Default::default(),
             typing_pen: Default::default(),
+            typing_pace: Default::default(),
         };
         app.refresh_lace_face();
         app
@@ -1438,7 +1440,10 @@ impl App {
         } else {
             0
         };
-        let inserted = matches!(command, EditorCommand::Insert(_));
+        let inserted = matches!(
+            command,
+            EditorCommand::Insert(_) | EditorCommand::Write { .. }
+        );
         let before = self.session.buffer.client.latest().context();
         self.session.search.state.cancel_navigation();
         let result = submit(&self.session.buffer.client, Command::Edit(command));
@@ -1822,6 +1827,13 @@ impl App {
             return;
         }
         match intent {
+            Intent::Edit(EditorCommand::Insert(text))
+                if self.appearance.settings.handwriting() && text.chars().count() == 1 =>
+            {
+                let now = self.lace_clock.elapsed().as_secs_f64();
+                let pace = self.typing_pace.strike(now);
+                self.edit(EditorCommand::Write { text, pace }, true)
+            }
             Intent::Edit(command) => self.edit(command, true),
             Intent::Copy { cut } => {
                 let result = self
@@ -2485,7 +2497,7 @@ impl App {
                         Command::LoadAnnotated {
                             content: ropey::Rope::from_str(&project.text),
                             paragraphs: project.paragraphs,
-                            handwriting: project.handwriting,
+                            handwriting: project.handwriting.map(Box::new),
                         },
                     ) {
                         self.session.message = Some(error);
@@ -3559,6 +3571,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn typed_letters_keep_the_pace_of_typing_and_pasted_text_stays_calm() {
+        let host = Host::graphics(
+            crate::kitty::Size {
+                columns: 100,
+                rows: 40,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let mut app = App::from_shell(
+            Shell {
+                host,
+                renderer: RenderBackend::cells(None),
+                menus: None,
+                wake: Arc::new(|| {}),
+                preferences: None,
+            },
+            vec![],
+        );
+        app.appearance.settings.editor_render = crate::appearance::EditorRender::Vector;
+        app.appearance.settings.vector_typography.family =
+            crate::appearance::VectorFontFamily::Cursive;
+        app.paste_text("вставка".into());
+        for _ in 0..12 {
+            app.intent(Intent::Edit(EditorCommand::Insert("ї".into())));
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !app.session.settled() {
+            app.tick();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let snap = app.session.buffer.client.latest().snapshot.clone();
+        assert_eq!(snap.content.len_chars(), 19);
+        let pace = |at| snap.character_ids.written(at).unwrap().1;
+        assert!(
+            (0..8).all(|at| pace(at) == 0),
+            "pasted text and the first letter"
+        );
+        assert!(pace(18) > 0, "a run of quick letters hurries the hand");
+    }
     #[test]
     fn editing_and_caret_navigation_emit_at_the_updated_caret_but_noops_do_not() {
         use crate::commands::{DeleteUnit, Motion, PointerKind};

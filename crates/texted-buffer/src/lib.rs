@@ -33,6 +33,8 @@ pub struct TextBuffer {
     typing: Option<(usize, Instant)>,
     revision: u64,
     history_suspended: bool,
+    /// How hurriedly the text being inserted was typed.
+    pace: u8,
 }
 impl Default for TextBuffer {
     fn default() -> Self {
@@ -63,6 +65,7 @@ impl TextBuffer {
             typing: None,
             revision: 0,
             history_suspended: false,
+            pace: 0,
         }
     }
     /// Clone text and role bindings for background editing, without copying history.
@@ -249,7 +252,9 @@ impl TextBuffer {
             self.text.char_to_line(a),
             self.text.char_to_line(b),
         );
-        self.character_ids = self.character_ids.replace(a..b, text.chars().count());
+        self.character_ids =
+            self.character_ids
+                .replace_at_pace(a..b, text.chars().count(), self.pace);
         if a < b {
             self.text.remove(a..b);
         }
@@ -277,6 +282,12 @@ impl TextBuffer {
         }
         self.replace_range_raw(offset, offset, text);
         self.typing = single.then(|| (self.cursor_offset, Instant::now()));
+    }
+    /// Inserts typed text that remembers how hurriedly it was typed.
+    pub fn insert_at_pace(&mut self, offset: usize, text: &str, pace: u8) {
+        self.pace = pace;
+        self.insert(offset, text);
+        self.pace = 0;
     }
     pub fn delete(&mut self, start: usize, end: usize) {
         let (start, end) = (self.clamp_byte(start), self.clamp_byte(end));

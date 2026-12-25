@@ -29,6 +29,11 @@ pub enum PointerKind {
 #[derive(Debug, Clone)]
 pub enum EditorCommand {
     Insert(String),
+    /// One typed letter and how hurriedly it was typed.
+    Write {
+        text: String,
+        pace: u8,
+    },
     Delete {
         backward: bool,
         unit: DeleteUnit,

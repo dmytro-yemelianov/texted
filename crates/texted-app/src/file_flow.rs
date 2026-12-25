@@ -119,7 +119,7 @@ impl FileFlow {
                     Command::LoadAnnotated {
                         content: document.content.clone(),
                         paragraphs,
-                        handwriting,
+                        handwriting: handwriting.map(Box::new),
                     },
                 )?;
                 if let Some((line, col)) = place {

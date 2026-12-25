@@ -613,7 +613,7 @@ impl SuviyServer {
             "editor_initials": {"appearance_setting":"editor_initials","default":false,"recipe":"editor_initial_style.art","scope":"editor_initial_style.every_paragraph","pen":"editor_initial_style.pen","lines":"editor_initial_style.lines","defaults":texted_app::appearance::EditorInitialSettings::default(),"independent_of_publication":true,"render_modes":["pixel","vector"],"requires_word_wrap":true},
             "editor_vector_ornaments": {"settings":"visuals.lace","connections":true,"dividers":true,"flourishes":true,"upa_archive":true,"attachment":"glyph_outlines"},
             "editor_vector_typography_limits": {"size_px":[12,96],"zoom_percent":[10,800],"line_spacing":[100,180],"nib_tilt":[0,100],"writing_speed":[0,100]},
-            "editor_vector_handwriting": {"family":"cursive","nib_tilt":"vector_typography.nib_tilt","writing_speed":"vector_typography.writing_speed","omitted_when_zero":true},
+            "editor_vector_handwriting": {"family":"cursive","nib_tilt":"vector_typography.nib_tilt","writing_speed":"vector_typography.writing_speed","typing_pace":"vector_typography.typing_pace","typing_pace_default":true,"omitted_when_default":true},
             "editor_vector_fonts": texted_app::appearance::VectorFontFamily::ALL.into_iter().map(|f|serde_json::json!({"id":f,"name":f.name()})).collect::<Vec<_>>(),
             "editor_vector_font_setting":"vector_typography.family",
             "editor_vector_font": {"id":"cormorant_garamond","name":texted_app::publication_vector::FONT_NAME},

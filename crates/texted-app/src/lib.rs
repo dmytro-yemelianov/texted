@@ -73,6 +73,7 @@ pub(crate) mod terminal_input;
 pub(crate) mod terminal_probe;
 pub(crate) mod transfers;
 pub(crate) mod typing_effects;
+pub(crate) mod typing_pace;
 pub(crate) mod typing_pen;
 pub(crate) mod vector_lace;
 pub(crate) mod viewport;

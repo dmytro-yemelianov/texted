@@ -33,6 +33,12 @@ impl Style {
             speed: f32::from(settings.writing_speed) / 100.,
         }
     }
+    /// The style of a letter typed at `pace`. Speed typing never becomes a full scrawl.
+    pub fn at_pace(self, pace: u8) -> Self {
+        let hurry = f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE);
+        let speed = self.speed + (1. - self.speed) * hurry.powf(1.5) * 0.7;
+        Self { speed, ..self }
+    }
 }
 
 pub(crate) struct WrittenStroke {
@@ -885,6 +891,39 @@ mod tests {
     fn review_at(name: &str, rows: &[&str], size_px: u16) {
         review_style(name, rows, size_px, |_| (0, 0));
     }
+    /// Rows typed at a steady pace of 0, 4, 7 and 10, then one speeding up letter by letter.
+    #[test]
+    fn pace_review() {
+        let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
+            return;
+        };
+        let mut draws = DrawList::default();
+        draws.reset(0x23201b);
+        for row in 0..5 {
+            let mut buffer = texted_buffer::TextBuffer::new();
+            for (i, ch) in "Щоденник, добре працював. Diary".chars().enumerate()
+            {
+                let pace = [0, 4, 7, 10, (i / 2).min(10) as u8][row];
+                buffer.insert_at_pace(buffer.cursor_offset(), &ch.to_string(), pace);
+            }
+            let mut font = VectorFont::new(VectorTypography {
+                family: VectorFontFamily::Cursive,
+                size_px: 64,
+                ..Default::default()
+            });
+            font.source = Some(buffer.create_snapshot());
+            font.draw_at(
+                &mut draws,
+                "Щоденник, добре працював. Diary",
+                [24., 12. + row as f32 * 105.],
+                [0., 0., 1200., 660.],
+                0xf2e5cd,
+                0,
+                0,
+            );
+        }
+        save_review(&dir, "pace", &draws);
+    }
     /// `style` gives the nib tilt and writing speed of each row.
     fn review_style(name: &str, rows: &[&str], size_px: u16, style: fn(usize) -> (u8, u8)) {
         let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
@@ -911,10 +950,13 @@ mod tests {
                 0,
             );
         }
+        save_review(&dir, name, &draws);
+    }
+    fn save_review(dir: &std::ffi::OsStr, name: &str, draws: &DrawList) {
         let mut raster = crate::raster::Rasterizer::default();
         let pixels = raster
             .render(
-                &draws,
+                draws,
                 1200,
                 660,
                 crate::framebuffer::ScreenMapping::new((1200, 660), None),
@@ -922,7 +964,7 @@ mod tests {
             .unwrap();
         let mut ppm = b"P6\n1200 660\n255\n".to_vec();
         ppm.extend(pixels);
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir).unwrap();
         std::fs::write(
             std::path::PathBuf::from(dir).join(format!("{name}.ppm")),
             ppm,

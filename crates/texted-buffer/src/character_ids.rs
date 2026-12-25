@@ -7,11 +7,14 @@ use std::{ops::Range, sync::Arc};
 /// Chunks are split above the maximum and joined to a neighbour below the minimum.
 const MAX_CHUNK: usize = 256;
 const MIN_CHUNK: usize = 64;
+/// The most hurried handwriting a character can carry; 0 is careful or not typed at all.
+pub const MAX_PACE: u8 = 10;
 /// `end` is relative to the start of the span's chunk.
 #[derive(Clone, Debug)]
 struct Span {
     end: usize,
     first: u64,
+    pace: u8,
 }
 /// `end` is the chunk's end in the whole text.
 #[derive(Clone, Debug)]
@@ -33,6 +36,10 @@ pub struct SavedCharacterIds {
     next: u64,
     spans: Vec<(usize, u64)>,
     fingerprint: [u64; 2],
+    /// Runs of (end, pace), left out while nothing was typed in a hurry. Older versions
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pace: Vec<(usize, u8)>,
 }
 /// Stable non-cryptographic checksum, independent of Rope chunk boundaries.
 /// Used to reject stale presentation metadata, not for authentication.
@@ -58,6 +65,17 @@ impl SavedCharacterIds {
         {
             return Err(invalid());
         }
+        let mut paces = &self.pace[..];
+        let mut last = 0;
+        for &(end, pace) in paces {
+            if end <= last || pace > MAX_PACE {
+                return Err(invalid());
+            }
+            last = end;
+        }
+        if !paces.is_empty() && last != self.chars {
+            return Err(invalid());
+        }
         let mut start = 0;
         let mut ranges = Vec::with_capacity(self.spans.len());
         let mut runs = Runs::default();
@@ -72,7 +90,16 @@ impl SavedCharacterIds {
                 return Err(invalid());
             }
             ranges.push((first, last));
-            runs.push(first, end - start);
+            let mut at = start;
+            while at < end {
+                let (until, pace) = paces.first().copied().unwrap_or((self.chars, 0));
+                let stop = until.min(end);
+                runs.push(first + (at - start) as u64, stop - at, pace);
+                if stop == until {
+                    paces = paces.get(1..).unwrap_or_default();
+                }
+                at = stop;
+            }
             start = end;
         }
         if start != self.chars {
@@ -89,17 +116,19 @@ impl SavedCharacterIds {
         })
     }
 }
-/// Consecutive (first identity, length) runs, joined where identities continue.
+/// Consecutive (first identity, length, pace) runs, joined where both continue.
 #[derive(Default)]
-struct Runs(Vec<(u64, usize)>);
+struct Runs(Vec<(u64, usize, u8)>);
 impl Runs {
-    fn push(&mut self, first: u64, len: usize) {
+    fn push(&mut self, first: u64, len: usize, pace: u8) {
         if len == 0 {
             return;
         }
         match self.0.last_mut() {
-            Some((start, count)) if *start + *count as u64 == first => *count += len,
-            _ => self.0.push((first, len)),
+            Some((start, count, same)) if *start + *count as u64 == first && *same == pace => {
+                *count += len
+            }
+            _ => self.0.push((first, len, pace)),
         }
     }
     /// Splits the runs into chunks for text beginning at `start`.
@@ -116,9 +145,9 @@ impl Runs {
                 let mut end = 0;
                 let spans = runs
                     .iter()
-                    .map(|&(first, len)| {
+                    .map(|&(first, len, pace)| {
                         end += len;
-                        Span { end, first }
+                        Span { end, first, pace }
                     })
                     .collect();
                 at += end;
@@ -130,27 +159,36 @@ impl Runs {
 impl CharacterIds {
     /// Hashing runs on persistence workers, never in the input callback.
     pub fn archive(&self, text: &Rope) -> SavedCharacterIds {
-        let mut end = 0;
+        let (mut spans, mut pace) = (Vec::<(usize, u64)>::new(), Vec::<(usize, u8)>::new());
+        let (mut end, mut next) = (0, None);
+        for (first, len, speed) in self.runs().0 {
+            end += len;
+            match spans.last_mut() {
+                Some(span) if next == Some(first) => span.0 = end,
+                _ => spans.push((end, first)),
+            }
+            next = Some(first + len as u64);
+            match pace.last_mut() {
+                Some(run) if run.1 == speed => run.0 = end,
+                _ => pace.push((end, speed)),
+            }
+        }
+        if pace.iter().all(|run| run.1 == 0) {
+            pace.clear();
+        }
         SavedCharacterIds {
             version: 1,
             chars: self.len,
             next: self.next,
-            spans: self
-                .runs()
-                .0
-                .into_iter()
-                .map(|(first, len)| {
-                    end += len;
-                    (end, first)
-                })
-                .collect(),
+            spans,
             fingerprint: fingerprint(text.bytes()),
+            pace,
         }
     }
 
     pub fn new(len: usize) -> Self {
         let mut runs = Runs::default();
-        runs.push(0, len);
+        runs.push(0, len, 0);
         Self {
             chunks: runs.chunks(0).into(),
             next: len as u64,
@@ -175,7 +213,11 @@ impl CharacterIds {
             while at < range.end && i < spans.len() {
                 let start = base + if i == 0 { 0 } else { spans[i - 1].end };
                 let end = (base + spans[i].end).min(range.end);
-                runs.push(spans[i].first + (at - start) as u64, end - at);
+                runs.push(
+                    spans[i].first + (at - start) as u64,
+                    end - at,
+                    spans[i].pace,
+                );
                 at = end;
                 i += 1;
             }
@@ -183,6 +225,10 @@ impl CharacterIds {
         }
     }
     pub fn get(&self, at: usize) -> Option<u64> {
+        self.written(at).map(|(id, _)| id)
+    }
+    /// The identity of a character and how hurriedly it was typed, 0 to `MAX_PACE`.
+    pub fn written(&self, at: usize) -> Option<(u64, u8)> {
         if at >= self.len {
             return None;
         }
@@ -191,9 +237,12 @@ impl CharacterIds {
         let spans = &self.chunks[index].spans;
         let i = spans.partition_point(|s| s.end <= at);
         let start = if i == 0 { 0 } else { spans[i - 1].end };
-        Some(spans[i].first + (at - start) as u64)
+        Some((spans[i].first + (at - start) as u64, spans[i].pace))
     }
     pub fn replace(&self, removed: Range<usize>, inserted: usize) -> Self {
+        self.replace_at_pace(removed, inserted, 0)
+    }
+    pub fn replace_at_pace(&self, removed: Range<usize>, inserted: usize, pace: u8) -> Self {
         assert!(removed.start <= removed.end && removed.end <= self.len);
         // Rebuild only the chunks that touch the edit. The one ending where it starts is
         // included, so that typing extends the previous run.
@@ -203,7 +252,7 @@ impl CharacterIds {
         let build = |low: usize, high: usize| {
             let mut runs = Runs::default();
             self.copy(self.chunk_start(low)..removed.start, &mut runs);
-            runs.push(self.next, inserted);
+            runs.push(self.next, inserted, pace.min(MAX_PACE));
             self.copy(removed.end..self.chunk_start(high), &mut runs);
             runs
         };
@@ -254,7 +303,7 @@ impl Builder<'_> {
         self.source.copy(range, &mut self.runs);
     }
     pub fn insert(&mut self, len: usize) {
-        self.runs.push(self.next, len);
+        self.runs.push(self.next, len, 0);
         self.next += len as u64;
         self.len += len;
     }
@@ -293,7 +342,7 @@ mod tests {
         let runs = ids.runs().0;
         assert!(runs
             .iter()
-            .flat_map(|&(first, len)| first..first + len as u64)
+            .flat_map(|&(first, len, _)| first..first + len as u64)
             .eq(all.iter().copied()));
         all
     }
@@ -433,6 +482,50 @@ mod integration_tests {
 #[cfg(test)]
 mod persistence_tests {
     use super::*;
+    #[test]
+    fn typing_pace_stays_with_its_letters_through_edits_undo_and_restart() {
+        let paces = |b: &crate::TextBuffer| -> Vec<u8> {
+            let s = b.create_snapshot();
+            (0..s.content.len_chars())
+                .map(|i| s.character_ids.written(i).unwrap().1)
+                .collect()
+        };
+        let mut b = crate::TextBuffer::from_string("аб".into());
+        let plain = b.create_snapshot();
+        let json = serde_json::to_string(&plain.character_ids.archive(&plain.content)).unwrap();
+        assert!(!json.contains("pace"), "calm text keeps the old format");
+        for (i, pace) in [3, 3, 7].into_iter().enumerate() {
+            b.insert_at_pace("аб".len() + i * 2, "ї", pace);
+        }
+        b.insert(0, "вставка");
+        assert_eq!(paces(&b), [0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 7]);
+        b.delete(0, "вставкаа".len());
+        assert_eq!(paces(&b), [0, 3, 3, 7]);
+        assert!(b.undo() && b.redo());
+        assert_eq!(paces(&b), [0, 3, 3, 7]);
+        let s = b.create_snapshot();
+        let saved = s.character_ids.archive(&s.content);
+        assert_eq!(saved.spans.len(), 1, "pace does not split saved identities");
+        let json = serde_json::to_string(&saved).unwrap();
+        let read: SavedCharacterIds = serde_json::from_str(&json).unwrap();
+        let mut fresh = crate::TextBuffer::from_rope(s.content.clone());
+        fresh.restore_character_ids(&read).unwrap();
+        assert_eq!(paces(&fresh), [0, 3, 3, 7]);
+        assert_eq!(
+            fresh.create_snapshot().character_ids.archive(&s.content),
+            saved
+        );
+        for broken in [
+            vec![(4, 11)],
+            vec![(3, 1)],
+            vec![(2, 1), (2, 2)],
+            vec![(9, 1)],
+        ] {
+            let mut bad = saved.clone();
+            bad.pace = broken;
+            assert!(bad.restore(&s.content).is_err());
+        }
+    }
     #[test]
     fn archive_retains_unicode_variants_and_next_allocation_after_restart() {
         let mut buffer = crate::TextBuffer::from_string("Її щастя".into());

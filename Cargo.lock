@@ -2052,6 +2052,7 @@ version = "0.4.0"
 dependencies = [
  "ropey",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

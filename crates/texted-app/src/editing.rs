@@ -38,7 +38,7 @@ impl EditorModel {
     pub fn estimated_work(&self, command: &EditorCommand) -> usize {
         if !matches!(
             command,
-            EditorCommand::Insert(_) | EditorCommand::Delete { .. }
+            EditorCommand::Insert(_) | EditorCommand::Write { .. } | EditorCommand::Delete { .. }
         ) {
             return 0;
         }
@@ -55,14 +55,13 @@ impl EditorModel {
             _ => 0,
         };
         selected.saturating_add(match command {
-            EditorCommand::Insert(text) => {
-                text.len()
-                    .saturating_mul(if self.selection.mode == SelectionMode::Block {
-                        self.selection.block().1 - self.selection.block().0 + 1
-                    } else {
-                        1
-                    })
-            }
+            EditorCommand::Insert(text) | EditorCommand::Write { text, .. } => text
+                .len()
+                .saturating_mul(if self.selection.mode == SelectionMode::Block {
+                    self.selection.block().1 - self.selection.block().0 + 1
+                } else {
+                    1
+                }),
             _ => 0,
         })
     }
@@ -84,7 +83,8 @@ impl EditorModel {
             }
         }
         match command {
-            EditorCommand::Insert(text) => self.insert(&text, cancelled, progress)?,
+            EditorCommand::Insert(text) => self.insert(&text, 0, cancelled, progress)?,
+            EditorCommand::Write { text, pace } => self.insert(&text, pace, cancelled, progress)?,
             EditorCommand::Delete { backward, unit } => {
                 self.delete(backward, unit, cancelled, progress)?
             }
@@ -327,6 +327,7 @@ impl EditorModel {
     fn insert(
         &mut self,
         text: &str,
+        pace: u8,
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(usize, usize),
     ) -> Result<(), String> {
@@ -361,10 +362,11 @@ impl EditorModel {
         if self.selection.mode == SelectionMode::Stream && a < b {
             self.buffer.transaction(|buffer| {
                 buffer.delete(a, b);
-                buffer.insert(a, text);
+                buffer.insert_at_pace(a, text, pace);
             });
         } else {
-            self.buffer.insert(self.buffer.cursor_offset(), text);
+            self.buffer
+                .insert_at_pace(self.buffer.cursor_offset(), text, pace);
         }
         self.selection.mode = SelectionMode::None;
         Ok(())
