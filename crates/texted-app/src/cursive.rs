@@ -50,24 +50,20 @@ pub(crate) enum Join {
     Middle,
     /// Across the top, as after «о».
     High,
-    /// From the top down into a hook.
-    Drop,
 }
 impl Join {
     fn level(self) -> f32 {
         match self {
             Self::Low => 0.05,
             Self::Middle => 0.5,
-            Self::High => 0.78,
-            Self::Drop => 0.42,
+            Self::High => 0.66,
         }
     }
     fn direction(self) -> Point {
         match self {
             Self::Low => [1., 0.],
             Self::Middle => [1., 1.1],
-            Self::High => [1., 0.05],
-            Self::Drop => [1., -0.9],
+            Self::High => [1., 0.5],
         }
     }
 }
@@ -77,13 +73,15 @@ pub(crate) fn advance(ch: char) -> Option<f32> {
 }
 /// How the pen travels from `previous` into `next`, if it stays on the paper.
 pub(crate) fn join(previous: char, next: char) -> Option<Join> {
-    let exit = letter(previous)?.exit;
+    let before = letter(previous)?;
+    let exit = before.exit;
     let entry = letter(next)?.entry;
     match (exit, entry) {
         (Exit::Lift, _) | (_, Entry::Fresh) => None,
+        // «ол» joins from under the oval: a line from its top would read as «оч».
+        (Exit::High, Entry::Low) => before.forms[0].low.map(|_| Join::Low),
         (Exit::Base, Entry::Low) => Some(Join::Low),
         (Exit::Base, Entry::Middle) => Some(Join::Middle),
-        (Exit::High, Entry::Low) => Some(Join::Drop),
         (Exit::High, Entry::Middle) => Some(Join::High),
     }
 }
@@ -225,19 +223,40 @@ impl Hand {
         let form = &self.letter.forms[self.form];
         let mut strokes: Vec<_> = form.strokes.iter().map(|s| trace(s)).collect();
         if let Some(join) = entry {
-            let first = &mut strokes[0];
-            let start = first[0];
-            let away = unit(direction_at_start(first));
             let from = [0., join.level()];
-            let arriving = if form.smooth {
-                away
-            } else if away[0] < -0.2 {
-                // An oval begins at its upper right: come over its top, then turn back.
-                [1., -0.75]
+            let first = &mut strokes[0];
+            let away = unit(direction_at_start(first));
+            let mut joined;
+            if let (Entry::Low, Some(hook)) = (self.letter.entry, form.lead.last()) {
+                // Settle on the line before rising.
+                let mut nodes = vec![*hook];
+                nodes.extend(&form.strokes[0]);
+                *first = trace(&nodes);
+                joined = sweep(from, join.direction(), hook.at, [1., 0.]);
+            } else if !form.smooth && away[0] < -0.2 {
+                // An oval begins at its upper right. Meet its left shoulder and follow
+                // the same line back to the start, so its top is never drawn twice.
+                let top = (0..first.len() / 2)
+                    .max_by(|&a, &b| first[a][1].total_cmp(&first[b][1]))
+                    .unwrap_or(0);
+                let shoulder = if join == Join::High { 0.9 } else { 0.76 };
+                let meet = (top..first.len() / 2)
+                    .find(|&i| first[i][1] < shoulder)
+                    .unwrap_or(top)
+                    .max(1);
+                let back = minus(first[meet - 1], first[meet]);
+                joined = sweep(from, join.direction(), first[meet], back);
+                joined.extend(first[1..meet].iter().rev());
+                joined.push(first[0]);
             } else {
-                minus(start, from)
-            };
-            let mut joined = sweep(from, join.direction(), start, arriving);
+                let start = first[0];
+                let arriving = if form.smooth {
+                    away
+                } else {
+                    minus(start, from)
+                };
+                joined = sweep(from, join.direction(), start, arriving);
+            }
             joined.pop();
             joined.append(first);
             *first = joined;
@@ -250,7 +269,11 @@ impl Hand {
     }
     fn exit(&self, join: Join) -> Vec<Point> {
         let form = &self.letter.forms[self.form];
-        let (from, leaving) = match form.leave {
+        let low = form.low.filter(|_| join == Join::Low);
+        let (from, leaving) = match low.or(form.leave) {
+            Some(at) if low.is_some() => (at, [1., 0.1]),
+            // The bridge from a closed oval hangs down like a slack thread.
+            Some(at) if join == Join::High => (at, [1., -0.9]),
             Some(at) => (at, [1., 0.35]),
             None => {
                 let last = trace(form.strokes.last().unwrap());
@@ -474,7 +497,10 @@ mod tests {
         for a in SMALL.chars().chain("АДКМЯALRZ".chars()) {
             for b in SMALL.chars() {
                 let Some(join) = join(a, b) else {
-                    assert_eq!(letter(a).unwrap().exit, Exit::Lift);
+                    let (a, b) = (letter(a).unwrap(), letter(b).unwrap());
+                    assert!(
+                        a.exit == Exit::Lift || (a.exit == Exit::High && b.entry == Entry::Low)
+                    );
                     continue;
                 };
                 for (left, right) in [(1, 2), (37, 912)] {
@@ -628,6 +654,17 @@ mod tests {
         );
     }
     #[test]
+    fn small_letters_review() {
+        let rows: Vec<String> = SMALL
+            .chars()
+            .map(|c| format!("{c} {c} {c} {c} {c}{c}{c} о{c}а{c}и"))
+            .collect();
+        for (page, rows) in rows.chunks(4).enumerate() {
+            let rows: Vec<_> = rows.iter().map(String::as_str).collect();
+            review_at(&format!("small-{page:02}"), &rows, 98);
+        }
+    }
+    #[test]
     fn marks_review() {
         let text = include_str!("../../../examples/handwriting-marks.txt");
         let rows: Vec<_> = text.lines().filter(|l| !l.is_empty()).collect();
@@ -636,6 +673,9 @@ mod tests {
         }
     }
     fn review(name: &str, rows: &[&str]) {
+        review_at(name, rows, 64);
+    }
+    fn review_at(name: &str, rows: &[&str], size_px: u16) {
         let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
             return;
         };
@@ -643,14 +683,14 @@ mod tests {
         draws.reset(0x23201b);
         let mut font = VectorFont::new(VectorTypography {
             family: VectorFontFamily::Cursive,
-            size_px: 64,
+            size_px,
             ..Default::default()
         });
         for (row, &text) in rows.iter().enumerate() {
             font.draw_at(
                 &mut draws,
                 text,
-                [24., 12. + row as f32 * 105.],
+                [24., 12. + row as f32 * size_px as f32 * 1.64],
                 [0., 0., 1200., 660.],
                 0xf2e5cd,
                 row,
