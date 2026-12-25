@@ -5,7 +5,7 @@ font, so a letter is drawn once and reaches both the editor and the font.
 
 ```sh
 cargo run -q -p texted-app --example handwriting_font_source > target/handwriting.json
-uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Regular.otf
+uv run scripts/build_handwriting_font.py target/handwriting.json target/font
 ```
 
 - Every letter has four writings, each in every joining state it can take. The contextual
@@ -15,8 +15,10 @@ uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Re
   never changes ink already on the page.
 - A combining acute (U+0301) marks the stress over any Cyrillic vowel and does not break
   the joins.
-- A WOFF2 for web pages is written beside the OTF. Letters are 1.2 times larger in the em
-  than in the editor, to sit well beside other fonts.
+- Regular and Bold each become an OTF, a full WOFF2 and a light WOFF2 with Ukrainian, plain
+  Latin, digits and everyday signs.
+- Letters that do not join are kerned from the shape of their ink.
+- Letters are 1.2 times larger in the em than in the editor, to sit well beside other fonts.
 - The build shapes every pair of letters with HarfBuzz and fails if a join is missing.
 - Where an application leaves `calt` off, letters stand apart. Microsoft Word needs
   Font → Advanced → Use Contextual Alternates.

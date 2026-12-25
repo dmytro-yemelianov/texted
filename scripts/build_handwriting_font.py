@@ -5,9 +5,10 @@
 """Build the Suviy handwriting as an OpenType font.
 
     cargo run -q -p texted-app --example handwriting_font_source > target/handwriting.json
-    uv run scripts/build_handwriting_font.py target/handwriting.json target/Suviy-Regular.otf
+    uv run scripts/build_handwriting_font.py target/handwriting.json target/font
 
-A WOFF2 for web pages is written beside the OTF.
+Each weight becomes an OTF, a full WOFF2 and a lighter WOFF2 with Ukrainian, plain Latin,
+digits and everyday signs.
 
 The editor's own pen strokes become outlines. Joins, alternating letter forms and digits
 that look at their neighbours are contextual alternates (`calt`).
@@ -24,6 +25,7 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import numpy as np
 import shapely
 from fontTools.fontBuilder import FontBuilder
+from fontTools import subset
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 FAMILY = "Suviy"
@@ -33,13 +35,18 @@ SCALE = 1.2
 BASELINE, LINE, X_HEIGHT, CAP_HEIGHT = (round(v * SCALE) for v in (760, 1120, 370, 650))
 SLANT = 0.24
 STRESS = "uni0301"
+WEIGHTS = {"Regular": (400, 1.0), "Bold": (700, 1.75)}
+EVERYDAY = (
+    "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯабвгґдеєжзиіїйклмнопрстуфхцчшщьюя"
+    "\u00a0\u0301«»„“”‘’ʼ–—…№₴€§°©×·→"
+) + "".join(map(chr, range(32, 127)))
 VOWELS = "аеєиіїоуюяыэАЕЄИІЇОУЮЯЫЭ"
 WRITINGS = 4
 TOLERANCE = 0.6
 CORNER = math.radians(35)
 
 
-def outline(strokes):
+def outline(strokes, weight=1.0):
     """The union of round nibs swept along every stroke, as closed rings."""
     turns = np.linspace(0, 2 * math.pi, 32, endpoint=False)
     circle = np.stack([np.cos(turns), np.sin(turns)], 1)
@@ -47,6 +54,7 @@ def outline(strokes):
     for stroke in strokes:
         s = np.array(stroke) * SCALE
         s[:, 1] = BASELINE - s[:, 1]
+        s[:, 2] *= weight
         rings = s[:, None, :2] + circle[None] * s[:, None, 2:]
         pairs = np.concatenate([rings[:-1], rings[1:]], 1) if len(s) > 1 else rings
         dabs.append(shapely.convex_hull(shapely.multipoints(pairs)))
@@ -132,9 +140,9 @@ def curves(ring):
 
 
 def draw(job):
-    name, width, strokes = job
+    name, width, strokes, weight = job
     pen = T2CharStringPen(width, None)
-    for ring in outline(strokes):
+    for ring in outline(strokes, weight):
         start, segments = curves(ring)
         pen.moveTo(tuple(start))
         for segment in segments:
@@ -150,6 +158,41 @@ def glyph_name(ch, drawing):
     tags += f"_from{drawing['entry']}" if drawing["entry"] else ""
     tags += f"_to{drawing['exit']}" if drawing["exit"] else ""
     return f"{name}.{tags}" if tags else name
+
+
+def kerning(letters):
+    """Even out the space between letters that do not join, from the ink they face."""
+    band, bands = 25, range(-12, 40)
+
+    def profile(letter):
+        plain = letter["drawings"][0]["strokes"]
+        ink = np.concatenate([np.array(s) for s in plain]) * SCALE
+        rows = np.floor((BASELINE - ink[:, 1]) / band)
+        left, right = [], []
+        for b in bands:
+            # A little of the neighbouring heights too: ink also crowds diagonally.
+            near = ink[np.abs(rows - b) <= 1]
+            left.append((near[:, 0] - near[:, 2]).min() if len(near) else np.inf)
+            right.append((near[:, 0] + near[:, 2]).max() if len(near) else -np.inf)
+        return np.array(left), letter["width"] * SCALE - np.array(right)
+
+    shapes = {l["ch"]: profile(l) for l in letters if l["ch"].isalpha() or l["ch"] in ".,"}
+    kinds = {l["ch"]: l for l in letters}
+    gaps = {}
+    for a in shapes:
+        for b in shapes:
+            if a in ".," or (kinds[a]["exit"] != "lift" and kinds[b]["entry"] != "fresh"):
+                continue
+            # Small letters before a point already end in a stroke of their own.
+            if a.isupper():
+                gaps[a, b] = float((shapes[a][1] + shapes[b][0]).min())
+    usual = np.median([g for g in gaps.values() if np.isfinite(g)] or [0])
+    pairs = {}
+    for pair, gap in gaps.items():
+        by = 5 * round(float(np.clip(usual - gap, -110, 60)) / 5)
+        if abs(by) >= 15:
+            pairs[pair] = by
+    return pairs
 
 
 def features(letters, bounds):
@@ -225,10 +268,30 @@ def features(letters, bounds):
             x = round((left + right) / 2 + SLANT * top / 4)
             stress.append(f"pos base {name} <anchor {x} {round(top)}> mark @stress;")
     stress.append("} mark;")
-    return f"{systems}\n{lookups}\nfeature calt {{ {used} }} calt;\n" + "\n".join(stress)
+    every = {}
+    for (ch, *_), name in named.items():
+        every.setdefault(ch, []).append(name)
+    pairs = kerning(letters)
+    kern = []
+    for side, chars_used in (("L", {a for a, _ in pairs}), ("R", {b for _, b in pairs})):
+        kern += [f"@{side}{ord(c):04X} = {group(every[c])};" for c in sorted(chars_used)]
+    kern.append("feature kern {\nlookupflag IgnoreMarks;")
+    kern += [f"pos @L{ord(a):04X} @R{ord(b):04X} {by};" for (a, b), by in sorted(pairs.items())]
+    kern.append("} kern;")
+    rules = [systems, lookups, f"feature calt {{ {used} }} calt;", *stress, *(kern if pairs else [])]
+    return "\n".join(rules) + "\n"
 
 
-def build(source, target, only=None):
+def build(source, folder, only=None):
+    os.makedirs(folder, exist_ok=True)
+    for style in WEIGHTS:
+        build_style(source, folder, style, only)
+
+
+def build_style(source, folder, style, only):
+    number, weight = WEIGHTS[style]
+    bold = style == "Bold"
+    target = os.path.join(folder, f"{FAMILY}-{style}.otf")
     with open(source) as file:
         data = json.load(file)
     letters = [l for l in data["letters"] if not only or l["ch"] in only]
@@ -237,7 +300,7 @@ def build(source, target, only=None):
     box = [[[60, 200, 12], [60, 760, 12], [340, 760, 12], [340, 200, 12], [60, 200, 12]]]
     rise = BASELINE / SCALE - X_HEIGHT / SCALE
     accent = [[[-6, rise - 55, 17], [22, rise - 95, 16], [58, rise - 140, 14]]]
-    jobs = [(".notdef", 480, box), (STRESS, 0, accent)]
+    jobs = [(".notdef", 480, box, 1.0), (STRESS, 0, accent, weight)]
     widths = {".notdef": 480, "space": space, STRESS: 0}
     cmap = {0x20: "space", 0xA0: "space", 0x301: STRESS}
     for letter in letters:
@@ -245,7 +308,7 @@ def build(source, target, only=None):
         for d in letter["drawings"]:
             name = glyph_name(letter["ch"], d)
             widths[name] = round(letter["width"] * SCALE)
-            jobs.append((name, widths[name], d["strokes"]))
+            jobs.append((name, widths[name], d["strokes"], weight))
     with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 2) // 2))) as pool:
         drawn = dict(pool.map(draw, jobs, chunksize=64))
     drawn["space"] = T2CharStringPen(space, None).getCharString()
@@ -255,9 +318,9 @@ def build(source, target, only=None):
     font = FontBuilder(1000, isTTF=False)
     font.setupGlyphOrder(order)
     font.setupCharacterMap(cmap)
-    ps = f"{FAMILY}-Regular"
+    ps = f"{FAMILY}-{style}"
     rights = "Copyright 2026 The Suviy Project Authors (https://github.com/dmytro-yemelianov/texted)"
-    font.setupCFF(ps, {"FullName": FAMILY, "FamilyName": FAMILY, "Notice": rights}, drawn, {})
+    font.setupCFF(ps, {"FullName": f"{FAMILY} {style}", "FamilyName": FAMILY, "Weight": style, "Notice": rights}, drawn, {})
     bounds = {name: glyph.calcBounds(None) or (0, 0, 0, 0) for name, glyph in drawn.items()}
     font.setupHorizontalMetrics({n: (widths[n], round(bounds[n][0])) for n in order})
     font.setupHorizontalHeader(ascent=BASELINE, descent=BASELINE - LINE, lineGap=0)
@@ -265,9 +328,9 @@ def build(source, target, only=None):
         {
             "copyright": rights,
             "familyName": FAMILY,
-            "styleName": "Regular",
+            "styleName": style,
             "uniqueFontIdentifier": f"{VERSION};{ps}",
-            "fullName": FAMILY,
+            "fullName": f"{FAMILY} {style}",
             "version": f"Version {VERSION}",
             "psName": ps,
             "licenseDescription": "This Font Software is licensed under the SIL Open Font "
@@ -280,10 +343,11 @@ def build(source, target, only=None):
         sTypoAscender=BASELINE, sTypoDescender=BASELINE - LINE, sTypoLineGap=0,
         usWinAscent=max(BASELINE, math.ceil(max(b[3] for b in bounds.values()))),
         usWinDescent=max(LINE - BASELINE, math.ceil(-min(b[1] for b in bounds.values()))),
-        sxHeight=X_HEIGHT, sCapHeight=CAP_HEIGHT, usWeightClass=400, fsType=0,
-        fsSelection=0x40 | 0x80, version=4, achVendID="SUVI",
+        sxHeight=X_HEIGHT, sCapHeight=CAP_HEIGHT, usWeightClass=number, fsType=0,
+        fsSelection=(0x20 if bold else 0x40) | 0x80, version=4, achVendID="SUVI",
     )
     font.font["head"].fontRevision = float(VERSION)
+    font.font["head"].macStyle = int(bold)
     font.addOpenTypeFeatures(features(letters, bounds))
     font.font["OS/2"].recalcUnicodeRanges(font.font)
     font.font["OS/2"].recalcCodePageRanges(font.font)
@@ -292,8 +356,15 @@ def build(source, target, only=None):
     web = os.path.splitext(target)[0] + ".woff2"
     font.font.flavor = "woff2"
     font.font.save(web)
+    options = subset.Options(flavor="woff2", layout_features=["*"], notdef_outline=True)
+    light = os.path.join(folder, f"{FAMILY}-{style}-light.woff2")
+    small = subset.load_font(target, options)
+    cut = subset.Subsetter(options)
+    cut.populate(text=EVERYDAY)
+    cut.subset(small)
+    subset.save_font(small, light, options)
     check(target, letters)
-    sizes = " + ".join(f"{os.path.getsize(f) // 1024} KB" for f in (target, web))
+    sizes = " + ".join(f"{os.path.getsize(f) // 1024} KB" for f in (target, web, light))
     print(f"{target}: {len(order)} glyphs, {len(cmap)} characters, {sizes}")
 
 
