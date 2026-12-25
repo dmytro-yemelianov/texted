@@ -17,6 +17,24 @@ const SLANT: f32 = 0.24;
 /// Half the nib, in ems.
 const NIB: f32 = 0.0155;
 
+/// How the pen is held and how hurried it is, each from 0 to 1.
+///
+/// Style belongs to one letter: joins meet between letters of any style, so a later
+/// version can take the speed from the rhythm of typing.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Style {
+    pub nib: f32,
+    pub speed: f32,
+}
+impl Style {
+    pub fn of(settings: &crate::appearance::VectorTypography) -> Self {
+        Self {
+            nib: f32::from(settings.nib_tilt) / 100.,
+            speed: f32::from(settings.writing_speed) / 100.,
+        }
+    }
+}
+
 pub(crate) struct WrittenStroke {
     pub plan: Arc<Plan>,
     pub mark: bool,
@@ -182,24 +200,36 @@ fn direction_at_end(points: &[Point]) -> Point {
 }
 
 /// The letter's own ink and, separately, the marks written once the word is done.
-pub(crate) fn render(ch: char, entry: Option<Join>, seed: u32, em: f32) -> Vec<Arc<CachedGlyph>> {
+pub(crate) fn render(
+    ch: char,
+    entry: Option<Join>,
+    seed: u32,
+    em: f32,
+    style: Style,
+) -> Vec<Arc<CachedGlyph>> {
     let Some(letter) = letter(ch) else {
         return Vec::new();
     };
-    let hand = Hand::new(letter, seed, em);
+    let hand = Hand::new(letter, seed, em, style);
     let mut layers = Vec::new();
     layers.extend(hand.paint(&hand.body(entry), false, false));
     if !letter.marks.is_empty() {
-        let marks: Vec<_> = letter.marks.iter().map(|m| trace(m)).collect();
+        let marks: Vec<_> = hand.marks();
         layers.extend(hand.paint(&marks, true, false));
     }
     layers
 }
 /// The stroke that leaves `ch` for the next letter. It exists only once there is one, so
 /// appending never changes ink that is already on the page.
-pub(crate) fn connection(ch: char, join: Join, seed: u32, em: f32) -> Option<Arc<CachedGlyph>> {
+pub(crate) fn connection(
+    ch: char,
+    join: Join,
+    seed: u32,
+    em: f32,
+    style: Style,
+) -> Option<Arc<CachedGlyph>> {
     let letter = letter(ch)?;
-    let hand = Hand::new(letter, seed, em);
+    let hand = Hand::new(letter, seed, em, style);
     hand.paint(&[hand.exit(join)], false, true)
 }
 
@@ -209,14 +239,16 @@ struct Hand {
     form: usize,
     seed: u32,
     em: f32,
+    style: Style,
 }
 impl Hand {
-    fn new(letter: &'static Letter, seed: u32, em: f32) -> Self {
+    fn new(letter: &'static Letter, seed: u32, em: f32, style: Style) -> Self {
         Self {
             letter,
             form: hash(seed ^ 101) as usize % letter.forms.len(),
             seed,
             em,
+            style,
         }
     }
     fn body(&self, entry: Option<Join>) -> Vec<Vec<Point>> {
@@ -265,7 +297,72 @@ impl Hand {
             nodes.extend(&form.strokes[0]);
             strokes[0] = trace(&nodes);
         }
+        self.hurry(strokes)
+    }
+    /// Dots, breves and bars. A hurried hand flicks a dot into a dash.
+    fn marks(&self) -> Vec<Vec<Point>> {
+        let speed = self.style.speed;
+        let marks = self.letter.marks.iter().map(|m| trace(m));
+        self.hurry(
+            marks
+                .map(|mark| match mark[..] {
+                    [dot] if speed > 0. => (0..=8)
+                        .map(|i| {
+                            let t = i as f32 / 8.;
+                            [
+                                dot[0] + t * speed * 0.3,
+                                dot[1] + (t * std::f32::consts::PI).sin() * speed * 0.05,
+                            ]
+                        })
+                        .collect(),
+                    _ => mark,
+                })
+                .collect(),
+        )
+    }
+    /// A fast hand cannot turn sharply: small detail melts into the larger movement. Each
+    /// stroke is averaged along its length while its ends, where joins meet, stay put.
+    fn hurry(&self, strokes: Vec<Vec<Point>>) -> Vec<Vec<Point>> {
+        let reach = self.style.speed * 0.72;
+        if reach <= 0. {
+            return strokes;
+        }
+        const STEP: f32 = 0.03;
         strokes
+            .into_iter()
+            .map(|stroke| {
+                if stroke.len() < 2 {
+                    return stroke;
+                }
+                let mut even = vec![stroke[0]];
+                let mut left = STEP;
+                for pair in stroke.windows(2) {
+                    let gap = minus(pair[1], pair[0]);
+                    let length = gap[0].hypot(gap[1]);
+                    let mut at = left;
+                    while at <= length {
+                        let t = at / length;
+                        even.push([pair[0][0] + gap[0] * t, pair[0][1] + gap[1] * t]);
+                        at += STEP;
+                    }
+                    left = at - length;
+                }
+                even.push(*stroke.last().unwrap());
+                let last = even.len() - 1;
+                (0..=last)
+                    .map(|i| {
+                        let span = ((reach / STEP) as usize).min(i).min(last - i);
+                        let (mut sum, mut total) = ([0.; 2], 0.);
+                        for (k, p) in even[i - span..=i + span].iter().enumerate() {
+                            let weight = (span + 1 - k.abs_diff(span)) as f32;
+                            sum = [sum[0] + p[0] * weight, sum[1] + p[1] * weight];
+                            total += weight;
+                        }
+                        [sum[0] / total, sum[1] / total]
+                    })
+                    .collect()
+            })
+            .collect()
     }
     fn exit(&self, join: Join) -> Vec<Point> {
         let form = &self.letter.forms[self.form];
@@ -310,6 +407,11 @@ impl Hand {
         } else {
             p[1]
         };
+        let speed = self.style.speed;
+        // Hurried letters lie lower and lean further.
+        let y = y - free * speed * 0.26 * y;
+        let loose = free * (1. + speed * 0.9);
+        let hurried_lean = speed * 0.28;
         let tall = letter.entry == Entry::Fresh;
         let wide = noise(seed ^ 57) * 0.11;
         let high = noise(seed ^ 31) * if tall { 0.045 } else { 0.10 };
@@ -319,8 +421,9 @@ impl Hand {
             (p[0] * a + p[1] * b + noise(seed ^ salt) * std::f32::consts::PI).sin() * 0.032
         };
         [
-            p[0] + free * (wide * (p[0] - letter.width * 0.5) + lean * y + wave(83, 1.9, 2.6)),
-            y + free * (high * y.clamp(-0.3, 1.) + drift + wave(97, 3.1, 1.4)),
+            p[0] + free * hurried_lean * y
+                + loose * (wide * (p[0] - letter.width * 0.5) + lean * y + wave(83, 1.9, 2.6)),
+            y + loose * (high * y.clamp(-0.3, 1.) + drift + wave(97, 3.1, 1.4)),
         ]
     }
     /// Ems from the cell's top left corner to pixels.
@@ -338,7 +441,8 @@ impl Hand {
         connection: bool,
     ) -> Option<Arc<CachedGlyph>> {
         let radius = self.em * NIB;
-        let weight = 1. + noise(self.seed ^ 71) * 0.1;
+        let weight = (1. + noise(self.seed ^ 71) * 0.1) * (1. - 0.12 * self.style.speed);
+        let nib = self.style.nib;
         let mut inked: Vec<Vec<(Point, f32)>> = strokes
             .iter()
             .map(|stroke| {
@@ -359,13 +463,17 @@ impl Hand {
                         // The nib presses on the way down and eases on the way up.
                         let before = points[i.saturating_sub(4)];
                         let after = points[(i + 4).min(points.len() - 1)];
-                        let down = unit(minus(after, before))[1];
-                        (points[i], (0.96 + 0.2 * down) * weight)
+                        let way = unit(minus(after, before));
+                        let round = 0.96 + 0.2 * way[1];
+                        // A turned broad edge is thin along itself and wide across.
+                        let across = (way[0] * 0.469 + way[1] * 0.883).abs();
+                        let edge = (2.9 * across - 0.35).max(0.32);
+                        (points[i], (round + (edge - round) * nib) * weight)
                     })
                     .collect()
             })
             .collect();
-        let edge = radius * 1.4 + 1.;
+        let edge = radius * (1.6 + nib) + 1.;
         let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for (p, _) in inked.iter().flatten() {
             bounds[0] = bounds[0].min(p[0] - edge);
@@ -455,7 +563,7 @@ mod tests {
         {
             assert!(advance(ch).is_some(), "missing {ch}");
             for seed in 0..12 {
-                let layers = render(ch, None, seed, 32.);
+                let layers = render(ch, None, seed, 32., Style::default());
                 let marked = !letter(ch).unwrap().marks.is_empty();
                 assert_eq!(layers.len(), 1 + usize::from(marked), "marks of {ch}");
                 for layer in &layers {
@@ -471,6 +579,74 @@ mod tests {
             }
         }
     }
+    const STYLES: [Style; 4] = [
+        Style { nib: 0., speed: 0. },
+        Style { nib: 1., speed: 0. },
+        Style {
+            nib: 0.,
+            speed: 0.5,
+        },
+        Style { nib: 1., speed: 1. },
+    ];
+    #[test]
+    fn letters_written_at_different_speeds_still_meet() {
+        for (a, b) in [
+            ('а', 'н'),
+            ('о', 'с'),
+            ('о', 'л'),
+            ('м', 'и'),
+            ('в', 'е'),
+            ('r', 'd'),
+        ] {
+            for left in STYLES {
+                for right in STYLES {
+                    let join = join(a, b).unwrap();
+                    let link = connection(a, join, 7, 48., left).unwrap();
+                    let next = render(b, Some(join), 91, 48., right);
+                    let (end, start) = (nib(&link, 1.), nib(&next[0], 0.));
+                    let width = advance(a).unwrap() * 48.;
+                    assert!(
+                        (end[0] - width - start[0]).hypot(end[1] - start[1]) < 0.06,
+                        "gap in {a}{b}: {left:?} {right:?}"
+                    );
+                    let body = render(a, None, 7, 48., left);
+                    let (end, start) = (nib(&body[0], 1.), nib(&link, 0.));
+                    if letter(a).unwrap().forms[0].leave.is_none() && join != Join::Low {
+                        assert!((end[0] - start[0]).hypot(end[1] - start[1]) < 0.06);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_turned_nib_thickens_downstrokes_and_speed_melts_detail() {
+        let ink = |nib: f32| -> (f32, f32) {
+            // «/» runs down the slant; a join rises along the nib's edge.
+            let amount = |g: &CachedGlyph| g.coverage.iter().map(|&a| f32::from(a)).sum::<f32>();
+            let style = Style { nib, speed: 0. };
+            let join = connection('и', Join::Middle, 3, 96., style).unwrap();
+            (amount(&render('/', None, 3, 96., style)[0]), amount(&join))
+        };
+        let (round, broad) = (ink(0.), ink(1.));
+        assert!(
+            broad.0 / broad.1 > round.0 / round.1 * 1.15,
+            "{round:?} {broad:?}"
+        );
+        let length = |speed: f32| -> f32 {
+            let hand = Hand::new(letter('ш').unwrap(), 5, 1., Style { nib: 0., speed });
+            hand.body(None)[0]
+                .windows(2)
+                .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+                .sum()
+        };
+        // A full stop stays as heavy as it was.
+        let dot = |speed: f32| {
+            let g = &render('.', None, 3, 96., Style { nib: 0., speed })[0];
+            g.coverage.iter().map(|&a| f32::from(a)).sum::<f32>()
+        };
+        assert!(dot(1.) > dot(0.) * 0.7);
+        assert!(length(1.) < length(0.5) && length(0.5) < length(0.) * 0.95);
+    }
     #[test]
     fn no_writing_of_any_letter_is_cut_by_its_line() {
         let upper = SMALL.to_uppercase();
@@ -480,9 +656,9 @@ mod tests {
             .chain("0123456789„“()/?!".chars())
         {
             for seed in 0..400 {
-                let hand = Hand::new(letter(ch).unwrap(), seed, 1.);
-                let marks = hand.letter.marks.iter().map(|m| trace(m));
-                for p in hand.body(None).into_iter().chain(marks).flatten() {
+                let style = STYLES[seed as usize % STYLES.len()];
+                let hand = Hand::new(letter(ch).unwrap(), seed, 1., style);
+                for p in hand.body(None).into_iter().chain(hand.marks()).flatten() {
                     let y = hand.place(p)[1];
                     assert!(
                         y > NIB * 1.2 && y < LINE - NIB * 1.2,
@@ -504,8 +680,8 @@ mod tests {
                     continue;
                 };
                 for (left, right) in [(1, 2), (37, 912)] {
-                    let link = connection(a, join, left, 24.).unwrap();
-                    let next = render(b, Some(join), right, 24.);
+                    let link = connection(a, join, left, 24., Style::default()).unwrap();
+                    let next = render(b, Some(join), right, 24., Style::default());
                     let (end, start) = (nib(&link, 1.), nib(&next[0], 0.));
                     let width = advance(a).unwrap() * 24.;
                     assert!(
@@ -532,8 +708,8 @@ mod tests {
             .filter(|&c| letter(c).unwrap().forms.iter().all(|f| f.leave.is_none()))
         {
             for seed in 0..6 {
-                let body = render(ch, None, seed, 72.);
-                let link = connection(ch, Join::Middle, seed, 72.).unwrap();
+                let body = render(ch, None, seed, 72., Style::default());
+                let link = connection(ch, Join::Middle, seed, 72., Style::default()).unwrap();
                 let (end, start) = (nib(&body[0], 1.), nib(&link, 0.));
                 assert!(
                     (end[0] - start[0]).hypot(end[1] - start[1]) < 0.05,
@@ -546,7 +722,7 @@ mod tests {
     fn the_same_letter_is_written_visibly_differently_but_never_changes_afterwards() {
         for ch in SMALL.chars() {
             let trail = |seed: u32| -> Vec<Point> {
-                let layer = render(ch, None, seed, 100.);
+                let layer = render(ch, None, seed, 100., Style::default());
                 (0..=60)
                     .map(|i| {
                         layer[0]
@@ -578,7 +754,7 @@ mod tests {
     #[test]
     fn ovals_run_counterclockwise_and_separate_strokes_lift_the_nib() {
         for ch in ['о', 'О', 'a', 'с'] {
-            let ink = render(ch, None, 17, 96.);
+            let ink = render(ch, None, 17, 96., Style::default());
             let points: Vec<_> = (0..=300).map(|i| nib(&ink[0], i as f32 / 300.)).collect();
             let area: f32 = points
                 .windows(2)
@@ -587,7 +763,7 @@ mod tests {
             assert!(area < 0., "oval motion reversed: {ch}");
         }
         for ch in ['Н', 'П', 'Т', 'к', 'ю'] {
-            let ink = render(ch, None, 17, 96.);
+            let ink = render(ch, None, 17, 96., Style::default());
             let plan = &ink[0].pen.as_ref().unwrap().plan;
             assert!(
                 (0..1000).any(|i| plan.tip(i as f32 / 1000.).is_none()),
@@ -688,6 +864,14 @@ mod tests {
         }
     }
     #[test]
+    fn style_review() {
+        let text = "Щоденник, добре працював. Diary 2026";
+        let rows = [text; 6];
+        review_style("speed", &rows, 64, |row| (0, row as u8 * 20));
+        review_style("nib", &rows, 64, |row| (row as u8 * 20, 0));
+        review_style("both", &rows, 64, |row| (60, row as u8 * 20));
+    }
+    #[test]
     fn marks_review() {
         let text = include_str!("../../../examples/handwriting-marks.txt");
         let rows: Vec<_> = text.lines().filter(|l| !l.is_empty()).collect();
@@ -699,17 +883,24 @@ mod tests {
         review_at(name, rows, 64);
     }
     fn review_at(name: &str, rows: &[&str], size_px: u16) {
+        review_style(name, rows, size_px, |_| (0, 0));
+    }
+    /// `style` gives the nib tilt and writing speed of each row.
+    fn review_style(name: &str, rows: &[&str], size_px: u16, style: fn(usize) -> (u8, u8)) {
         let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
             return;
         };
         let mut draws = DrawList::default();
         draws.reset(0x23201b);
-        let mut font = VectorFont::new(VectorTypography {
-            family: VectorFontFamily::Cursive,
-            size_px,
-            ..Default::default()
-        });
         for (row, &text) in rows.iter().enumerate() {
+            let (nib_tilt, writing_speed) = style(row);
+            let mut font = VectorFont::new(VectorTypography {
+                family: VectorFontFamily::Cursive,
+                size_px,
+                nib_tilt,
+                writing_speed,
+                ..Default::default()
+            });
             font.draw_at(
                 &mut draws,
                 text,

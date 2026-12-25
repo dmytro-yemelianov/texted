@@ -158,6 +158,7 @@ impl VectorFont {
     ) {
         let shaped = self.shape(text);
         let em = self.settings.pixels();
+        let style = crate::cursive::Style::of(&self.settings);
         let chars: Vec<_> = text.chars().collect();
         for run in &shaped.runs {
             if self.settings.family == crate::appearance::VectorFontFamily::Cursive
@@ -188,7 +189,7 @@ impl VectorFont {
                 let entry = previous.and_then(|p| crate::cursive::join(p, ch));
                 let key = (ch, entry, seed);
                 if self.cursive.get(&key).is_none() {
-                    let layers = crate::cursive::render(ch, entry, seed, em);
+                    let layers = crate::cursive::render(ch, entry, seed, em, style);
                     let cost = layers
                         .iter()
                         .map(|g| {
@@ -205,7 +206,7 @@ impl VectorFont {
                 if let Some(join) = next.and_then(|&next| crate::cursive::join(ch, next)) {
                     let key = (ch, Some(join), seed);
                     if self.connections.get(&key).is_none() {
-                        if let Some(mask) = crate::cursive::connection(ch, join, seed, em) {
+                        if let Some(mask) = crate::cursive::connection(ch, join, seed, em, style) {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
                             self.connections.insert(key, mask, cost);
