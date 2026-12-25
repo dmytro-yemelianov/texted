@@ -321,6 +321,7 @@ impl Hand {
             pen: Some(Arc::new(WrittenStroke {
                 plan: Arc::new(Plan::traced(width, height, &inked, radius)),
                 mark,
+                seconds: if mark || connection { 0.18 } else { 0.65 },
                 connection,
                 origin: [-left, -top],
                 advance: self.letter.width * unit,

@@ -3,11 +3,15 @@
 //! unbroken line loops around it. The same strokes paint the ink and drive the pen.
 use crate::{
     chancery::{curve, noise},
+    cursive::WrittenStroke,
     ink_path::Plan,
     publication::InitialArt,
     publication_vector::{Command, Path, Scene},
 };
-use std::f32::consts::{PI, TAU};
+use std::{
+    f32::consts::{PI, TAU},
+    sync::Arc,
+};
 
 /// Width of the tile the shapes are drawn for, as a share of its height.
 const ASPECT: f32 = 0.85;
@@ -239,19 +243,43 @@ pub(crate) fn scene(ch: char, art: InitialArt, thinnest: f32, outline: Vec<Comma
     Scene { paths }
 }
 
-/// The pen's own route: the letter first, then the long line around it.
-pub(crate) fn plan(ch: char, art: InitialArt, width: u32, height: u32) -> Option<Plan> {
+fn route<'a>(strokes: impl IntoIterator<Item = &'a Stroke>, width: u32, height: u32) -> Plan {
     const NIB: f32 = 0.02;
-    let strokes: Vec<Vec<_>> = letter(ch)?
+    let strokes: Vec<Vec<_>> = strokes
         .into_iter()
-        .chain(flourish(seed(ch, art)))
         .map(|s| {
-            s.into_iter()
-                .map(|[x, y, w]| ([x / ASPECT * width as f32, y * height as f32], w / 2. / NIB))
+            s.iter()
+                .map(|&[x, y, w]| ([x / ASPECT * width as f32, y * height as f32], w / 2. / NIB))
                 .collect()
         })
         .collect();
-    Some(Plan::traced(width, height, &strokes, NIB * height as f32))
+    Plan::traced(width, height, &strokes, NIB * height as f32)
+}
+/// The pen's own route: the letter first, then the long line around it.
+pub(crate) fn plan(ch: char, art: InitialArt, width: u32, height: u32) -> Option<Plan> {
+    let (letter, line) = (letter(ch)?, flourish(seed(ch, art)));
+    Some(route(letter.iter().chain(&line), width, height))
+}
+/// The same route as separate strokes for the letter's layer and the line's, in that order,
+/// for the pen that writes them in turn with the text.
+pub(crate) fn written(
+    ch: char,
+    art: InitialArt,
+    width: u32,
+    height: u32,
+) -> Option<[Arc<WrittenStroke>; 2]> {
+    let (letter, line) = (letter(ch)?, flourish(seed(ch, art)));
+    let stroke = |strokes: &[Stroke], seconds| {
+        Arc::new(WrittenStroke {
+            plan: Arc::new(route(strokes, width, height)),
+            mark: false,
+            seconds,
+            connection: false,
+            origin: [0., 0.],
+            advance: width as f32,
+        })
+    };
+    Some([stroke(&letter, 0.8), stroke(&line, 1.6)])
 }
 
 #[cfg(test)]
@@ -313,6 +341,31 @@ mod tests {
                 assert_ne!(plan.coverage(&glyph, 0.2), glyph.coverage, "{ch}");
             }
         }
+    }
+    #[test]
+    fn the_typing_pen_follows_the_letter_and_then_the_line() {
+        let art = art(5);
+        let (width, height) = (170, 200);
+        let layers = crate::publication_vector::raster(
+            &scene('Щ', art, 1. / height as f32, Vec::new()),
+            width,
+            height,
+            art.colors(),
+        );
+        let written = written('Щ', art, width, height).unwrap();
+        assert_eq!(layers.len(), written.len());
+        for ((_, sprite), stroke) in layers.iter().zip(&written) {
+            let glyph = crate::graphics::CachedGlyph {
+                key: crate::graphics::GlyphKey(0, 0),
+                smooth: true,
+                width,
+                height,
+                coverage: sprite.coverage.clone(),
+                pen: None,
+            };
+            assert_eq!(stroke.plan.coverage(&glyph, 1.), glyph.coverage);
+        }
+        assert!(super::written('&', art, width, height).is_none());
     }
     /// Pictures to look at: set `SUVIY_CURSIVE_REVIEW` to a directory.
     #[test]

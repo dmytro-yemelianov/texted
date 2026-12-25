@@ -113,6 +113,14 @@ impl Pen {
             self.cache.clear();
         }
     }
+    /// Characters still being written or waiting for the nib, in writing order.
+    #[cfg(test)]
+    pub fn queue(&self) -> Vec<(Option<char>, f64, f64)> {
+        self.letters
+            .iter()
+            .map(|l| (l.character, l.born, l.life))
+            .collect()
+    }
     pub fn active(&self) -> bool {
         !self.letters.is_empty()
     }
@@ -268,6 +276,9 @@ impl Pen {
         let written = ink.pen.as_ref().unwrap();
         let mark = written.mark;
         let connection = written.connection;
+        let seconds = written.seconds;
+        // The more letters wait, the quicker the hand, so it never falls far behind.
+        let waiting = self.letters.iter().filter(|l| l.born > now).count() as f64;
         let place = cell(d).unwrap();
         let continuous = self
             .letters
@@ -305,9 +316,7 @@ impl Pen {
                 ink,
                 character,
                 born,
-                life: if mark || connection { 0.18 } else { 0.65 }
-                    * f64::from(lifetime.clamp(25, 200))
-                    / 100.,
+                life: seconds * f64::from(lifetime.clamp(25, 200)) / 100. / (1. + waiting * 0.5),
                 colour,
             },
         );
@@ -619,6 +628,48 @@ mod tests {
             assert_eq!(
                 a.glyph.as_ref().unwrap().coverage,
                 b.glyph.as_ref().unwrap().coverage
+            );
+        }
+    }
+    #[test]
+    fn a_quick_typist_never_leaves_the_pen_far_behind() {
+        use crate::{
+            appearance::{VectorFontFamily, VectorTypography},
+            editor_typography::VectorFont,
+            graphics::DrawList,
+        };
+        let mut font = VectorFont::new(VectorTypography {
+            family: VectorFontFamily::Chancery,
+            size_px: 24,
+            ..Default::default()
+        });
+        let mut pen = Pen::default();
+        let mut text = String::new();
+        for (i, ch) in "пишемолистивідрукинаостанок".chars().enumerate()
+        {
+            text.push(ch);
+            let now = i as f64 * 0.15;
+            pen.begin_frame(1, i as u64, text.len(), text.len(), now, true);
+            let mut draws = DrawList::default();
+            font.draw(&mut draws, &text, [0., 0.], [0., 0., 2000., 90.], 0xffffff);
+            let shape = font.shape(&text);
+            let [from, to] = [shape.metrics.carets[i], shape.metrics.carets[i + 1]];
+            pen.start_letter(
+                &draws.draws,
+                [from, 0., to - from, 90.],
+                now,
+                100,
+                0xffffff,
+                0,
+                Some(ch),
+            );
+            let queue = pen.queue();
+            assert!(queue.iter().any(|q| q.0 == Some(ch)), "«{ch}» skipped");
+            let last = queue.last().unwrap();
+            assert!(
+                last.1 + last.2 - now < 1.6,
+                "{} behind",
+                last.1 + last.2 - now
             );
         }
     }

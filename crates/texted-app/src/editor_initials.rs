@@ -116,6 +116,11 @@ impl Renderer {
                     }
                 }
             }
+            let mut written = flourished
+                .then(|| crate::flourish::written(cap.ch, art, width, height))
+                .flatten()
+                .into_iter()
+                .flatten();
             let layers: Layers =
                 crate::publication_vector::raster(&scene, width, height, art.colors())
                     .into_iter()
@@ -129,7 +134,7 @@ impl Renderer {
                         (
                             color,
                             Arc::new(CachedGlyph {
-                                pen: None,
+                                pen: written.next(),
                                 smooth,
                                 key: GlyphKey(crate::graphics::next_font_id(), 0),
                                 width,
@@ -328,6 +333,34 @@ mod tests {
             }
             assert!(font.initials.masks.bytes() <= 8 * 1024 * 1024);
         }
+    }
+    #[test]
+    fn the_typing_pen_writes_a_flourished_initial_along_its_own_strokes() {
+        let cap = texted_layout::initial::Visible {
+            col: 0,
+            ch: 'Щ',
+            seed: None,
+            rect: texted_layout::Rect {
+                x: 40.,
+                y: 20.,
+                width: 170.,
+                height: 200.,
+            },
+        };
+        let art = InitialArt {
+            pattern: InitialPattern::Flourished,
+            ..Default::default()
+        };
+        let mut draws = DrawList::default();
+        Renderer::default().paint(&mut draws, cap, art, true, [0., 0., 700., 500.]);
+        let mut pen = crate::typing_pen::Pen::default();
+        pen.begin_frame(1, 1, 2, 2, 0., true);
+        let bounds = [40., 22., 170., 200.];
+        pen.start_letter(&draws.draws, bounds, 0., 100, 0xffffff, 0, Some('Щ'));
+        let queue = pen.queue();
+        assert_eq!(queue.len(), 2, "the letter, then the line around it");
+        assert_eq!(queue[0].1 + queue[0].2, queue[1].1);
+        assert!(queue[1].2 > queue[0].2, "the long line takes longer");
     }
     #[test]
     fn rich_editor_initials_render_at_actual_typing_size_on_light_and_dark_paper() {

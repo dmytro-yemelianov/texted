@@ -290,7 +290,7 @@ impl Preview {
                 font.line_height_px,
             ];
             let roof = crate::typing_effects::ink_roof(&draws.draws, bounds, palette.bg);
-            let selected = self.sparks.spawn_on(
+            self.sparks.spawn_on(
                 [(x + self.step * char_w) as f32, y as f32],
                 &roof,
                 colour,
@@ -298,7 +298,7 @@ impl Preview {
                 if compact { 1.0 } else { 2.0 },
                 settings,
             );
-            if selected == Some(Motion::Pen) {
+            if settings.motion.contains(Motion::Pen) {
                 self.pen.start_letter(
                     &draws.draws[text_start..text_end],
                     bounds,
