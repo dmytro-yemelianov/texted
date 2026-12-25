@@ -58,6 +58,8 @@ type Stroke = Vec<Node>;
 #[derive(Debug)]
 struct Form {
     name: String,
+    /// Tells its lot from the other forms'. Comes from the name alone.
+    salt: u32,
     /// How often a hand takes it, against the letter's other forms.
     weight: f32,
     exit: Exit,
@@ -192,15 +194,15 @@ impl Face {
             .filter(|c| c.letters.contains(ch) && c.near.as_ref().is_none_or(near))
             .find_map(|c| letter.forms.iter().position(|f| f.name == c.form));
         ruled.unwrap_or_else(|| {
-            let total: f32 = letter.forms.iter().map(|f| f.weight).sum();
-            let mut left = (noise(seed ^ 11) + 1.) / 2. * total;
-            let last = letter.forms.len() - 1;
-            (0..last)
-                .find(|&i| {
-                    left -= letter.forms[i].weight;
-                    left < 0.
-                })
-                .unwrap_or(last)
+            // Each form draws its own lot, so a new form takes only its share of the letters
+            // already written and moves no other.
+            let lot = |form: &Form| {
+                let even = (noise(seed ^ form.salt) + 1.) / 2.;
+                -even.max(1e-9).ln() / form.weight
+            };
+            (0..letter.forms.len())
+                .min_by(|&a, &b| lot(&letter.forms[a]).total_cmp(&lot(&letter.forms[b])))
+                .unwrap_or(0)
         })
     }
     /// The model form of a letter, slanted, in x-heights with `y` up.

@@ -375,6 +375,10 @@ impl Draft {
         let name = words.next().ok_or("the form has no name")?;
         let mut form = Form {
             name: name.into(),
+            // FNV-1a.
+            salt: name.bytes().fold(0x811c_9dc5, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            }),
             weight: 1.,
             exit: self.letter.exit,
             strokes: vec![Stroke::new()],
@@ -530,6 +534,33 @@ mod tests {
                 assert_eq!(face.render('о', context, 1, 40., speed).len(), 1);
                 assert!(face.connection(&chars, 0, context, 1, 40., speed).is_some());
             }
+        }
+    }
+    #[test]
+    fn a_new_form_takes_only_its_own_share() {
+        let form =
+            |name: &str, weight: u32| format!("  form {name}  weight {weight}\n    0,0 1,1\n");
+        let written = |forms: &[(&str, u32)]| -> Vec<String> {
+            let forms: String = forms.iter().map(|&(n, w)| form(n, w)).collect();
+            let face = read(FACE, "", &format!("letter о  width 1\n{forms}")).unwrap();
+            let letter = &face.letters[&'о'];
+            (0..4000u32)
+                .map(|i| {
+                    let seed = i.wrapping_mul(0x85eb_ca6b) ^ 'о' as u32;
+                    let form = face.choose('о', letter, Default::default(), seed);
+                    letter.forms[form].name.clone()
+                })
+                .collect()
+        };
+        let before = written(&[("round", 2), ("open", 1)]);
+        // Its place among the others does not matter either.
+        let after = written(&[("late", 1), ("open", 1), ("round", 2)]);
+        for (old, new) in before.iter().zip(&after) {
+            assert!(new == old || new == "late", "{old} became {new}");
+        }
+        for (name, share) in [("round", 0.5), ("open", 0.25), ("late", 0.25)] {
+            let count = after.iter().filter(|n| *n == name).count() as f32 / 4000.;
+            assert!((count - share).abs() < 0.04, "{name}: {count}");
         }
     }
     #[test]
