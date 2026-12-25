@@ -265,7 +265,14 @@ impl Hand {
             let first = &mut strokes[0];
             let away = unit(direction_at_start(first));
             let mut joined;
-            if let (Entry::Low, Some(hook)) = (self.letter.entry, form.lead.last()) {
+            let climb = &form.strokes[0];
+            if form.smooth && climb[1].sharp && climb[0].at[1] < from[1] && climb[1].at[1] > from[1]
+            {
+                // Already above the climb into the letter: go straight for its peak, or
+                // «os» would dip and rise again.
+                *first = trace(&climb[1..]);
+                joined = sweep(from, join.direction(), first[0], minus(first[0], from));
+            } else if let (Entry::Low, Some(hook)) = (self.letter.entry, form.lead.last()) {
                 // Settle on the line before rising.
                 let mut nodes = vec![*hook];
                 nodes.extend(&form.strokes[0]);
