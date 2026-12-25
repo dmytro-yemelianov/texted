@@ -127,7 +127,7 @@ pub(crate) fn advance(ch: char, context: Context) -> Option<f32> {
     letter(ch, context).map(|l| l.width * X_HEIGHT)
 }
 
-fn noise(mut x: u32) -> f32 {
+pub(crate) fn noise(mut x: u32) -> f32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb352d);
     x ^= x >> 15;
@@ -373,6 +373,23 @@ fn trace(nodes: &[Node], skip: usize) -> Vec<[f32; 3]> {
         }
     }
     out
+}
+
+/// A smooth curve through points `x, y, width`.
+pub(crate) fn curve(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let nodes: Vec<_> = points.iter().map(|p| node(p[0], p[1], p[2])).collect();
+    trace(&nodes, 0)
+}
+/// The model form of a letter, slanted, in x-heights with `y` up.
+pub(crate) fn strokes(ch: char) -> Option<Vec<Vec<[f32; 3]>>> {
+    let lean = |[x, y, w]: [f32; 3]| [x + SLANT * y, y, w];
+    let strokes = &find(ch)?.forms[0].1;
+    Some(
+        strokes
+            .iter()
+            .map(|s| trace(s, 0).into_iter().map(lean).collect())
+            .collect(),
+    )
 }
 
 /// The letter's ink and, apart, the dots and breves written once the word is done.

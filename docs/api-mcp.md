@@ -434,6 +434,9 @@ knockouts; PDF uses the same contours. Pixel samples this outline composition
 onto a bounded grid with binary coverage. Its reserved ink box still keeps the
 initial clear of adjacent text. See `examples/publication/typography.textedpub`.
 
+`initial_art.pattern: "flourished"` draws a pen-written capital inside one unbroken
+looping line, after Lieven Coppenol's plates of 1618. The editor writes it stroke by stroke.
+
 ## Typewriter mode and diary
 
 Appearance JSON adds `typewriter: false` and `writing_columns: 76` (clamped to

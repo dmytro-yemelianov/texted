@@ -327,8 +327,15 @@ pub(crate) fn body_preview_with(family: VectorFontFamily, glyph: &page::Glyph) -
     }
     (scene, bounds)
 }
+/// The letter alone, as the font draws it, filling an initial's tile.
+pub(crate) fn initial_outline(ch: char) -> Vec<Command> {
+    outline(ch, true)
+}
 pub fn initial(ch: char, art: InitialArt) -> Scene {
     let letter = outline(ch, true);
+    if art.pattern == InitialPattern::Flourished {
+        return crate::flourish::scene(ch, art, 0., letter);
+    }
     if art.pattern == InitialPattern::Interlaced {
         return interlace::compose(ch, art, letter);
     }

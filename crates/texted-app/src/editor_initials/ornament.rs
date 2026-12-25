@@ -70,7 +70,8 @@ pub(super) fn scene(ch: char, mut art: InitialArt, height: u32) -> Scene {
     let rich = art.pixels.detail == PixelDetail::Rich && height >= 96;
     let decorated = height >= 96 && art.pixels.detail != PixelDetail::Simple;
     let mut core = crate::publication_vector::initial(ch, art);
-    if !decorated {
+    // A flourish is its own frame.
+    if !decorated || art.pattern == InitialPattern::Flourished {
         return core;
     }
     for p in &mut core.paths {

@@ -18,15 +18,17 @@ pub enum InitialPattern {
     Embroidered,
     Manuscript,
     Interlaced,
+    Flourished,
 }
 impl InitialPattern {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Mixed,
         Self::Botanical,
         Self::Geometric,
         Self::Embroidered,
         Self::Manuscript,
         Self::Interlaced,
+        Self::Flourished,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -36,6 +38,7 @@ impl InitialPattern {
             Self::Embroidered => "Вишитий",
             Self::Manuscript => "Рукописний",
             Self::Interlaced => "Переплетений",
+            Self::Flourished => "Розчерковий",
         }
     }
 }
@@ -104,7 +107,8 @@ impl FrameStyle {
             Self::MatchInitial => match art.pattern {
                 InitialPattern::Botanical
                 | InitialPattern::Manuscript
-                | InitialPattern::Interlaced => Kind::Botanical,
+                | InitialPattern::Interlaced
+                | InitialPattern::Flourished => Kind::Botanical,
                 InitialPattern::Geometric => Kind::Geometric,
                 InitialPattern::Embroidered => Kind::Embroidered,
                 InitialPattern::Mixed => {
