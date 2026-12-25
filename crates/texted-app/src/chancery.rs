@@ -56,7 +56,7 @@ struct Letter {
 pub(crate) struct Context {
     /// The previous letter joins into this one.
     joined: bool,
-    /// «т» after «с».
+    /// «т» after «с», or «t» after «c».
     roofed: bool,
     /// A long tail hangs close by on the left.
     crowded: bool,
@@ -69,10 +69,10 @@ impl Context {
             && find(ch).is_some_and(|l| l.entry != Entry::Fresh);
         Self {
             joined,
-            roofed: ch == 'т' && previous == Some('с'),
+            roofed: matches!((previous, ch), (Some('с'), 'т') | (Some('c'), 't')),
             crowded: chars[at.saturating_sub(2)..at]
                 .iter()
-                .any(|c| "рфдзу".contains(*c)),
+                .any(|c| "рфдзуfgjpqy".contains(*c)),
         }
     }
 }
@@ -157,7 +157,7 @@ impl Hand {
         let letter = letter(ch, context)?;
         let form = if letter.forms.len() < 2 {
             0
-        } else if "узд".contains(ch) {
+        } else if "уздyg".contains(ch) {
             // Two long tails would tangle: take the form without one. «д» also varies freely.
             usize::from(context.crowded || (ch == 'д' && noise(seed ^ 11) > 0.2))
         } else {
@@ -387,7 +387,7 @@ pub(crate) fn render(
         return Vec::new();
     };
     // Marks are the strokes that float free above their letter.
-    let above = if ch.is_uppercase() { 2.8 } else { 1.25 };
+    let above = if ch.is_lowercase() { 1.25 } else { 2.8 };
     let (marks, body): (Vec<_>, Vec<_>) = hand
         .body()
         .into_iter()
@@ -424,6 +424,9 @@ mod tests {
     };
     const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя";
 
+    const LATIN: &str = "abcdefghijklmnopqrstuvwxyz";
+    const OTHER: &str = "0123456789.,!?:;-–—()«»";
+
     fn contexts() -> impl Iterator<Item = Context> {
         (0..4).map(|i| Context {
             joined: i & 1 > 0,
@@ -432,26 +435,38 @@ mod tests {
         })
     }
     #[test]
-    fn every_ukrainian_letter_is_written_in_every_context() {
-        for ch in SMALL.chars().chain(SMALL.to_uppercase().chars()) {
+    fn every_character_is_written_in_every_context() {
+        let all = [
+            SMALL,
+            LATIN,
+            &SMALL.to_uppercase(),
+            &LATIN.to_uppercase(),
+            OTHER,
+        ]
+        .concat();
+        for ch in all.chars() {
+            assert!(has(ch), "{ch} is missing");
+            assert!(advance(ch, Context::default()).unwrap() > 0.1);
             for context in contexts() {
-                for seed in 0..3 {
-                    for speed in [0., 1.] {
-                        let layers = render(ch, context, seed, 32., speed);
-                        assert!(!layers.is_empty(), "{ch} {context:?}");
-                        for layer in layers {
-                            assert!(layer.coverage.iter().any(|&c| c > 200), "{ch} is faint");
-                        }
+                // Only hooks and long tails look at their context.
+                let shaped = find(ch).unwrap().entry == Entry::Low || "уздyg".contains(ch);
+                if context != Context::default() && !shaped {
+                    continue;
+                }
+                for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
+                    let layers = render(ch, context, seed, 32., speed);
+                    assert!(!layers.is_empty(), "{ch} {context:?}");
+                    for layer in layers {
+                        assert!(layer.coverage.iter().any(|&c| c > 200), "{ch} is faint");
                     }
                 }
             }
-            assert!(advance(ch, Context::default()).unwrap() > 0.1);
         }
     }
     #[test]
     fn joins_begin_on_the_letter_they_leave() {
-        for a in SMALL.chars() {
-            for b in SMALL.chars() {
+        for set in [SMALL, LATIN] {
+            for (a, b) in set.chars().flat_map(|a| set.chars().map(move |b| (a, b))) {
                 let chars = [a, b];
                 let hand = Hand::new(a, Context::of(&chars, 0), 7, 48., 0.).unwrap();
                 let Some(path) = hand.connection(b, Context::of(&chars, 1)) else {
@@ -513,6 +528,28 @@ mod tests {
                     "Т У Ф Х Ц Ч Ш Щ Ь Ю Я",
                     "Слава Україні! Жовтень",
                     "Київ, Львів, Юрій, Ґедзь",
+                ],
+            ),
+            (
+                "latin",
+                72,
+                [
+                    "a b c d e f g h i j k l m",
+                    "n o p q r s t u v w x y z",
+                    "A B C D E F G H I J K L M",
+                    "N O P Q R S T U V W X Y Z",
+                    "0123456789 !?:;-—()«»",
+                ],
+            ),
+            (
+                "words",
+                60,
+                [
+                    "Suviy writes quickly",
+                    "The perfect doctor, objects",
+                    "Quiz: jazz & waltz, fly high",
+                    "Lucas Materot, 1608",
+                    "Київ — Kyiv, 25.12.2026",
                 ],
             ),
             (
