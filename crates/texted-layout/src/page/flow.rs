@@ -242,7 +242,8 @@ impl<'a> Stream<'a> {
                     ending,
                 });
             }
-            if width + token.width(em, advance) > available && !tokens.is_empty() {
+            // Spaces hang past the edge, so a word that fits stays on its row.
+            if !token.space && width + token.width(em, advance) > available && !tokens.is_empty() {
                 if let Some((count, at)) = last_space {
                     tokens.truncate(count);
                     self.seek(at);
@@ -261,5 +262,31 @@ impl<'a> Stream<'a> {
             }
             tokens.push(token);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_word_that_fits_keeps_its_row_when_only_its_space_overflows() {
+        let rows = |text: &str, available: f32| {
+            let snapshot = texted_buffer::TextBuffer::from_string(text.into()).create_snapshot();
+            let mut stream = Stream::new(&snapshot, 0, &|| false);
+            let mut rows = Vec::new();
+            loop {
+                let row = stream.row(available, 1.0, &|_| 1.0).unwrap();
+                rows.push(row.tokens.iter().map(|t| t.ch).collect::<String>());
+                if row.ending == Break::End {
+                    return rows;
+                }
+            }
+        };
+        assert_eq!(rows("аб вг де", 5.0), ["аб вг ", "де"]);
+        assert_eq!(rows("аб вг де", 5.5), ["аб вг ", "де"]);
+        assert_eq!(rows("аб вг де", 4.0), ["аб ", "вг ", "де"]);
+        assert_eq!(rows("слово   ще", 5.0), ["слово   ", "ще"]);
+        assert_eq!(rows("слово \nще", 5.0), ["слово ", "ще"]);
+        assert_eq!(rows("довгеслово", 5.0), ["довге", "слово"]);
     }
 }
