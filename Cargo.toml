@@ -5,6 +5,7 @@ members = [
     "crates/texted-layout",
     "crates/texted-io",
     "crates/suviy-hand",
+    "crates/suviy-hand-tool",
     "crates/texted-app",
     "crates/texted-mcp",
 ]

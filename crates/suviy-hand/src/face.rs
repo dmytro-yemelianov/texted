@@ -206,6 +206,13 @@ impl Context {
     }
 }
 
+impl Context {
+    /// Whether the previous letter joins into this one.
+    pub fn joined(&self) -> bool {
+        self.joined
+    }
+}
+
 impl Face {
     /// What `chars[at]` has to know about the characters on its left.
     pub fn context(&self, chars: &[char], at: usize) -> Context {
@@ -244,6 +251,23 @@ impl Face {
     }
     pub fn has(&self, ch: char) -> bool {
         self.letters.contains_key(&ch)
+    }
+    /// Every character of the face, in the order of their codes.
+    pub fn chars(&self) -> Vec<char> {
+        let mut chars: Vec<_> = self.letters.keys().copied().collect();
+        chars.sort_unstable();
+        chars
+    }
+    /// The names of a letter's forms.
+    pub fn forms(&self, ch: char) -> Vec<&str> {
+        let forms = self.letters.get(&ch).map_or(&[][..], |l| &l.forms);
+        forms.iter().map(|f| f.name.as_str()).collect()
+    }
+    /// Whether this is a frame or shading that has to meet its neighbours.
+    pub fn fills_the_cell(&self, ch: char) -> bool {
+        self.letters
+            .get(&ch)
+            .is_some_and(|l| l.entry == Entry::Grid)
     }
     /// Whether capitals can sweep out.
     pub fn flourishes(&self) -> bool {
@@ -316,6 +340,35 @@ impl Face {
                 .collect(),
         )
     }
+    /// The form a writing takes.
+    pub fn form(&self, ch: char, context: Context, seed: u32, style: Style) -> Option<&str> {
+        let letter = self.letter(ch, context)?;
+        let form = match self.by_heights(ch, context, seed, 1., style) {
+            Some(hand) => hand.form,
+            None => self.choose(ch, letter, context, seed),
+        };
+        Some(&letter.forms[form].name)
+    }
+    /// A letter on its own in the form with this number.
+    pub fn render_form(
+        &self,
+        ch: char,
+        form: usize,
+        seed: u32,
+        em: f32,
+        style: Style,
+    ) -> Vec<Writing> {
+        if form >= self.forms(ch).len() {
+            return Vec::new();
+        }
+        let context = Context::default();
+        if let Some(mut hand) = self.by_heights(ch, context, seed, em, style) {
+            hand.form = form;
+            return hand.render(None);
+        }
+        let hand = Hand::new(self, ch, context, seed, em, style.speed);
+        hand.map_or_else(Vec::new, |hand| Hand { form, ..hand }.render(ch))
+    }
     fn by_heights(
         &self,
         ch: char,
@@ -355,25 +408,8 @@ impl Face {
         if let Some(hand) = self.by_heights(ch, context, seed, em, style) {
             return hand.render(context.join);
         }
-        let Some(hand) = Hand::new(self, ch, context, seed, em, style.speed) else {
-            return Vec::new();
-        };
-        let above = if ch.is_lowercase() {
-            self.marks.small
-        } else {
-            self.marks.capital
-        };
-        let (marks, body): (Vec<_>, Vec<_>) = hand
-            .body()
-            .into_iter()
-            .partition(|s| s.iter().all(|n| n.y > above));
-        let ink = |strokes: Vec<Stroke>| strokes.iter().map(|s| trace(s, 0)).collect::<Vec<_>>();
-        let mut layers = Vec::new();
-        layers.extend(hand.paint(ink(body), false, false));
-        if !marks.is_empty() {
-            layers.extend(hand.paint(ink(marks), true, false));
-        }
-        layers
+        let hand = Hand::new(self, ch, context, seed, em, style.speed);
+        hand.map_or_else(Vec::new, |hand| hand.render(ch))
     }
     /// The stroke from `chars[at]` towards whatever follows it. It exists only once
     /// something does. `this` and `next` are the seed and the speed of the two writings: the
@@ -437,6 +473,25 @@ impl<'a> Hand<'a> {
             em,
             speed,
         })
+    }
+    fn render(&self, ch: char) -> Vec<Writing> {
+        let marks = &self.face.marks;
+        let above = if ch.is_lowercase() {
+            marks.small
+        } else {
+            marks.capital
+        };
+        let (marks, body): (Vec<_>, Vec<_>) = self
+            .body()
+            .into_iter()
+            .partition(|s| s.iter().all(|n| n.y > above));
+        let ink = |strokes: Vec<Stroke>| strokes.iter().map(|s| trace(s, 0)).collect::<Vec<_>>();
+        let mut layers = Vec::new();
+        layers.extend(self.paint(ink(body), false, false));
+        if !marks.is_empty() {
+            layers.extend(self.paint(ink(marks), true, false));
+        }
+        layers
     }
     fn width(&self) -> f32 {
         self.letter.width + self.face.bearing(self.context, self.letter)

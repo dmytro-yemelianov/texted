@@ -12,6 +12,23 @@ Suviy does not load faces from disk yet.
     rules.toml      which form a letter takes, and how capitals sweep out
     letters/*.txt   the letters
 
+`rules.toml` may be missing. The files in `letters` may come in any order.
+
+## Checking a face
+
+    cargo run --release -p suviy-hand-tool -- check FOLDER
+    cargo run --release -p suviy-hand-tool -- sheet FOLDER [OUT.png]
+
+`check` names the file and line of the first mistake it cannot read past. In a face that reads
+well it looks for faults, joins that stop short of the next letter and ink cut by the line, and
+fails if there are any. Notes tell what may be meant: missing letters, letters with one form,
+places where the pen lifts.
+
+`sheet` draws every letter in all its forms, the joins and some words. Letters and forms are
+numbered, so a remark can name them. Frames and shading are left out.
+
+## Units
+
 Lengths are in x-heights: the baseline is 0, small letters reach 1, `y` grows upwards.
 Letters stand upright; the slant is added later.
 

@@ -175,7 +175,7 @@ fn choose(letter: &Letter, seed: u32, speed: f32, among: bool) -> usize {
 pub(crate) struct Hand<'a> {
     face: &'a Face,
     letter: &'a Letter,
-    form: usize,
+    pub form: usize,
     seed: u32,
     em: f32,
     style: Style,

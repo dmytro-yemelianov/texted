@@ -1,0 +1,14 @@
+[package]
+name = "suviy-hand-tool"
+description = "Checks a handwriting face and draws its sheet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hand"
+path = "src/main.rs"
+
+[dependencies]
+suviy-hand = { path = "../suviy-hand" }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
