@@ -26,6 +26,28 @@ void suviy_set_dark(SuviyReader *reader, bool dark);
 uint32_t suviy_paper(SuviyReader *reader);
 void suviy_set_active(SuviyReader *reader, bool active);
 float suviy_progress(SuviyReader *reader);
+// Writing. Places in the text count UTF-16 units; boxes are in pixels.
+// Edits are done when these functions return.
+typedef struct { float x, y, width, height; } SuviyBox;
+typedef struct { uintptr_t start, end; } SuviyRange;
+uintptr_t suviy_length(SuviyReader *reader);
+char *suviy_text(SuviyReader *reader, uintptr_t start, uintptr_t end);  // free it with suviy_free
+SuviyRange suviy_selected(SuviyReader *reader);
+bool suviy_select(SuviyReader *reader, uintptr_t start, uintptr_t end);
+bool suviy_write(SuviyReader *reader, const char *letters);
+bool suviy_erase(SuviyReader *reader);
+bool suviy_replace(SuviyReader *reader, uintptr_t start, uintptr_t end, const char *letters);
+bool suviy_can_undo(SuviyReader *reader);
+bool suviy_can_redo(SuviyReader *reader);
+bool suviy_undo(SuviyReader *reader);
+bool suviy_redo(SuviyReader *reader);
+// A caret outside the page has a box above or below it.
+SuviyBox suviy_caret(SuviyReader *reader, uintptr_t at);
+uintptr_t suviy_boxes(SuviyReader *reader, uintptr_t start, uintptr_t end, SuviyBox *boxes, uintptr_t room);
+uintptr_t suviy_nearest(SuviyReader *reader, float x, float y);
+void suviy_cover(SuviyReader *reader, float pixels);
+bool suviy_reveal(SuviyReader *reader);
+
 // A message to show, or null; free it with suviy_free.
 char *suviy_take_error(SuviyReader *reader);
 void suviy_free(char *text);

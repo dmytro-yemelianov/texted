@@ -144,6 +144,20 @@ impl BufferClient {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+    /// Waits until everything up to `through` is done; false when it takes longer.
+    pub fn wait(&self, through: u64, limit: std::time::Duration) -> bool {
+        let published = self
+            .shared
+            .published
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let (published, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(published, limit, |p| p.completed_through < through)
+            .unwrap_or_else(|p| p.into_inner());
+        published.completed_through >= through
+    }
     pub fn barrier(&self) -> u64 {
         self.shared
             .admission

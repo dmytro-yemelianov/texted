@@ -17,6 +17,8 @@ pub(crate) struct Frame {
     pub cur_line: usize,
     pub cur_col: usize,
     pub layout_time: Duration,
+    /// The text these rows show.
+    pub revision: u64,
 }
 pub(crate) struct Viewport {
     pub top_line: usize,
@@ -42,6 +44,8 @@ pub(crate) struct Viewport {
     pub reading: bool,
     /// The character that must stay in the top row while rows are laid out anew.
     anchor: Option<(usize, usize)>,
+    /// The page's last pixels that something of the shell covers.
+    pub covered: f32,
 }
 /// Rows drawn below the page, so a page moved up by part of a row has no gap.
 const READING_MARGIN: f32 = 2.0;
@@ -67,6 +71,7 @@ impl Viewport {
             top_padding_rows: 0,
             reading: false,
             anchor: None,
+            covered: 0.0,
         }
     }
     /// How far the page is moved up from its top row, in pixels.
@@ -83,6 +88,16 @@ impl Viewport {
             .as_ref()
             .and_then(|frame| frame.layout.visible_lines.first())
             .map(|row| (row.line_index, row.start_col));
+    }
+    /// Brings the row of this character to the top.
+    pub fn go_to(&mut self, line: usize, col: usize) {
+        self.vertical_remainder = 0.0;
+        self.anchor = Some((line, col));
+    }
+    /// Whether rows laid out this way are the ones the page now shows.
+    pub fn stands_at(&self, config: &ViewportConfig) -> bool {
+        self.anchor.is_none()
+            && (config.top_line, config.top_wrap_row) == (self.top_line, self.top_wrap_row)
     }
     /// How much of the document lies above the page, from 0 to 1.
     pub fn progress(&self, snapshot: &BufferSnapshot) -> f32 {
@@ -107,7 +122,8 @@ impl Viewport {
             self.vertical_remainder = 0.0;
         }
         // The last line comes to rest at the bottom, never above it.
-        let page = f64::from(frame.config.height_px) / line - f64::from(READING_MARGIN);
+        let page =
+            f64::from(frame.config.height_px - self.covered) / line - f64::from(READING_MARGIN);
         let mut end = config;
         end.top_line = snapshot.total_lines - 1;
         end.top_wrap_row = end
@@ -417,6 +433,7 @@ impl Viewport {
             cur_line,
             cur_col,
             layout_time: now.elapsed(),
+            revision: snap.revision,
         }
     }
 }

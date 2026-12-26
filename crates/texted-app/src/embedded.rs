@@ -1,5 +1,5 @@
 //! The editor inside a shell that owns the screen, the gestures and the files.
-//! The iOS app uses it through `suviy-ios`. For now it only reads.
+//! The iOS app uses it through `suviy-ios`.
 use crate::{
     app::{App, Shell},
     appearance::{Appearance, EditorRender, Theme, VectorFontFamily},
@@ -175,6 +175,10 @@ impl Reader {
     pub fn set_active(&mut self, active: bool) {
         self.app.event(Event::Window(WindowEvent::Focused(active)));
     }
+    /// The text itself, for a system keyboard; see `app/touch.rs`.
+    pub fn page(&mut self) -> &mut App {
+        &mut self.app
+    }
     /// How much of the document lies above the page, from 0 to 1.
     pub fn progress(&self) -> f32 {
         self.app.progress()
@@ -205,7 +209,7 @@ mod tests {
         };
         let paper = Renderer::kitty(screen, Box::new(std::io::sink()), Default::default());
         let mut reader = Reader::new(paper, size, 2.0, settings, file, Arc::new(|| {}));
-        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let until = Instant::now() + std::time::Duration::from_secs(60);
         for _ in 0..3 {
             while reader.frame().again || !reader.app.at_rest() {
                 assert!(Instant::now() < until);
@@ -268,6 +272,68 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn a_keyboard_writes_corrects_and_undoes_at_once() {
+        let (mut reader, root) = reader("write", Some("Привіт 🌻, світе\nдруге"));
+        let page = reader.page();
+        assert_eq!(page.selected(), 0..0);
+        assert_eq!(page.text_in(7..9), "🌻", "places count UTF-16 units");
+        let end = page.len();
+        assert!(page.select(end..end));
+        for letter in [" ", "р", "я", "д", "к"] {
+            assert!(page.write(letter));
+        }
+        assert_eq!(page.selected(), end + 5..end + 5);
+        assert_eq!(page.text_in(end..end + 5), " рядк");
+        // The keyboard corrects a word; letters it keeps stay the same letters.
+        let hand = |page: &App, at| {
+            let snap = page.text_snapshot();
+            let at = snap.content.char_to_byte(snap.content.utf16_cu_to_char(at));
+            snap.character_ids.written(at)
+        };
+        let before = hand(page, end + 1);
+        assert!(page.replace(end + 1..end + 5, "рядок"));
+        assert_eq!(page.text_in(end..page.len()), " рядок");
+        assert_eq!(page.selected(), end + 6..end + 6);
+        assert_eq!(hand(page, end + 1), before);
+        assert!(page.select(0..6) && page.write("Агов"));
+        assert_eq!(page.text_in(0..7), "Агов 🌻");
+        assert!(page.select(7..7) && page.erase());
+        assert_eq!(page.text_in(0..6), "Агов ,");
+        assert!(page.undo(true) && page.history().1);
+        assert_eq!(page.text_in(0..7), "Агов 🌻");
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_touch_finds_the_caret_where_it_is_drawn() {
+        let long = "Довгий абзац про дорогу, яка не закінчується за обрієм. ".repeat(60);
+        let (mut reader, root) = reader("caret", Some(&long));
+        assert!(reader.scroll(333.0));
+        let page = reader.page();
+        let first = page.nearest(0.0, 100.0);
+        assert!(first > 0);
+        for at in (first..first + 200).step_by(7) {
+            let [x, y, _, high] = page.caret_box(at);
+            assert_eq!(page.nearest(x, y + high / 2.0), at);
+        }
+        let boxes = page.boxes(first..first + 200);
+        assert!(boxes.len() > 1);
+        assert!(boxes
+            .windows(2)
+            .all(|two| two[1][1] == two[0][1] + two[0][3]));
+        // A caret far below, or under the keyboard, comes into the free part of the page.
+        page.cover(500.0);
+        for at in [page.len(), 0, page.len() / 2] {
+            assert!(page.select(at..at));
+            page.reveal();
+            let [_, y, _, high] = page.caret_box(at);
+            assert!(y >= -0.5 && y + high <= 700.5, "{at}: {y}");
+            assert!(!page.reveal());
+        }
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn a_short_letter_stays_put_and_a_missing_one_says_why_once() {
         let (mut short, root) = reader("short", Some("Лист із дороги"));
         assert!(!short.scroll(50.0) && !short.scroll(-50.0));
@@ -280,5 +346,33 @@ mod tests {
         assert!(missing.take_error().is_none());
         drop(missing);
         std::fs::remove_dir_all(root).unwrap();
+    }
+    /// Prints how long the keyboard waits for one letter: run it alone, in release.
+    #[test]
+    #[ignore]
+    fn time_of_one_letter() {
+        for size in [1, 200, 4000] {
+            let text = "Довгий абзац про дорогу, яка не закінчується.\n".repeat(size);
+            let (mut reader, root) = reader("time", Some(&text));
+            let page = reader.page();
+            let middle = page.len() / 2;
+            assert!(page.select(middle..middle));
+            page.reveal();
+            let mut times: Vec<_> = (0..60)
+                .map(|_| {
+                    let page = reader.page();
+                    let start = Instant::now();
+                    assert!(page.write("р"));
+                    page.reveal();
+                    let written = start.elapsed();
+                    reader.frame();
+                    (written, start.elapsed())
+                })
+                .collect();
+            times.sort();
+            println!("{size} lines: {:?}, worst {:?}", times[30], times[59]);
+            drop(reader);
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 }

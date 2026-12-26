@@ -1,4 +1,5 @@
 //! Native shell: routes events to controllers and paints immutable published state.
+mod touch;
 use crate::{
     appearance_ui::AppearanceUi,
     context_menu::{self, ContextRequest, ContextStep},
@@ -40,7 +41,7 @@ pub(crate) struct Shell {
     pub wake: crate::Wake,
     pub preferences: Option<std::path::PathBuf>,
 }
-pub(crate) struct App {
+pub struct App {
     session: crate::session::Session,
     wake: crate::Wake,
     dialogs: crate::dialog_ui::DialogUi,
@@ -118,7 +119,7 @@ pub(crate) struct App {
     window: Arc<Host>,
 }
 impl App {
-    pub fn new(
+    pub(crate) fn new(
         window: Arc<Host>,
         renderer: gpu::Renderer,
         initial: Vec<std::path::PathBuf>,
@@ -1043,7 +1044,7 @@ impl App {
             )
     }
     /// Returns true once the last tab has closed and the app should end.
-    pub fn event(&mut self, event: Event) -> bool {
+    pub(crate) fn event(&mut self, event: Event) -> bool {
         match event {
             Event::App(AppEvent::Menu(command)) => self.menu_command(command),
             Event::App(AppEvent::Document(action)) => self.file_action(action),
@@ -2888,6 +2889,7 @@ impl App {
             .state
             .set_view(&p.snapshot, &frame.layout);
         let visuals = self.appearance.settings.visuals();
+        let unmarked = Default::default();
         let emissions = self.spark_feedback.take(self.session.id, &p);
         let pen_selected = visuals.lace.styles.caret_sparks
             && visuals
@@ -3082,7 +3084,12 @@ impl App {
                 snap: &p.snapshot,
                 layout: &frame.layout,
                 config: &frame.config,
-                selection: &p.selection,
+                // The system marks the selection of a page it handles.
+                selection: if self.reading {
+                    &unmarked
+                } else {
+                    &p.selection
+                },
                 search_state: &self.session.search.state,
                 width: width as usize,
                 height: height as usize,

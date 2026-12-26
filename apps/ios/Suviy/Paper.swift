@@ -15,7 +15,7 @@ final class Paper: UIView {
 
     var failed: (String) -> Void = { _ in }
     var coloured: (UIColor) -> Void = { _ in }
-    private var reader: OpaquePointer?
+    private(set) var reader: OpaquePointer?
     private var file: URL?
     private var id: UInt64 = 0
     private var link: CADisplayLink?
@@ -25,6 +25,16 @@ final class Paper: UIView {
     private var speed = 0.0
     private var lastFrame = 0.0
     private var pinchStart: UInt16 = 100
+    /// Whether the text can be changed. Set before the text opens.
+    var writes = false
+    weak var inputDelegate: UITextInputDelegate?
+    var marked: Range<Int>?
+    lazy var tokenizer: UITextInputTokenizer = Words(paper: self)
+    lazy var history = History(paper: self)
+    var markedTextStyle: [NSAttributedString.Key: Any]?
+    var autocapitalizationType: UITextAutocapitalizationType = .sentences
+    var autocorrectionType: UITextAutocorrectionType = .default
+    var spellCheckingType: UITextSpellCheckingType = .default
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -89,9 +99,10 @@ final class Paper: UIView {
         self.file = nil
         if reader == nil { failed(message(error) ?? "") }
         follow()
+        if reader != nil, writes { beginWriting() }
     }
 
-    private func message(_ text: UnsafeMutablePointer<CChar>?) -> String? {
+    func message(_ text: UnsafeMutablePointer<CChar>?) -> String? {
         guard let text else { return nil }
         defer { suviy_free(text) }
         return String(cString: text)
@@ -108,7 +119,7 @@ final class Paper: UIView {
 
     // MARK: Frames. The screen's clock runs only while something changes.
 
-    fileprivate func start() {
+    func start() {
         guard reader != nil, active, link == nil else { return }
         alarm?.invalidate()
         lastFrame = 0
@@ -122,7 +133,12 @@ final class Paper: UIView {
         glide(link.targetTimestamp)
         let next = suviy_frame(reader)
         if let error = message(suviy_take_error(reader)) { failed(error) }
-        accessibilityValue = "\(Int((suviy_progress(reader) * 100).rounded())) %, \(suviy_zoom(reader)) %"
+        if writes {
+            followCaret()
+            // Long texts would make every frame slow; assistive tools read them through the text input.
+            accessibilityValue = suviy_length(reader) < 5000 ? message(suviy_text(reader, 0, suviy_length(reader))) : nil
+        }
+        if !writes { accessibilityValue = "\(Int((suviy_progress(reader) * 100).rounded())) %, \(suviy_zoom(reader)) %" }
         if next.again || speed != 0 || next.after < 0.05 { return }
         link.invalidate()
         self.link = nil

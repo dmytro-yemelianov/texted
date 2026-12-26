@@ -65,11 +65,16 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal
           rustup target add --toolchain 1.88.0 aarch64-apple-ios-sim
           brew install xcodegen
-      - name: Scroll, pinch and turn a text in the simulator
+      - name: Read and write a text in the simulator
         working-directory: apps/ios
         run: |
           xcodegen
           device=$(xcrun simctl list devices available | grep -m1 'iPad Pro 11' | grep -oE '[0-9A-F-]{36}')
+          # The keyboard on the screen, in Ukrainian only.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl spawn "$device" defaults write .GlobalPreferences AppleKeyboards -array "uk_UA@sw=Ukrainian;hw=Automatic"
+          xcrun simctl shutdown "$device"
           xcodebuild -project Suviy.xcodeproj -scheme Suviy -destination "id=$device" \
             -derivedDataPath build -resultBundlePath build/tests.xcresult test
       - name: Keep the test pictures
