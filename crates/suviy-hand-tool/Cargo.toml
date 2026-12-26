@@ -11,4 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 suviy-hand = { path = "../suviy-hand" }
+suviy-live = { path = "../suviy-live" }
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }

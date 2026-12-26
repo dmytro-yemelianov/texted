@@ -1,0 +1,297 @@
+use super::*;
+
+fn live(text: &str, change: impl FnOnce(&mut Options)) -> Live {
+    let mut options = Options::default();
+    change(&mut options);
+    let mut live = Live::new(options).unwrap();
+    live.write(text);
+    live
+}
+const LETTER: &str =
+    "Мамо, пишу тобі з моря.\nТут тепло, і вночі чути хвилі: шумлять, як ліс удома. \
+                      Приїзди в червні, поїдемо на маяк!";
+
+#[test]
+fn letters_keep_their_ink_while_others_change() {
+    let ink = |live: &mut Live, letter: char| {
+        let at = live.text().chars().position(|c| c == letter).unwrap();
+        let page = live.page();
+        let first = page.strokes.iter().find(|s| s.letter == at).unwrap();
+        let [x, y, _] = first.points[0];
+        let shape = first.points.iter().map(|p| [p[0] - x, p[1] - y, p[2]]);
+        shape.collect::<Vec<_>>()
+    };
+    let mut live = live("тут море", |o| o.life = 0.);
+    let before = (ink(&mut live, 'м'), live.path(f64::INFINITY));
+    live.replace(0..3, "там синє");
+    let near = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a[0] - b[0]).abs() < 1e-3)
+    };
+    live.replace(0..3, "ось");
+    assert!(near(&before.0, &ink(&mut live, 'м')));
+    // The whole value of an input field changes only what differs.
+    live.set_text("тут море");
+    assert!(near(&before.0, &ink(&mut live, 'м')));
+    assert_eq!(live.text(), "тут море");
+    // The same text and seed give the same page; another seed another.
+    let again =
+        |seed| self::live("тут море", |o| (o.life, o.seed) = (0., seed)).path(f64::INFINITY);
+    assert_eq!(before.1, again(1));
+    assert_ne!(before.1, again(2));
+}
+#[test]
+fn a_text_stays_in_its_field() {
+    let mut field = live(LETTER, |o| {
+        (o.size, o.line, o.width, o.height) = (7., Some(8.), Some(90.), Some(24.));
+    });
+    let page = field.page().clone();
+    assert_eq!(page.rows.len(), 3);
+    for (row, i) in page.rows.iter().zip(0..) {
+        assert!(row.width <= 90.);
+        let gap = row.baseline - page.rows[0].baseline;
+        assert!((gap - 8. * i as f32).abs() < 1e-3);
+    }
+    let rest = page.rest.unwrap();
+    assert!(page.strokes.iter().all(|s| s.letter < rest));
+    // Every character is in a row, except the gaps where lines wrap.
+    let text: Vec<char> = LETTER.chars().collect();
+    let gaps = |from: usize, to: usize| text[from..to].iter().all(|c| c.is_whitespace());
+    assert!(page.rows.windows(2).all(|r| gaps(r[0].to, r[1].from)));
+    assert!(gaps(page.rows[2].to, rest));
+    // Smaller letters make it fit.
+    field
+        .set(Options {
+            fit: true,
+            ..field.options().clone()
+        })
+        .unwrap();
+    assert_eq!(field.page().rest, None);
+    assert!(field.page().size < 7. && field.page().size >= 4.2);
+    // A word wider than the field breaks rather than leaves it.
+    let mut narrow = live("Нововолинськ", |o| {
+        (o.size, o.width) = (10., Some(20.))
+    });
+    assert!(narrow.page().rows.len() > 1);
+    assert!(narrow.page().rows.iter().all(|r| r.width <= 20.));
+    let mut end = live("дім", |o| (o.width, o.align) = (Some(200.), Align::End));
+    let row = &end.page().rows[0];
+    assert!((row.x + row.width - 200.).abs() < 1e-3);
+}
+#[test]
+fn each_box_of_a_form_gets_one_letter() {
+    let mut boxes = live("ЄМЕЦЬ 27", |o| (o.size, o.cell) = (6., Some(5.)));
+    let page = boxes.page();
+    assert!(page.strokes.iter().all(|s| s.part != Part::Join));
+    for stroke in &page.strokes {
+        let left = 5. * stroke.letter as f32;
+        let (low, high) = stroke
+            .points
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+        let middle = (low + high) / 2.;
+        assert!(middle > left && middle < left + 5., "{stroke:?}");
+    }
+}
+#[test]
+fn the_pen_writes_a_word_and_then_its_dots() {
+    let mut live = live("білі діти", |_| {});
+    let page = live.page();
+    let mut end = 0.;
+    for stroke in &page.strokes {
+        assert!(stroke.start >= end - 1e-9);
+        end = stroke.start + stroke.seconds;
+    }
+    let first_dot = page.strokes.iter().position(|s| s.part == Part::Mark);
+    let last_body = |word: Range<usize>| {
+        page.strokes
+            .iter()
+            .rposition(|s| s.part == Part::Body && word.contains(&s.letter))
+    };
+    assert!(first_dot > last_body(0..4) && first_dot < last_body(5..9));
+    let seconds = page.seconds;
+    assert_eq!(live.path(0.), "");
+    let half = live.path(seconds / 2.).len();
+    let whole = live.path(f64::INFINITY);
+    assert!(half > 0 && half < whole.len());
+    assert_eq!(live.path(seconds), whole);
+}
+#[test]
+fn typing_moves_the_pen_only_over_new_letters() {
+    let mut live = live("ма", |o| o.life = 0.);
+    assert_eq!(live.frame(10.), (String::new(), true));
+    let whole = live.path(f64::INFINITY);
+    assert_eq!(live.frame(20.), (whole.clone(), false));
+    live.write("к");
+    let (path, moving) = live.frame(20.);
+    assert!(moving);
+    assert_eq!(
+        path, whole,
+        "old letters stay and the new one has not begun"
+    );
+    assert!(!live.frame(21.).1);
+    // A fast typist is never far ahead.
+    for (letter, i) in "швидко друкую довгий рядок".chars().zip(0..) {
+        live.write(&letter.to_string());
+        live.frame(30. + 0.05 * f64::from(i));
+    }
+    assert!(!live.frame(32.5).1);
+}
+#[test]
+fn what_no_hand_has_is_named_and_the_rest_is_borrowed() {
+    let mut odd = live("дім 漢 й\u{301}", |o| o.hand = "chancery".into());
+    assert!(odd.page().missing.contains('漢'));
+    let mut split = live("и\u{306}", |_| {});
+    assert_eq!(split.text(), "й");
+    assert_eq!(split.page().missing, "");
+    for wrong in [
+        "{\"size\": 0}",
+        "{\"size\": 1e9}",
+        "{\"life\": 2}",
+        "{\"hand\": \"own\"}",
+        "{\"color\": \"red\\\"/>\"}",
+        "{\"colour\": \"#000000\"}",
+    ] {
+        let options = serde_json::from_str::<Options>(wrong).map_err(|e| e.to_string());
+        assert!(options.and_then(Live::new).is_err(), "{wrong}");
+    }
+    let mut empty = live("", |o| o.width = Some(10.));
+    assert_eq!(
+        (empty.path(1.), empty.page().rows.len()),
+        (String::new(), 1)
+    );
+}
+/// Fills the outlines and draws the same strokes with a round pen: the ink must agree.
+#[test]
+fn outlines_hold_exactly_the_ink_of_the_pen() {
+    use tiny_skia::*;
+    const SCALE: f32 = 4.;
+    for hand in HANDS {
+        let mut live = live(
+            "Щедрі жнива, буйний вітер & 1890 рік; quick Fox?",
+            |o| {
+                (o.hand, o.width) = (hand.into(), Some(300.));
+            },
+        );
+        let page = live.page().clone();
+        let size = [page.width + 60., page.height + 60.].map(|v| (v * SCALE) as u32);
+        let place = Transform::from_translate(30., 30.).post_scale(SCALE, SCALE);
+        let paint = Paint::default();
+        let mut filled = Pixmap::new(size[0], size[1]).unwrap();
+        let mut path = PathBuilder::new();
+        for shape in page.shapes(|_| 1.) {
+            match shape {
+                Shape::Ribbon(points) => {
+                    path.move_to(points[0][0], points[0][1]);
+                    points[1..].iter().for_each(|p| path.line_to(p[0], p[1]));
+                    path.close();
+                }
+                Shape::Dot([x, y], r) => {
+                    // Against the clock, as in the SVG path.
+                    let turn = |i: i32| -(i as f32) / 24. * std::f32::consts::TAU;
+                    path.move_to(x + r, y);
+                    (1..24)
+                        .for_each(|i| path.line_to(x + r * turn(i).cos(), y + r * turn(i).sin()));
+                    path.close();
+                }
+            }
+        }
+        filled.fill_path(
+            &path.finish().unwrap(),
+            &paint,
+            FillRule::Winding,
+            place,
+            None,
+        );
+        // How deep in the ink each pixel's middle lies, in pixels.
+        let mut deep = vec![f32::MIN; (size[0] * size[1]) as usize];
+        let pixel = |p: [f32; 3]| {
+            [
+                (p[0] + 30.) * SCALE,
+                (p[1] + 30.) * SCALE,
+                p[2] / 2. * SCALE,
+            ]
+        };
+        for pair in page.strokes.iter().flat_map(|s| s.points.windows(2)) {
+            let (a, b) = (pixel(pair[0]), pixel(pair[1]));
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let reach = a[2].max(b[2]) + 2.;
+            let span = |i: usize| (a[i].min(b[i]) - reach) as u32..(a[i].max(b[i]) + reach) as u32;
+            for (x, y) in span(1).flat_map(|y| span(0).map(move |x| (x, y))) {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let t = ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy).max(1e-9);
+                let t = t.clamp(0., 1.);
+                let far = (px - a[0] - dx * t).hypot(py - a[1] - dy * t);
+                let own = &mut deep[(y * size[0] + x) as usize];
+                *own = own.max(a[2] + (b[2] - a[2]) * t - far);
+            }
+        }
+        let ink = filled.pixels().iter().map(|p| p.alpha());
+        let wrong = ink
+            .zip(&deep)
+            .filter(|(ink, deep)| (*ink < 128 && **deep > 0.6) || (*ink > 128 && **deep < -0.6));
+        let all = deep.iter().filter(|d| **d > 0.).count();
+        let wrong = wrong.count();
+        assert!(all > 5_000 && wrong == 0, "{hand}: {wrong} of {all}");
+    }
+}
+#[test]
+fn a_program_in_c_can_write() {
+    use crate::abi::*;
+    use std::ffi::{c_char, CStr, CString};
+    unsafe fn text(at: *mut c_char) -> Option<String> {
+        let text = (!at.is_null()).then(|| unsafe { CStr::from_ptr(at) }.to_str().unwrap().into());
+        unsafe { live_drop(at) };
+        text
+    }
+    let c = |text: &str| CString::new(text).unwrap();
+    unsafe {
+        let live = live_new();
+        assert_eq!(text(live_set(live, c("{\"size\": 8}").as_ptr())), None);
+        assert!(text(live_set(live, c("{").as_ptr())).is_some());
+        assert_eq!(text(live_set_text(live, c("Лист").as_ptr())), None);
+        assert_eq!(text(live_replace(live, 1, 2, c("і").as_ptr())), None);
+        assert_eq!(text(live_text(live)).unwrap(), "Ліст");
+        assert!(text(live_page(live)).unwrap().contains("\"strokes\":[{"));
+        assert!(text(live_svg(live)).unwrap().starts_with("<svg "));
+        let mut moving = false;
+        assert_eq!(text(live_frame(live, 0., &mut moving)).unwrap(), "");
+        assert!(moving);
+        assert!(text(live_set_face(
+            live,
+            c("{\"face\": \"\", \"letters\": []}").as_ptr()
+        ))
+        .is_some());
+        live_free(live);
+    }
+}
+#[test]
+fn a_face_of_ones_own() {
+    let read = |file: &str| {
+        std::fs::read_to_string(format!("../suviy-hand/hands/bastarda/{file}")).unwrap()
+    };
+    let (face, rules) = (read("face.toml"), read("rules.toml"));
+    let files = [
+        "ukrainian",
+        "ukrainian-capitals",
+        "latin",
+        "latin-capitals",
+        "signs",
+    ];
+    let letters = files.map(|file| read(&format!("letters/{file}.txt")));
+    let letters: Vec<_> = letters
+        .iter()
+        .map(|text| ("letters", text.as_str()))
+        .collect();
+    let mut live = live("дім", |_| {});
+    live.set_face(
+        Face::read(&Source {
+            face: ("face.toml", &face),
+            rules: ("rules.toml", &rules),
+            letters: &letters,
+        })
+        .unwrap(),
+    );
+    let own = live.path(f64::INFINITY);
+    let mut built_in = self::live("дім", |o| o.hand = "bastarda".into());
+    assert_eq!(own, built_in.path(f64::INFINITY));
+}

@@ -40,6 +40,12 @@ jobs:
           cargo check --locked -p suviy-ios --target aarch64-apple-ios
       - name: Rust regression tests
         run: cargo test --locked --workspace
+      - name: The handwriting engine writes in a browser
+        if: matrix.runner == 'macos-15'
+        run: |
+          rustup target add --toolchain 1.88.0 wasm32-unknown-unknown
+          crates/suviy-live/build-web.sh
+          node crates/suviy-live/web/test.mjs
       - name: Font asset and packaging regression tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Build and smoke-test native executable

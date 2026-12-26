@@ -1,4 +1,4 @@
-//! `hand check`, `hand proof`, `hand sheet` and `hand trace`: what the author of a face needs besides a text editor.
+//! What the author of a face needs besides a text editor, and `hand write` for everybody else.
 mod sheet;
 mod trace;
 use std::{path::Path, process::ExitCode};
@@ -6,12 +6,14 @@ use suviy_hand::{
     proof::{Pair, Trouble},
     Face,
 };
+use suviy_live::{Live, Options};
 
 const USAGE: &str = "\
 hand check FOLDER            find mistakes in a face
 hand proof FOLDER [OUT.png]  find letters that sit badly next to others, and draw them
 hand sheet FOLDER [OUT.png]  draw its letters, joins and words
-hand trace INDEX [OUT.txt]    read letters off scanned pages";
+hand trace INDEX [OUT.txt]    read letters off scanned pages
+hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -25,6 +27,8 @@ fn main() -> ExitCode {
         ["sheet", _, _] => sheet(Path::new(&args[1]), Some(Path::new(&args[2]))),
         ["trace", _] => trace(Path::new(&args[1]), None),
         ["trace", _, _] => trace(Path::new(&args[1]), Some(Path::new(&args[2]))),
+        ["write", _, text] => write(&args[1], text, None),
+        ["write", _, text, _] => write(&args[1], text, Some(Path::new(&args[3]))),
         ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
             Ok(true)
@@ -39,6 +43,31 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+fn write(hand: &std::ffi::OsStr, text: &str, out: Option<&Path>) -> Result<bool, String> {
+    let mut live = Live::default();
+    match hand
+        .to_str()
+        .filter(|name| suviy_live::HANDS.contains(name))
+    {
+        Some(name) => live.set(Options {
+            hand: name.into(),
+            ..Options::default()
+        })?,
+        None => live.set_face(Face::open(Path::new(hand)).map_err(|e| e.to_string())?),
+    }
+    live.write(text);
+    let missing = &live.page().missing;
+    if !missing.is_empty() {
+        eprintln!("no hand has: {missing}");
+    }
+    let out = out.unwrap_or(Path::new("written.svg"));
+    if out.extension().is_none_or(|e| e != "svg") {
+        return Err(format!("{}: a writing is a .svg", out.display()));
+    }
+    std::fs::write(out, live.svg()).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{}", out.display());
+    Ok(true)
 }
 /// Whether the face has no faults.
 fn check(folder: &Path) -> Result<bool, String> {
