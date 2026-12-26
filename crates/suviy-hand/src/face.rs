@@ -907,14 +907,34 @@ mod tests {
         }
     }
     #[test]
-    fn a_round_letter_lifts_the_pen_before_a_hook() {
-        for (word, joined) in [("ол", false), ("вя", false), ("ел", true), ("он", true)] {
+    fn a_round_letter_runs_down_into_a_hook_beside_it() {
+        let sag = face().joins.sag.unwrap();
+        for (word, room) in [("ол", sag), ("вя", sag), ("ел", 0.), ("он", 0.)] {
             let chars: Vec<char> = word.chars().collect();
-            assert_eq!(face().context(&chars, 1).joined, joined, "{word}");
+            let context = face().context(&chars, 1);
+            assert!(context.joined, "{word}");
             let hand = Hand::new(face(), chars[0], face().context(&chars, 0), 5, 48., 0.).unwrap();
-            let next = Hand::new(face(), chars[1], face().context(&chars, 1), 6, 48., 0.);
-            let end = *hand.connection(next.as_ref()).unwrap().last().unwrap();
-            assert!(joined || end[1] > 0.7, "{word} runs down to {}", end[1]);
+            let next = Hand::new(face(), chars[1], context, 6, 48., 0.).unwrap();
+            let bearing = face().bearing(context, next.letter);
+            assert!(
+                (bearing - room).abs() < 1e-6,
+                "{word} stands {bearing} away"
+            );
+            let end = *hand.connection(Some(&next)).unwrap().last().unwrap();
+            if room > 0. {
+                assert!(end[1] < 0.4, "{word} stops at {}", end[1]);
+            }
+        }
+    }
+    #[test]
+    fn every_small_letter_joins_the_next_and_varies() {
+        for ch in [SMALL, LATIN].concat().chars() {
+            let forms = &face().letters.get(&ch).unwrap().forms;
+            assert!(forms.len() > 1, "{ch} has one form");
+            assert!(
+                forms.iter().any(|f| f.exit != Exit::Lift),
+                "{ch} never joins"
+            );
         }
     }
     #[test]

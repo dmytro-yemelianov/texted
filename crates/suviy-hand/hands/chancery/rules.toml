@@ -1,7 +1,7 @@
 [class]
 tails = "рфдзуfgjpqy"
 
-# Two long tails would tangle: a letter beside one takes its form without a tail.
+# Two long tails would tangle: a letter beside one takes a shorter one.
 [[choose]]
 letters = "узрyp"
 near = "@tails"
@@ -10,15 +10,11 @@ form = "short"
 [[choose]]
 letters = "дg"
 near = "@tails"
-form = "up"
+form = "short"
 
 [[choose]]
 letters = "узy"
 form = "long"
-
-[[choose]]
-letters = "g"
-form = "down"
 
 # How a capital that begins a word sweeps out, for each level a reader may choose.
 # `below` applies on its own, `paired` when the same letter also sweeps over the top, and
