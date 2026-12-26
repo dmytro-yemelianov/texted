@@ -6,6 +6,10 @@ use crate::{
     terminal_input::{Message, Reader},
     terminal_probe::{self, Mode},
 };
+use crate::{
+    events::ElementState,
+    keys::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey},
+};
 use crossterm::{
     cursor,
     event::{
@@ -25,10 +29,6 @@ use std::{
         Arc,
     },
     time::{Duration, Instant},
-};
-use winit::{
-    event::ElementState,
-    keyboard::{Key, KeyCode, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey},
 };
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -147,7 +147,7 @@ fn key(event: KeyEvent) -> (Key, PhysicalKey, Option<String>) {
     if let Some(named) = named {
         return (
             Key::Named(named),
-            PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            crate::keys::PhysicalKey::Unidentified,
             None,
         );
     }
@@ -198,15 +198,15 @@ fn key(event: KeyEvent) -> (Key, PhysicalKey, Option<String>) {
             _ => None,
         };
         return (
-            Key::Character(c.to_string().into()),
+            Key::Character(c.to_string()),
             code.map(PhysicalKey::Code)
-                .unwrap_or(PhysicalKey::Unidentified(NativeKeyCode::Unidentified)),
+                .unwrap_or(crate::keys::PhysicalKey::Unidentified),
             Some(c.to_string()),
         );
     }
     (
-        Key::Unidentified(winit::keyboard::NativeKey::Unidentified),
-        PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+        Key::Unidentified,
+        crate::keys::PhysicalKey::Unidentified,
         None,
     )
 }
@@ -596,7 +596,7 @@ mod tests {
     fn press(app: &mut App, key: NamedKey) {
         let logical = Key::Named(key);
         app.key(&KeyInput {
-            physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            physical: crate::keys::PhysicalKey::Unidentified,
             logical: &logical,
             text: None,
             modifiers: ModifiersState::empty(),
@@ -811,7 +811,7 @@ mod tests {
         for key in [NamedKey::F9, NamedKey::F2] {
             let logical = Key::Named(key);
             app.key(&KeyInput {
-                physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+                physical: crate::keys::PhysicalKey::Unidentified,
                 logical: &logical,
                 text: None,
                 modifiers: ModifiersState::empty(),
@@ -859,7 +859,7 @@ mod tests {
         assert!(text.contains("Збер."));
         let logical = Key::Named(NamedKey::F2);
         app.key(&KeyInput {
-            physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            physical: crate::keys::PhysicalKey::Unidentified,
             logical: &logical,
             text: None,
             modifiers: ModifiersState::empty(),
@@ -876,7 +876,7 @@ mod tests {
             .contains("Зберегти файл"));
         let escape = Key::Named(NamedKey::Escape);
         app.key(&KeyInput {
-            physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            physical: crate::keys::PhysicalKey::Unidentified,
             logical: &escape,
             text: None,
             modifiers: ModifiersState::empty(),

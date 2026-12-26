@@ -1,6 +1,7 @@
 //! Diary browser/controller: bounded async discovery, shared hit geometry and no document edits.
 mod view;
 mod worker;
+use crate::keys::{Key, NamedKey};
 use crate::{
     appearance::Palette,
     appearance_ui::Rect,
@@ -24,7 +25,6 @@ use std::{
 };
 use view::Layout;
 pub(crate) use view::{bar_action, bar_height, paint_bar, SaveState};
-use winit::keyboard::{Key, NamedKey};
 use worker::Worker;
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
@@ -558,7 +558,7 @@ mod tests {
         let enter = Key::Named(NamedKey::Enter);
         let action = browser.key(&KeyInput {
             logical: &enter,
-            physical: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Enter),
+            physical: crate::keys::PhysicalKey::Code(crate::keys::KeyCode::Enter),
             text: None,
             modifiers: Default::default(),
         });

@@ -470,9 +470,6 @@ pub(crate) use mac::NativeMenus;
 pub(crate) struct NativeMenus;
 #[cfg(not(target_os = "macos"))]
 impl NativeMenus {
-    pub fn new(_: winit::event_loop::EventLoopProxy<crate::AppEvent>) -> Result<Self, String> {
-        Ok(Self)
-    }
     pub fn update(&mut self, _: MenuState) {}
     pub fn invalidate(&mut self) {}
 }

@@ -1,5 +1,6 @@
 //! Per-document paginated preview. Physical layout is cached independently of
 //! the viewing transform; paragraph-role actions use the buffer command queue.
+use crate::keys::{Key, NamedKey};
 use crate::page_worker::{Key as LayoutKey, Worker};
 use crate::{
     appearance::{FontFamily, Typography},
@@ -17,7 +18,6 @@ use texted_buffer::{
     BufferSnapshot,
 };
 use texted_layout::page::{self, PageScene, PageSpec};
-use winit::keyboard::{Key, NamedKey};
 
 const PAPER: u32 = 0xfffdf6;
 const INK: u32 = 0x292821;
@@ -1907,14 +1907,14 @@ mod tests {
             for redo in [false, true] {
                 let key = Key::Character("я".into());
                 let action = ui.key(&KeyInput {
-                    physical: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::KeyZ),
+                    physical: crate::keys::PhysicalKey::Code(crate::keys::KeyCode::KeyZ),
                     logical: &key,
                     text: None,
-                    modifiers: winit::keyboard::ModifiersState::SUPER
+                    modifiers: crate::keys::ModifiersState::SUPER
                         | if redo {
-                            winit::keyboard::ModifiersState::SHIFT
+                            crate::keys::ModifiersState::SHIFT
                         } else {
-                            winit::keyboard::ModifiersState::empty()
+                            crate::keys::ModifiersState::empty()
                         },
                 });
                 assert!(matches!(action,Action::History {redo:actual} if actual==redo));
@@ -2487,9 +2487,7 @@ mod tests {
         let before = ui.settings();
         let press = |ui: &mut PagePreview, key| {
             ui.key(&KeyInput {
-                physical: winit::keyboard::PhysicalKey::Unidentified(
-                    winit::keyboard::NativeKeyCode::Unidentified,
-                ),
+                physical: crate::keys::PhysicalKey::Unidentified,
                 logical: &Key::Named(key),
                 text: None,
                 modifiers: Default::default(),

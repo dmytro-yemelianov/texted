@@ -4,8 +4,10 @@ use crate::{
     context_menu::{self, ContextRequest, ContextStep},
     documents::Action,
     editor_view::{self, ViewModel},
+    events::{ElementState, Event, KeyEvent, WheelDelta, WindowEvent},
     gpu,
     graphics::{DrawList, FontEngine},
+    keys::ModifiersState,
     menus::{MenuCommand, MenuState, NativeMenus},
     mouse::Mouse,
     search_ui::{self, BarHit},
@@ -30,12 +32,6 @@ use texted_app::{
     },
     preferences::{self, Preferences},
     search::SearchBarMode,
-};
-use winit::{
-    event::{ElementState, Event, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ControlFlow, EventLoopProxy, EventLoopWindowTarget},
-    keyboard::ModifiersState,
-    window::Window,
 };
 pub(crate) struct Shell {
     pub host: Arc<Host>,
@@ -121,26 +117,17 @@ pub(crate) struct App {
 }
 impl App {
     pub fn new(
-        window: Arc<Window>,
+        window: Arc<Host>,
         renderer: gpu::Renderer,
         initial: Vec<std::path::PathBuf>,
-        menus: NativeMenus,
-        proxy: EventLoopProxy<AppEvent>,
+        menus: Option<NativeMenus>,
+        wake: crate::Wake,
     ) -> Self {
-        // EventLoopProxy is safe to notify after the loop stops; Window's macOS
-        // request_redraw dispatches synchronously and cannot be called by joined workers.
-        let proxy = std::sync::Mutex::new(proxy);
-        let wake: crate::Wake = Arc::new(move || {
-            let _ = proxy
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .send_event(AppEvent::Wake);
-        });
         let mut app = Self::from_shell(
             Shell {
-                host: Host::native(window),
+                host: window,
                 renderer: RenderBackend::Native(Box::new(renderer)),
-                menus: Some(menus),
+                menus,
                 wake,
                 preferences: preferences::default_path(),
             },
@@ -430,7 +417,7 @@ impl App {
         self.hover_commands();
         self.window.request_redraw();
     }
-    pub(crate) fn key_release(&mut self, key: &winit::keyboard::Key) {
+    pub(crate) fn key_release(&mut self, key: &crate::keys::Key) {
         if self.key_function.is_some() && input::function_key_index(key) == self.key_function {
             self.key_function = None;
             self.window.request_redraw();
@@ -958,49 +945,38 @@ impl App {
             || self.dialogs.open()
             || self.session.page.open
     }
-    /// Returns true once the last tab has closed and the app should end.
-    pub fn event(
-        &mut self,
-        event: Event<AppEvent>,
-        target: &EventLoopWindowTarget<AppEvent>,
-    ) -> bool {
+    /// When the system should call again even if nothing happens.
+    pub fn next_call(&self) -> Instant {
         let effect_frame = self.next_effect_frame;
-        target.set_control_flow(ControlFlow::WaitUntil(
-            effect_frame
-                .map_or(Instant::now() + Duration::from_secs(1), |at| at)
-                .min(
-                    Instant::now()
-                        + Duration::from_millis(
-                            if self.command_flash.is_some()
-                                || self.panel_help.pending_tip()
-                                || self.session.buffer.client.latest().busy.is_some()
-                                || self.session.search.state.pending
-                                || self.session.transfers.busy()
-                                || self.dialogs.completion_pending()
-                                || self.diary.is_some()
-                            {
-                                16
-                            } else {
-                                500
-                            },
-                        ),
-                ),
-        ));
+        effect_frame
+            .map_or(Instant::now() + Duration::from_secs(1), |at| at)
+            .min(
+                Instant::now()
+                    + Duration::from_millis(
+                        if self.command_flash.is_some()
+                            || self.panel_help.pending_tip()
+                            || self.session.buffer.client.latest().busy.is_some()
+                            || self.session.search.state.pending
+                            || self.session.transfers.busy()
+                            || self.dialogs.completion_pending()
+                            || self.diary.is_some()
+                        {
+                            16
+                        } else {
+                            500
+                        },
+                    ),
+            )
+    }
+    /// Returns true once the last tab has closed and the app should end.
+    pub fn event(&mut self, event: Event) -> bool {
         match event {
-            Event::UserEvent(AppEvent::Menu(command)) => self.menu_command(command),
-            Event::UserEvent(AppEvent::Document(action)) => self.file_action(action),
-            Event::UserEvent(AppEvent::Quit) => self.begin_quit(),
-            Event::UserEvent(AppEvent::Wake) => self.window.request_redraw(),
-            Event::WindowEvent { window_id, event }
-                if self
-                    .window
-                    .native_window()
-                    .is_some_and(|w| window_id == w.id()) =>
-            {
-                self.window_event(event)
-            }
-            Event::AboutToWait => return self.tick(),
-            _ => {}
+            Event::App(AppEvent::Menu(command)) => self.menu_command(command),
+            Event::App(AppEvent::Document(action)) => self.file_action(action),
+            Event::App(AppEvent::Quit) => self.begin_quit(),
+            Event::App(AppEvent::Wake) => self.window.request_redraw(),
+            Event::Window(event) => self.window_event(event),
+            Event::Idle => return self.tick(),
         }
         false
     }
@@ -1024,11 +1000,11 @@ impl App {
                 self.update_cursor();
                 self.window.request_redraw();
             }
-            WindowEvent::CursorEntered { .. } => {
+            WindowEvent::CursorEntered => {
                 self.pointer_inside = true;
                 self.update_cursor();
             }
-            WindowEvent::CursorLeft { .. } => {
+            WindowEvent::CursorLeft => {
                 self.pointer_inside = false;
                 self.command_hover = None;
                 self.mouse_function = None;
@@ -1037,33 +1013,31 @@ impl App {
                 self.window.request_redraw();
             }
             WindowEvent::ModifiersChanged(mods) => {
-                self.modifiers = mods.state();
+                self.modifiers = mods;
                 self.panel_help.clear_hover();
                 self.hover_commands();
                 self.window.request_redraw();
             }
-            WindowEvent::Resized(_) => {
+            WindowEvent::Resized => {
                 self.context = None;
                 self.session.viewport.input(true);
                 self.window.request_redraw();
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+            WindowEvent::Key(event) if event.state == ElementState::Released => {
                 if self.key_function.is_some()
-                    && input::function_key_index(&event.logical_key) == self.key_function
+                    && input::function_key_index(&event.logical) == self.key_function
                 {
                     self.key_function = None;
                     self.window.request_redraw();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.keyboard(event);
-            }
+            WindowEvent::Key(event) => self.keyboard(event),
 
-            WindowEvent::MouseWheel { delta, .. } if self.diary_browser.open => {
+            WindowEvent::Wheel(delta) if self.diary_browser.open => {
                 let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
-                    MouseScrollDelta::PixelDelta(p) => {
-                        -p.y / f64::from(self.display.scale().1)
+                    WheelDelta::Lines(_, y) => -f64::from(y),
+                    WheelDelta::Pixels(_, y) => {
+                        -y / f64::from(self.display.scale().1)
                             / if self.display.pixelated { 14.0 } else { 26.0 }
                     }
                 };
@@ -1071,21 +1045,19 @@ impl App {
                     self.window.request_redraw();
                 }
             }
-            WindowEvent::MouseWheel { delta, .. }
-                if self.session.page.open && !self.dialogs.open() =>
-            {
+            WindowEvent::Wheel(delta) if self.session.page.open && !self.dialogs.open() => {
                 let delta = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y * 60.0,
-                    MouseScrollDelta::PixelDelta(p) => -p.y as f32 / self.display.scale().1,
+                    WheelDelta::Lines(_, y) => -y * 60.0,
+                    WheelDelta::Pixels(_, y) => -y as f32 / self.display.scale().1,
                 };
                 self.session.page.wheel(delta);
                 self.window.request_redraw();
             }
-            WindowEvent::MouseWheel { delta, .. } if self.appearance.open => {
+            WindowEvent::Wheel(delta) if self.appearance.open => {
                 let rows = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -f64::from(y),
-                    MouseScrollDelta::PixelDelta(p) => {
-                        -p.y / f64::from(self.display.scale().1)
+                    WheelDelta::Lines(_, y) => -f64::from(y),
+                    WheelDelta::Pixels(_, y) => {
+                        -y / f64::from(self.display.scale().1)
                             / if self.display.pixelated { 14.0 } else { 26.0 }
                     }
                 };
@@ -1098,9 +1070,7 @@ impl App {
                     self.window.request_redraw();
                 }
             }
-            WindowEvent::MouseWheel { delta, .. }
-                if !self.session.files.locked() && !self.appearance.open =>
-            {
+            WindowEvent::Wheel(delta) if !self.session.files.locked() && !self.appearance.open => {
                 self.context = None;
                 if !self
                     .geometry()
@@ -1109,13 +1079,13 @@ impl App {
                     return;
                 }
                 let (dx, dy) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => (
+                    WheelDelta::Lines(x, y) => (
                         f64::from(x) * f64::from(self.font.char_width_px) * 3.0,
                         f64::from(y) * f64::from(self.font.line_height_px) * 2.5,
                     ),
-                    MouseScrollDelta::PixelDelta(p) => {
+                    WheelDelta::Pixels(x, y) => {
                         let (sx, sy) = self.display.scale();
-                        (p.x / f64::from(sx), p.y / f64::from(sy))
+                        (x / f64::from(sx), y / f64::from(sy))
                     }
                 };
                 self.session.viewport.wheel(
@@ -1127,27 +1097,17 @@ impl App {
                 );
                 self.window.request_redraw();
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.pointer_move(position.x as f32, position.y as f32)
-            }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => self.pointer_button(state),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } => self.context_click(),
+            WindowEvent::CursorMoved { x, y } => self.pointer_move(x, y),
+            WindowEvent::Button(state) => self.pointer_button(state),
+            WindowEvent::ContextClick => self.context_click(),
+            WindowEvent::Wheel(_) => {}
             WindowEvent::RedrawRequested => self.redraw(),
-            _ => {}
         }
     }
     fn keyboard(&mut self, event: KeyEvent) {
         let input = KeyInput {
-            physical: event.physical_key,
-            logical: &event.logical_key,
+            physical: event.physical,
+            logical: &event.logical,
             text: event.text.as_deref(),
             modifiers: self.modifiers,
         };
@@ -1173,7 +1133,7 @@ impl App {
         if self.popup.is_some() {
             let state = self.menu_state();
             let mut popup = self.popup.take().unwrap();
-            use winit::keyboard::{Key, NamedKey};
+            use crate::keys::{Key, NamedKey};
             match input.logical {
                 Key::Named(NamedKey::Escape) => {}
                 Key::Named(NamedKey::Enter) => {
@@ -1227,7 +1187,7 @@ impl App {
             self.window.request_redraw();
             if matches!(
                 *input.logical,
-                winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+                crate::keys::Key::Named(crate::keys::NamedKey::Escape)
             ) {
                 return;
             }
@@ -1447,7 +1407,7 @@ impl App {
         self.window.set_cursor_visible(
             !(self.custom_cursor() && self.display.to_source(self.pointer_physical).is_some()),
         );
-        self.window.set_cursor_icon(self.pointer_shape().system());
+        self.window.set_cursor_shape(self.pointer_shape());
     }
     fn edit(&mut self, command: EditorCommand, snap: bool) {
         let command = match command {
@@ -3354,7 +3314,7 @@ mod tests {
 
     #[test]
     fn diary_command_opens_once_appends_at_caret_and_saves_without_resetting_style() {
-        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+        use crate::keys::{Key, KeyCode, NamedKey, PhysicalKey};
         // Child process isolates the diary directory from both the user's files
         // and other parallel tests; no process-global environment is mutated.
         if std::env::var_os("SUVIY_DIARY_TEST_CHILD").is_none() {
@@ -4095,8 +4055,8 @@ mod tests {
     }
     #[test]
     fn page_preview_blocks_edits_rejects_stale_hits_and_returns_to_unicode_source() {
+        use crate::keys::{Key, KeyCode, NamedKey, PhysicalKey};
         use std::sync::atomic::AtomicBool;
-        use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
         let host = Host::graphics(
             crate::kitty::Size {
                 columns: 100,
@@ -4454,5 +4414,68 @@ mod tests {
             drop(store);
             std::fs::remove_dir_all(root).unwrap();
         }
+    }
+    #[test]
+    fn a_window_types_clicks_and_scrolls_through_its_events() {
+        use crate::keys::{Key, NamedKey, PhysicalKey};
+        let mut app = App::from_shell(
+            Shell {
+                host: Host::cells(100, 30, Default::default()),
+                renderer: RenderBackend::cells(None),
+                menus: None,
+                wake: Arc::new(|| {}),
+                preferences: None,
+            },
+            vec![],
+        );
+        fn send(app: &mut App, event: WindowEvent) {
+            assert!(!app.event(Event::Window(event)));
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                app.event(Event::Idle);
+                if app.session.settled() {
+                    break;
+                }
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            app.event(Event::Window(WindowEvent::RedrawRequested));
+        }
+        fn press(app: &mut App, logical: Key, text: Option<&str>) {
+            for state in [ElementState::Pressed, ElementState::Released] {
+                send(
+                    app,
+                    WindowEvent::Key(KeyEvent {
+                        physical: PhysicalKey::Unidentified,
+                        logical: logical.clone(),
+                        text: text.map(Into::into),
+                        state,
+                    }),
+                );
+            }
+        }
+        send(&mut app, WindowEvent::Focused(true));
+        for _ in 0..80 {
+            press(&mut app, Key::Character("ї".into()), Some("ї"));
+            press(&mut app, Key::Named(NamedKey::Enter), None);
+        }
+        let text = app.session.buffer.client.latest().snapshot.clone();
+        assert_eq!(text.total_lines, 81, "a released key writes nothing");
+        let bottom = app.session.viewport.top_line;
+        assert!(bottom > 40, "the view follows the caret");
+        send(&mut app, WindowEvent::CursorEntered);
+        send(&mut app, WindowEvent::CursorMoved { x: 300., y: 200. });
+        // The content moves down, so earlier lines come into view.
+        send(&mut app, WindowEvent::Wheel(WheelDelta::Pixels(0., 160.)));
+        let pixels = app.session.viewport.top_line;
+        assert_eq!(pixels, bottom - 10);
+        send(&mut app, WindowEvent::Wheel(WheelDelta::Lines(0., 2.)));
+        let lines = app.session.viewport.top_line;
+        assert_eq!(lines, pixels - 5);
+        send(&mut app, WindowEvent::Button(ElementState::Pressed));
+        send(&mut app, WindowEvent::Button(ElementState::Released));
+        let caret = app.session.viewport.current.as_ref().unwrap().cur_line;
+        assert!((lines..lines + 28).contains(&caret), "the click moved it");
+        assert!(app.next_call() > Instant::now());
     }
 }

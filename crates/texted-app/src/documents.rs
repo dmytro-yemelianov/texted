@@ -1055,7 +1055,7 @@ mod tests {
     }
     #[test]
     fn saving_over_a_change_on_disk_asks_before_overwriting() {
-        use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
+        use crate::keys::{Key, ModifiersState, NamedKey};
         let path = scratch_file("conflict", "one\n");
         let service = texted_app::buffer_service::BufferService::new(|| {});
         let (client, mut ui) = crate::dialog_ui::channel(Arc::new(|| {}));
@@ -1087,7 +1087,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntheirs\n");
         // The first button overwrites with the editor's version.
         ui.key(&crate::input::KeyInput {
-            physical: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            physical: crate::keys::PhysicalKey::Unidentified,
             logical: &Key::Named(NamedKey::Enter),
             text: None,
             modifiers: ModifiersState::empty(),

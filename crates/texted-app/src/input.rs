@@ -1,6 +1,6 @@
 //! Pure native-key decoding into editor/UI intents. No I/O, RPC or window is needed.
 use crate::commands::{DeleteUnit, EditorCommand, Motion};
-use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use crate::keys::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileIntent {
     New,
@@ -486,7 +486,7 @@ mod tests {
         {
             let logical = Key::Named(key);
             let input = KeyInput {
-                physical: PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
+                physical: crate::keys::PhysicalKey::Unidentified,
                 logical: &logical,
                 text: None,
                 modifiers: ModifiersState::empty(),

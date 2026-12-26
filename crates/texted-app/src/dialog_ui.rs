@@ -1,5 +1,6 @@
 //! One cell-aligned dialog implementation for both window and terminal backends.
 //! File work runs off-thread; tickets feed the existing save/close state machine.
+use crate::keys::{Key, NamedKey};
 use crate::{
     appearance_ui::Rect,
     graphics::{draw_box, draw_rect, DrawList, FontEngine},
@@ -19,7 +20,6 @@ use texted_app::{
     editing::EditorModel,
     input::{self, Intent, KeyInput, SearchContext},
 };
-use winit::keyboard::{Key, NamedKey};
 #[derive(Clone, Debug)]
 pub(crate) enum Kind {
     Open {
