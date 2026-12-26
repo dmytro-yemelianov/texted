@@ -28,6 +28,9 @@ final class ReaderController: UIViewController {
             paper.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         paper.coloured = { [weak self] in self?.view.backgroundColor = $0 }
+        #if DEBUG
+        paper.writes = ProcessInfo.processInfo.environment["SUVIY_WRITE"] != nil
+        #endif
         paper.failed = { [weak self] in self?.show($0) }
         fetch()
     }

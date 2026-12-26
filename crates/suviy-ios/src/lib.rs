@@ -67,6 +67,41 @@ pub unsafe extern "C" fn suviy_close(reader: *mut Reader) {
         drop(unsafe { Box::from_raw(reader) });
     }
 }
+/// A rectangle in pixels.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SuviyBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+impl From<[f32; 4]> for SuviyBox {
+    fn from([x, y, width, height]: [f32; 4]) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+#[repr(C)]
+pub struct SuviyRange {
+    pub start: usize,
+    pub end: usize,
+}
+/// # Safety
+/// `text` must be a C string or null.
+unsafe fn words(text: *const c_char) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    // Safety: promised by the caller.
+    unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned()
+}
 /// Declares functions that borrow the reader.
 macro_rules! readers {
     ($($(#[$note:meta])* $name:ident($reader:ident $(, $arg:ident: $kind:ty)*) $(-> $out:ty)? $body:block)+) => {$(
@@ -102,6 +137,51 @@ readers! {
     suviy_set_active(reader, active: bool) { reader.set_active(active) }
     /// How much of the text lies above the page, from 0 to 1.
     suviy_progress(reader) -> f32 { reader.progress() }
+    /// Places in the text count UTF-16 units. Edits are done when these functions return.
+    suviy_length(reader) -> usize { reader.page().len() }
+    /// The text between two places; free it with `suviy_free`.
+    suviy_text(reader, start: usize, end: usize) -> *mut c_char {
+        text(reader.page().text_in(start..end))
+    }
+    suviy_selected(reader) -> SuviyRange {
+        let range = reader.page().selected();
+        SuviyRange { start: range.start, end: range.end }
+    }
+    suviy_select(reader, start: usize, end: usize) -> bool { reader.page().select(start..end) }
+    /// Writes in place of the selection. `letters` must be a C string or null.
+    suviy_write(reader, letters: *const c_char) -> bool {
+        // Safety: promised by the caller.
+        let letters = unsafe { words(letters) };
+        reader.page().write(&letters)
+    }
+    /// Erases the selection or the letter before the caret.
+    suviy_erase(reader) -> bool { reader.page().erase() }
+    /// Puts `letters`, a C string or null, in place of a range.
+    suviy_replace(reader, start: usize, end: usize, letters: *const c_char) -> bool {
+        // Safety: promised by the caller.
+        let letters = unsafe { words(letters) };
+        reader.page().replace(start..end, &letters)
+    }
+    suviy_can_undo(reader) -> bool { reader.page().history().0 }
+    suviy_can_redo(reader) -> bool { reader.page().history().1 }
+    suviy_undo(reader) -> bool { reader.page().undo(true) }
+    suviy_redo(reader) -> bool { reader.page().undo(false) }
+    suviy_caret(reader, at: usize) -> SuviyBox { reader.page().caret_box(at).into() }
+    /// The visible rows of a range: fills `boxes`, writable for `room` of them, and says how many.
+    suviy_boxes(reader, start: usize, end: usize, boxes: *mut SuviyBox, room: usize) -> usize {
+        let found = reader.page().boxes(start..end);
+        let count = found.len().min(room);
+        for (i, one) in found.into_iter().take(count).enumerate() {
+            // Safety: promised by the caller.
+            unsafe { boxes.add(i).write(one.into()) };
+        }
+        count
+    }
+    suviy_nearest(reader, x: f32, y: f32) -> usize { reader.page().nearest(x, y) }
+    /// The shell covers the page's last pixels, for example with a keyboard.
+    suviy_cover(reader, pixels: f32) { reader.page().cover(pixels) }
+    /// Brings the caret into the free part of the page; true if the page moved.
+    suviy_reveal(reader) -> bool { reader.page().reveal() }
     /// A message to show, or null; free it with `suviy_free`.
     suviy_take_error(reader) -> *mut c_char {
         reader.take_error().map_or(ptr::null_mut(), text)
