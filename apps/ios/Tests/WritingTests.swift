@@ -3,13 +3,17 @@ import XCTest
 /// Writes with the system's own Ukrainian keyboard. The paper reports its text as its value.
 final class WritingTests: XCTestCase {
     private var app: XCUIApplication!
-    private var paper: XCUIElement { app.otherElements["paper"] }
+    private var paper: XCUIElement { app.descendants(matching: .any)["paper"] }
     private var text: String { paper.value as? String ?? "" }
 
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment["SUVIY_WRITE"] = "1"
+    }
+
+    override func tearDown() {
+        if (testRun?.failureCount ?? 0) > 0 { keep("failed"); print(app.debugDescription) }
     }
 
     private func open(_ text: String) {

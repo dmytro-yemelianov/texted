@@ -3,7 +3,7 @@ import XCTest
 /// Reads a text with real touches. The paper reports "place %, size %" as its value.
 final class ReadingTests: XCTestCase {
     private var app: XCUIApplication!
-    private var paper: XCUIElement { app.otherElements["paper"] }
+    private var paper: XCUIElement { app.descendants(matching: .any)["paper"] }
 
     override func setUp() {
         continueAfterFailure = false

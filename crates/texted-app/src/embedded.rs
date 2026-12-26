@@ -347,4 +347,32 @@ mod tests {
         drop(missing);
         std::fs::remove_dir_all(root).unwrap();
     }
+    /// Prints how long the keyboard waits for one letter: run it alone, in release.
+    #[test]
+    #[ignore]
+    fn time_of_one_letter() {
+        for size in [1, 200, 4000] {
+            let text = "Довгий абзац про дорогу, яка не закінчується.\n".repeat(size);
+            let (mut reader, root) = reader("time", Some(&text));
+            let page = reader.page();
+            let middle = page.len() / 2;
+            assert!(page.select(middle..middle));
+            page.reveal();
+            let mut times: Vec<_> = (0..60)
+                .map(|_| {
+                    let page = reader.page();
+                    let start = Instant::now();
+                    assert!(page.write("р"));
+                    page.reveal();
+                    let written = start.elapsed();
+                    reader.frame();
+                    (written, start.elapsed())
+                })
+                .collect();
+            times.sort();
+            println!("{size} lines: {:?}, worst {:?}", times[30], times[59]);
+            drop(reader);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
 }
