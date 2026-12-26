@@ -78,6 +78,8 @@ pub(crate) struct App {
     ui_font: FontEngine,
     /// The handwriting faces last seen, each with its reading.
     hands: Vec<(crate::appearance::VectorFontFamily, u64)>,
+    /// What became of a saved face, and until when to show it over the text.
+    hand_note: Option<(String, Instant)>,
     appearance: AppearanceUi,
     preferences: Option<Preferences>,
     draws: DrawList,
@@ -252,6 +254,7 @@ impl App {
             font,
             ui_font,
             hands: Vec::new(),
+            hand_note: None,
             appearance,
             preferences,
             draws: DrawList::default(),
@@ -1280,11 +1283,21 @@ impl App {
             }
             self.window.request_redraw();
         }
+        if self
+            .hand_note
+            .as_ref()
+            .is_some_and(|(_, until)| *until <= Instant::now())
+        {
+            self.hand_note = None;
+            self.window.request_redraw();
+        }
         for news in library::news() {
-            self.session.message = Some(match news {
-                library::News::Updated(name) => format!("Шрифт «{name}» оновлено"),
-                library::News::Broken(why) => format!("Шрифт не прочитано: {why}"),
-            });
+            // The window's title is easy to miss, and a full screen has none.
+            let (note, seconds) = match news {
+                library::News::Updated(name) => (format!("Шрифт «{name}» оновлено"), 3),
+                library::News::Broken(why) => (format!("Шрифт не прочитано: {why}"), 15),
+            };
+            self.hand_note = Some((note, Instant::now() + Duration::from_secs(seconds)));
             self.window.request_redraw();
         }
     }
@@ -3235,6 +3248,15 @@ impl App {
             geometry.above_commands(),
             display.pixelated,
         );
+        if let Some((note, _)) = &self.hand_note {
+            crate::status_ui::paint_note(
+                &mut self.draws,
+                &mut self.ui_font,
+                geometry,
+                &self.appearance.palette,
+                note,
+            );
+        }
         let state = self.menu_state();
         if let Some(popup) = &mut self.popup {
             popup.paint(
