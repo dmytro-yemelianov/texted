@@ -53,6 +53,30 @@ them.
 `sheet` draws every letter in all its forms, the joins and some words. Letters and forms are
 numbered, so a remark can name them. Frames and shading are left out.
 
+## Reading letters off a page
+
+    cargo run --release -p suviy-hand-tool -- trace INDEX [OUT.txt]
+
+An index tells where letters stand on scanned pages. `trace` follows their ink and writes a file
+for `letters`. Pages are PNG files, named from the folder of the index; places are in their
+pixels, `y` down.
+
+    page scans/one.png  unit 18.5
+    letter в  box 611,1930 676,1983  base 1978  cell 616,646  exit base
+      602,1961 650,1950 621,1964 676,1974
+
+`unit` is the x-height; a letter may have its own. `box` holds all the ink of the letter and as
+little of its neighbours as it can. `cell` is where the letter begins and ends in the line, the
+box if it is not given. `exit` is as in the files of letters. Small letters are joined at their
+first point, unless they are `fresh`. A letter that comes again is one more form.
+
+The points are hints: where each stroke starts and ends, and between them only what shows the
+way at a crossing or round a ring. `;` lifts the pen. The line bridges small gaps in the ink. Where
+strokes have run together no line is to be found: write `exact` and give every point.
+
+Letters that could not be read are named, and the others are written all the same. Look at the
+result: a line can keep to the ink and still go the wrong way.
+
 ## Units
 
 Lengths are in x-heights: the baseline is 0, small letters reach 1, `y` grows upwards.

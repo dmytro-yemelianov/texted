@@ -67,3 +67,39 @@ fn a_mistake_is_named_by_file_and_line() {
     assert_eq!(code, Some(2));
     assert!(text.contains("a.txt:3: «1;1»"), "{text}");
 }
+#[test]
+fn tracing_keeps_the_index() {
+    let folder = folder("traced", "");
+    let mut page = tiny_skia::Pixmap::new(60, 60).unwrap();
+    page.fill(tiny_skia::Color::WHITE);
+    let ink = tiny_skia::Rect::from_xywh(28., 10., 4., 40.).unwrap();
+    page.fill_rect(ink, &Default::default(), Default::default(), None);
+    page.save_png(folder.join("page.png")).unwrap();
+    let index = folder.join("index.txt");
+    let post = "letter і  box 20,5 40,55  base 50\n  30,12 30,48\n";
+    let text = format!("page page.png  unit 20\n{post}");
+    fs::write(&index, &text).unwrap();
+    let out = folder.join("letters/і.txt");
+    let (code, said) = hand(&["trace".as_ref(), &index, &out]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.ends_with("1 forms, 0 lost\n"), "{said}");
+    assert!(fs::read_to_string(&out)
+        .unwrap()
+        .contains("letter і  width 1.000"));
+    let (code, said) = hand(&["trace".as_ref(), &index, &index]);
+    assert_eq!(code, Some(2), "{said}");
+    assert_eq!(fs::read_to_string(&index).unwrap(), text);
+    // What cannot be read is named, and the rest is read all the same.
+    fs::write(
+        &index,
+        format!("{text}letter о  box 0,0 20,55  base 50\n  5,12 5,48\n"),
+    )
+    .unwrap();
+    let (code, said) = hand(&["trace".as_ref(), &index, &out]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("index.txt:4: «о»: no ink near 5,12"),
+        "{said}"
+    );
+    assert!(said.contains("1 forms, 1 lost\n"), "{said}");
+}

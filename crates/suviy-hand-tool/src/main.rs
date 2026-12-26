@@ -1,5 +1,6 @@
-//! `hand check`, `hand proof` and `hand sheet`: what the author of a face needs besides a text editor.
+//! `hand check`, `hand proof`, `hand sheet` and `hand trace`: what the author of a face needs besides a text editor.
 mod sheet;
+mod trace;
 use std::{path::Path, process::ExitCode};
 use suviy_hand::{
     proof::{Pair, Trouble},
@@ -9,7 +10,8 @@ use suviy_hand::{
 const USAGE: &str = "\
 hand check FOLDER            find mistakes in a face
 hand proof FOLDER [OUT.png]  find letters that sit badly next to others, and draw them
-hand sheet FOLDER [OUT.png]  draw its letters, joins and words";
+hand sheet FOLDER [OUT.png]  draw its letters, joins and words
+hand trace INDEX [OUT.txt]    read letters off scanned pages";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -21,6 +23,8 @@ fn main() -> ExitCode {
         ["proof", _, _] => proof(Path::new(&args[1]), Some(Path::new(&args[2]))),
         ["sheet", _] => sheet(Path::new(&args[1]), None),
         ["sheet", _, _] => sheet(Path::new(&args[1]), Some(Path::new(&args[2]))),
+        ["trace", _] => trace(Path::new(&args[1]), None),
+        ["trace", _, _] => trace(Path::new(&args[1]), Some(Path::new(&args[2]))),
         ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
             Ok(true)
@@ -112,4 +116,32 @@ fn save(out: &Path, draw: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<bo
     std::fs::write(out, draw()?).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("{}", out.display());
     Ok(true)
+}
+/// Whether every letter of the index could be read.
+fn trace(index: &Path, out: Option<&Path>) -> Result<bool, String> {
+    let read = trace::read(index)?;
+    for lost in &read.lost {
+        eprintln!("{lost}");
+    }
+    let Some(out) = out else {
+        print!("{}", read.letters);
+        return Ok(read.lost.is_empty());
+    };
+    // The index is hours of work, and a slip of the hand must not cost it.
+    if out.extension().is_none_or(|e| e != "txt")
+        || out.canonicalize().ok() == index.canonicalize().ok()
+    {
+        return Err(format!(
+            "{}: letters go to a .txt of their own",
+            out.display()
+        ));
+    }
+    std::fs::write(out, &read.letters).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "{}: {} forms, {} lost",
+        out.display(),
+        read.forms,
+        read.lost.len()
+    );
+    Ok(read.lost.is_empty())
 }
