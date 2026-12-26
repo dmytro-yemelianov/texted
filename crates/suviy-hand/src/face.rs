@@ -19,7 +19,7 @@ pub struct Face {
     hurry: Hurry,
     marks: Marks,
     joins: Joins,
-    letters: HashMap<char, Letter>,
+    pub(crate) letters: HashMap<char, Letter>,
     /// Letters with a shape of their own after a certain other.
     after: HashMap<(char, char), Letter>,
     choices: Vec<Choice>,
@@ -35,43 +35,67 @@ struct Choice {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Entry {
+pub(crate) enum Entry {
     /// Nothing joins from the left.
     Fresh,
+    /// Joins arrive at a height the engine knows. Only the plain hand has them so far.
+    Middle,
     /// Begins with a hook on the baseline: «л», «м», «я».
     Low,
     At(f32, f32),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Exit {
+pub(crate) enum Exit {
     Lift,
     Base,
     High,
 }
 #[derive(Clone, Copy, Debug)]
-struct Node {
-    x: f32,
-    y: f32,
-    w: f32,
-    sharp: bool,
+pub(crate) struct Node {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub sharp: bool,
 }
-type Stroke = Vec<Node>;
-#[derive(Debug)]
-struct Form {
+pub(crate) type Stroke = Vec<Node>;
+/// The pace a form belongs to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Mood {
+    Any,
+    /// A careful hand, or a digit on its own.
+    Careful,
+    /// A hurried hand, or a digit among others.
+    Hurried,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct Form {
     name: String,
     /// Tells its lot from the other forms'. Comes from the name alone.
     salt: u32,
     /// How often a hand takes it, against the letter's other forms.
     weight: f32,
     exit: Exit,
-    strokes: Vec<Stroke>,
+    pub strokes: Vec<Stroke>,
+    pub mood: Mood,
+    /// Written before the first stroke only when nothing joins from the left.
+    pub lead: Stroke,
+    /// Whether a join flows on into the first point instead of turning there.
+    pub smooth: bool,
+    /// Where the join to the next letter leaves when it is not the last point.
+    pub leave: Option<[f32; 2]>,
+    /// Where a letter that joins from its top leaves for a low hook.
+    pub low: Option<[f32; 2]>,
 }
-#[derive(Debug)]
-struct Letter {
-    entry: Entry,
-    width: f32,
-    exit: Exit,
-    forms: Vec<Form>,
+#[derive(Clone, Debug)]
+pub(crate) struct Letter {
+    pub entry: Entry,
+    pub width: f32,
+    pub exit: Exit,
+    pub forms: Vec<Form>,
+    /// Dots, breves and crossbars, written after the word.
+    pub marks: Vec<Stroke>,
+    /// Where the dot stands, as a share of the width. An accent takes its place.
+    dot: Option<f32>,
     /// Whether spirals of this letter would reach out to the left, above and below.
     sweeps: [bool; 2],
 }
@@ -168,6 +192,10 @@ impl Face {
     /// The height of small letters in ems.
     pub fn x_height(&self) -> f32 {
         self.pen.x_height
+    }
+    #[cfg(test)]
+    pub(crate) fn slant(&self) -> f32 {
+        self.pen.slant
     }
     /// From the top of the line to the foot of the letters, in ems.
     pub fn baseline(&self) -> f32 {
@@ -713,7 +741,7 @@ mod tests {
                             assert_eq!([a.x, a.y, a.w], [b.x, b.y, b.w], "{ch} form {i}");
                         }
                     }
-                    Entry::Fresh => {}
+                    Entry::Fresh | Entry::Middle => {}
                 }
             }
         }

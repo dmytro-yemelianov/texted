@@ -1,0 +1,73 @@
+# Accented letters of the plain hand: an accent, then the letters it makes and what it makes
+# them from. docs/handwriting-format.md explains the notation.
+
+accent acute  above
+    0.16,0.3 -0.02,0.02
+  áéíóúýńćśźĺŕ from aeiouyncszlr
+  ÁÉÍÓÚÝŃĆŚŹĹŔ from AEIOUYNCSZLR
+
+accent grave  above
+    -0.12,0.3 0.08,0.02
+  àèìòù from aeiou
+  ÀÈÌÒÙ from AEIOU
+
+accent circumflex  above
+    -0.16,0.04 0.02,0.28! 0.2,0.04
+  âêîôû from aeiou
+  ÂÊÎÔÛ from AEIOU
+
+accent diaeresis  above
+    -0.12,0.14 ; 0.2,0.18
+  äëïöüÿё from aeiouyе
+  ÄËÏÖÜЁ from AEIOUЕ
+
+accent tilde  above
+    -0.22,0.08 -0.08,0.24 0.1,0.12 0.26,0.26
+  ãñõ from ano
+  ÃÑÕ from ANO
+
+accent caron  above
+    -0.16,0.28 0.02,0.04! 0.22,0.3
+  čšžěňř from cszenr
+  ČŠŽĚŇŘ from CSZENR
+
+accent ring  above
+    0.04,0.3 -0.1,0.18 0.02,0.04 0.14,0.16 0.03,0.3
+  åů from au
+  ÅŮ from AU
+
+accent point  above
+    0.04,0.16
+  ėżġ from ezg
+  ĖŻĠİ from EZGI
+
+accent breve  above
+    -0.18,0.26 -0.06,0.08 0.12,0.08 0.26,0.28
+  ў from у
+  Ў from У
+
+accent ogonek  through
+    0.22,0.02 0.08,-0.2 0.16,-0.36 0.32,-0.28
+  ąęįǫ from aeio
+  ĄĘĮǪ from AEIO
+
+accent cedilla  through
+    0.02,0 0.12,-0.18 0.02,-0.36 -0.12,-0.28
+  çş from cs
+  ÇŞ from CS
+
+accent bar  through
+    -0.2,0.72 0.28,1.06
+  ł from l
+
+accent capital-bar  through
+    -0.34,0.76 0.2,1.12
+  Ł from L
+
+accent stroke  through
+    0.32,1.1 -0.42,-0.1
+  ø from o
+
+accent capital-stroke  through
+    0.52,1.86 -0.56,-0.06
+  Ø from O

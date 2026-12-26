@@ -2,7 +2,9 @@
 
 A face is a folder of text. It holds no code, so the engine (`suviy-hand`) can open one from a
 stranger. The built-in ones are
-[`chancery`](../crates/suviy-hand/hands/chancery) and [`bastarda`](../crates/suviy-hand/hands/bastarda).
+[`chancery`](../crates/suviy-hand/hands/chancery), [`bastarda`](../crates/suviy-hand/hands/bastarda)
+and [`cursive`](../crates/suviy-hand/hands/cursive), the plain hand, which still has an engine of
+its own.
 
 The format is at version 1 and still **unstable**: it may change until more faces use it.
 Suviy does not load faces from disk yet.
@@ -47,6 +49,40 @@ width there, which is how dots keep their weight.
   gives the line that much room.
 - `letter т after с` is a shape for «т» straight after «с».
 - A line that begins with `#` is a comment.
+
+Several characters may share a letter: `letter а a  width 1.22`.
+
+## What only the plain hand can write so far
+
+Another face that uses these is refused until the engines become one.
+
+    letter б  width 1.1  entry middle  exit high
+      form first  careful  smooth  leave 0.73,0.6  low 0.54,0.05
+        [0.16,0.55] 0.66,0.84 0.42,0.96 …
+      marks
+        0.28,1.44 ; 0.46,1.46
+
+- `entry middle` lets the engine choose the height at which a join arrives.
+- `careful` and `hurried` forms belong to a slow and to a fast hand. A digit alone is
+  careful, one among others hurried.
+- `[…]` is a lead-in, written only when no letter joins from the left. With `smooth` that
+  join flows into the first point instead of turning there.
+- `leave` is where the join to the next letter leaves when that is not the last point, `low`
+  where it leaves for the hook of «л», «м», «я».
+- `marks` are dots, breves and crossbars, written once the word is done.
+
+Accents make letters out of letters:
+
+    accent acute  above
+        0.16,0.3 -0.02,0.02
+      áéí from aei
+
+An accent lies `above` the letter or goes `through` it. `[accents]` in `face.toml` says where:
+`at` across the width, `small` and `capital` for the height, and `crouch` for how much of its
+height a capital keeps. `dot 0.42` on a letter says where its dot stands; an accent takes the
+dot's place.
+
+## Names and weights
 
 A form's **name** is its identity. Each written letter picks a form by its own seed and the
 names, so adding a form takes only its own share of the letters already written and leaves the

@@ -1,0 +1,79 @@
+# Latin small letters of their own of the plain hand. docs/handwriting-format.md explains the notation.
+
+letter b  width 1.02  entry middle  exit high
+  form plain  smooth
+    [0.16,0.55] 0.44,1.12 0.56,1.72 0.42,1.92 0.26,1.45 0.14,0.5 0.26,0.02 0.56,0.06 0.72,0.44
+    0.6,0.8 0.66,0.68 0.86,0.74
+
+letter d  width 1.24  entry middle  exit base
+  form first
+    0.8,0.82 0.55,1 0.25,0.85 0.1,0.45 0.25,0.03 0.5,0.1 0.76,0.6 0.96,1.8! 0.84,0.8 0.82,0.25
+    0.92,0.02 1.1,0.13
+  form second
+    0.72,0.92 0.44,0.97 0.16,0.7 0.12,0.25 0.33,0 0.62,0.25 0.82,0.9 0.94,1.7! 0.83,0.7
+    0.84,0.18 0.95,0.01 1.1,0.14
+
+letter f  width 0.86  entry middle  exit base
+  form plain  smooth
+    [0.14,0.45] 0.44,1.05 0.58,1.7 0.44,1.92 0.33,1.4 0.26,0.2 0.18,-0.7 0.3,-0.88 0.42,-0.52
+    0.36,0 0.72,0.18
+
+letter h  width 1.2  entry middle  exit base
+  form plain  smooth
+    [0.16,0.55] 0.44,1.15 0.54,1.75 0.4,1.9 0.26,1.4 0.1,0! 0.16,0.44 0.2,0.66 0.44,0.96
+    0.71,0.92 0.77,0.58 0.74,0.18 0.87,0.02 1.06,0.13
+
+letter j  width 0.66  entry middle  exit base
+  form plain
+    0.3,0.97 0.24,0.05 0.13,-0.64 -0.08,-0.88 -0.2,-0.66 0.04,-0.26 0.52,0.2
+  marks
+    0.34,1.44
+
+letter k  width 1.12  entry middle  exit base
+  form plain  smooth
+    [0.16,0.55] 0.44,1.15 0.54,1.75 0.4,1.9 0.26,1.4 0.1,0! 0.2,0.48 0.48,0.94 0.72,0.84
+    0.6,0.56 0.26,0.46! 0.5,0.4 0.64,0.08 0.8,0 0.98,0.14
+
+letter l  width 0.7  entry middle  exit base
+  form first  smooth
+    [0.14,0.5] 0.4,1.1 0.52,1.72 0.38,1.92 0.24,1.4 0.16,0.42 0.28,0.02 0.56,0.15
+  form second  smooth
+    [0.14,0.5] 0.42,1.2 0.48,1.8 0.32,1.86 0.21,1.25 0.16,0.34 0.32,0.01 0.56,0.16
+
+letter q  width 1.2  entry middle  exit base
+  form plain
+    0.8,0.82 0.55,1 0.25,0.85 0.1,0.45 0.25,0.03 0.5,0.1 0.75,0.55 0.85,0.98! 0.8,0.1
+    0.74,-0.84! 0.88,-0.4 1.06,0.16
+
+letter r  width 0.94  entry middle  exit high
+  form first
+    0.2,0.97 0.15,0.45 0.11,0! 0.15,0.42 0.18,0.64 0.4,0.93 0.6,0.94 0.78,0.8
+  form second
+    0.22,1 0.15,0.45 0.1,0! 0.15,0.44 0.19,0.68 0.44,0.98 0.64,0.9 0.78,0.78
+
+letter s  width 0.92  entry middle  exit base
+  form first  smooth
+    [0.08,0.24] 0.3,0.62 0.5,1.02! 0.5,0.72 0.68,0.34 0.5,0 0.18,0.1! 0.48,0 0.78,0.15
+  form second  smooth
+    [0.08,0.2] 0.32,0.6 0.46,1! 0.52,0.66 0.66,0.28 0.44,-0.01 0.16,0.12! 0.48,0.01 0.78,0.16
+
+letter t  width 0.78  entry middle  exit base
+  form first
+    0.36,1.52 0.24,0.7 0.22,0.18 0.36,0.01 0.62,0.15
+  form second
+    0.38,1.46 0.26,0.7 0.2,0.22 0.32,0.02 0.62,0.14
+  marks
+    0.04,0.98 0.3,1 0.6,1.03
+
+letter v  width 1.02  entry middle  exit high
+  form plain
+    0.12,0.9 0.24,0.94 0.32,0.45 0.42,0.02! 0.62,0.42 0.72,0.92 0.7,0.8 0.86,0.8
+
+letter w  width 1.36  entry middle  exit high
+  form plain
+    0.16,0.97 0.12,0.35 0.28,0.02 0.48,0.3 0.6,0.95! 0.57,0.35 0.72,0.02 0.96,0.32 1.06,0.92
+    1.02,0.8 1.2,0.8
+
+letter z  width 0.98  entry middle  exit base
+  form plain
+    0.12,0.86 0.34,0.98 0.68,0.94! 0.4,0.5 0.1,0.03! 0.36,0.09 0.58,0 0.84,0.16

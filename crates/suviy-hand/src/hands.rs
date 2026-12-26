@@ -3,9 +3,9 @@ use crate::{Face, Source};
 use std::sync::OnceLock;
 
 macro_rules! face {
-    ($(#[$doc:meta])* $name:ident) => {
+    ($(#[$doc:meta])* $view:vis $name:ident, $read:ident, [$($letters:literal),*]) => {
         $(#[$doc])*
-        pub fn $name() -> &'static Face {
+        $view fn $name() -> &'static Face {
             static FACE: OnceLock<Face> = OnceLock::new();
             macro_rules! file {
                 ($file:literal) => {
@@ -16,16 +16,10 @@ macro_rules! face {
                 };
             }
             FACE.get_or_init(|| {
-                Face::read(&Source {
+                Face::$read(&Source {
                     face: file!("face.toml"),
                     rules: file!("rules.toml"),
-                    letters: &[
-                        file!("letters/ukrainian.txt"),
-                        file!("letters/ukrainian-capitals.txt"),
-                        file!("letters/latin.txt"),
-                        file!("letters/latin-capitals.txt"),
-                        file!("letters/signs.txt"),
-                    ],
+                    letters: &[$(file!($letters)),*],
                 })
                 .unwrap_or_else(|error| panic!("a built-in face is broken: {error}"))
             })
@@ -34,11 +28,35 @@ macro_rules! face {
 }
 face!(
     /// «Канцелярський»: a joined, pressure-written hand after Lucas Materot's copybook.
-    chancery
+    pub chancery, read, [
+        "letters/ukrainian.txt",
+        "letters/ukrainian-capitals.txt",
+        "letters/latin.txt",
+        "letters/latin-capitals.txt",
+        "letters/signs.txt"
+    ]
 );
 face!(
     /// «Бастарда»: a lively joined hand after Materot, written with a broad nib.
-    bastarda
+    pub bastarda, read, [
+        "letters/ukrainian.txt",
+        "letters/ukrainian-capitals.txt",
+        "letters/latin.txt",
+        "letters/latin-capitals.txt",
+        "letters/signs.txt"
+    ]
+);
+face!(
+    /// «Почерк»: the plain school hand. [`crate::cursive`] writes it.
+    pub(crate) cursive, parse, [
+        "letters/ukrainian.txt",
+        "letters/latin.txt",
+        "letters/cyrillic.txt",
+        "letters/capitals.txt",
+        "letters/digits.txt",
+        "letters/signs.txt",
+        "letters/accents.txt"
+    ]
 );
 
 #[cfg(test)]

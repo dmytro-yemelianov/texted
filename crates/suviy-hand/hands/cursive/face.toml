@@ -1,0 +1,20 @@
+# Lengths are in x-heights unless a line says otherwise. docs/handwriting-format.md explains
+# every key.
+format = 1
+id = "cursive"
+name = "Почерк"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+source = "Drawn for Suviy after Ukrainian school handwriting"
+
+[pen]
+x_height = 0.37 # of an em
+baseline = 0.76 # of an em, from the top of the line
+slant = 0.24
+hair = 0.084 # the stroke of the round nib
+
+[accents] # where the accents of accents.txt sit
+at = 0.44 # of the letter's width
+small = 1.3 # their foot above small letters
+capital = 1.62 # and above capitals, which
+crouch = 0.8 # shrink to make room
