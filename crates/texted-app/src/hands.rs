@@ -5,21 +5,37 @@ use crate::{
     graphics::CachedGlyph,
 };
 use std::sync::Arc;
+pub(crate) mod library;
 pub(crate) use suviy_hand::Context;
 use suviy_hand::{hands, Face, Flourishes, Style};
 
-/// The face whose letters this family writes, if it is written by hand.
-pub(crate) fn face(family: VectorFontFamily) -> Option<&'static Face> {
-    match family {
-        VectorFontFamily::Cursive => Some(hands::cursive()),
-        VectorFontFamily::Chancery => Some(hands::chancery()),
-        VectorFontFamily::Bastarda => Some(hands::bastarda()),
-        _ => None,
+/// A face that stays as it is while someone writes with it.
+pub(crate) enum Held {
+    BuiltIn(&'static Face),
+    Own(Arc<Face>),
+}
+impl std::ops::Deref for Held {
+    type Target = Face;
+    fn deref(&self) -> &Face {
+        match self {
+            Self::BuiltIn(face) => face,
+            Self::Own(face) => face,
+        }
     }
+}
+/// The face whose letters this family writes, if it is written by hand.
+pub(crate) fn face(family: VectorFontFamily) -> Option<Held> {
+    Some(match family {
+        VectorFontFamily::Cursive => Held::BuiltIn(hands::cursive()),
+        VectorFontFamily::Chancery => Held::BuiltIn(hands::chancery()),
+        VectorFontFamily::Bastarda => Held::BuiltIn(hands::bastarda()),
+        VectorFontFamily::Own(id) => Held::Own(library::face(id)?),
+        VectorFontFamily::CormorantGaramond | VectorFontFamily::Caveat => return None,
+    })
 }
 /// Who writes one character of a text.
 pub(crate) struct Writer<'a> {
-    pub face: &'static Face,
+    pub face: &'a Face,
     /// The characters it sees, and where among them this one is. Two hands never join.
     pub chars: &'a [char],
     pub at: usize,
@@ -29,15 +45,14 @@ pub(crate) struct Writer<'a> {
     pub drop: f32,
 }
 impl<'a> Writer<'a> {
-    /// Characters the family's face lacks are written by the plain hand, at a size that
+    /// Characters the `own` face lacks are written by the plain hand, at a size that
     /// matches.
     pub fn new(
-        family: VectorFontFamily,
+        own: &'a Face,
         flourishes: appearance::Flourishes,
         chars: &'a [char],
         at: usize,
     ) -> Option<Self> {
-        let own = face(family)?;
         let mut writer = Self {
             face: own,
             chars,

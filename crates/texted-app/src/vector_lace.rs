@@ -206,7 +206,10 @@ impl Layer {
         cluster: &page::ShapedCluster,
     ) -> Option<Arc<Glyph>> {
         let mut key = crate::publication_vector::glyph_key(&glyph_for(cluster));
-        key.push(family as u32);
+        // Handwriting takes its outlines from the same font, whoever writes.
+        key.push(u32::from(
+            family.handwritten() || family == crate::appearance::VectorFontFamily::Caveat,
+        ));
         if let Some(geometry) = self.glyphs.get(&key) {
             return geometry.clone();
         }

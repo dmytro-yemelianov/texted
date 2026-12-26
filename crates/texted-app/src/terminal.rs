@@ -260,6 +260,11 @@ fn application_with_graphics(
     } else {
         Renderer::cells(output)
     };
+    if graphics.is_some() {
+        if let Some(path) = crate::hands::library::default_path() {
+            crate::hands::library::watch(path);
+        }
+    }
     let app = App::from_shell(
         Shell {
             host: host.clone(),

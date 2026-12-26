@@ -29,12 +29,21 @@ struct Ink {
 type WrittenKey = (char, hands::Context, u32, u8);
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
+    face: Option<hands::Held>,
     pub(crate) source: Option<texted_buffer::BufferSnapshot>,
     shapes: RefCell<BoundedCache<String, Arc<ShapedText>>>,
     ink: BoundedCache<Vec<u32>, Option<Ink>>,
     cursive: BoundedCache<WrittenKey, Vec<Arc<CachedGlyph>>>,
     /// By the letter a join leaves and the one it reaches.
     connections: BoundedCache<(WrittenKey, WrittenKey), Arc<CachedGlyph>>,
+}
+fn writer<'a>(
+    face: &'a Option<hands::Held>,
+    settings: &VectorTypography,
+    chars: &'a [char],
+    at: usize,
+) -> Option<hands::Writer<'a>> {
+    hands::Writer::new(face.as_ref()?, settings.flourishes, chars, at)
 }
 /// A share of the fastest pace.
 fn hurry(pace: u8) -> f32 {
@@ -45,6 +54,7 @@ impl VectorFont {
         settings.normalize();
         Self {
             settings,
+            face: hands::face(settings.family),
             source: None,
             shapes: RefCell::new(BoundedCache::new(256, 8 * 1024 * 1024)),
             ink: BoundedCache::new(2048, 8 * 1024 * 1024),
@@ -54,14 +64,11 @@ impl VectorFont {
     }
     /// The width in ems of a letter the pen writes, or `None` for one set from the font.
     fn written_advance(&self, chars: &[char], at: usize) -> Option<f32> {
-        match self.writer(chars, at) {
+        match writer(&self.face, &self.settings, chars, at) {
             Some(w) => Some(w.face.advance(chars[at], w.context)? * w.size),
             // A face may set its own space.
-            None => hands::face(self.settings.family)?.advance(chars[at], Default::default()),
+            None => self.face.as_ref()?.advance(chars[at], Default::default()),
         }
-    }
-    fn writer<'a>(&self, chars: &'a [char], at: usize) -> Option<hands::Writer<'a>> {
-        hands::Writer::new(self.settings.family, self.settings.flourishes, chars, at)
     }
     pub(crate) fn shape(&self, text: &str) -> Arc<ShapedText> {
         let key = text.to_owned();
@@ -197,7 +204,7 @@ impl VectorFont {
         for run in &shaped.runs {
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
                 let at = run.source.start;
-                let Some(writer) = self.writer(&chars, at) else {
+                let Some(writer) = writer(&self.face, &self.settings, &chars, at) else {
                     continue;
                 };
                 let ch = chars[at];

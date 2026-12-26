@@ -76,6 +76,8 @@ pub(crate) struct App {
     render_failure: Option<String>,
     font: FontEngine,
     ui_font: FontEngine,
+    /// The handwriting faces last seen, each with its reading.
+    hands: Vec<(crate::appearance::VectorFontFamily, u64)>,
     appearance: AppearanceUi,
     preferences: Option<Preferences>,
     draws: DrawList,
@@ -249,6 +251,7 @@ impl App {
             render_failure: None,
             font,
             ui_font,
+            hands: Vec::new(),
             appearance,
             preferences,
             draws: DrawList::default(),
@@ -1252,6 +1255,37 @@ impl App {
         }
         if let Some(intent) = intent {
             self.intent(intent);
+        }
+    }
+    /// Writes the text anew when the face it is written with was saved.
+    fn poll_hands(&mut self) {
+        use crate::{appearance::VectorFontFamily, hands::library};
+        let current = |family| match family {
+            VectorFontFamily::Own(id) => library::reading(id),
+            _ => 0,
+        };
+        let faces: Vec<_> = VectorFontFamily::available()
+            .into_iter()
+            .map(|f| (f, current(f)))
+            .collect();
+        if faces != self.hands {
+            let family = self.appearance.settings.vector_typography.family;
+            let old = self.hands.iter().find(|(f, _)| *f == family);
+            let changed = old.map_or(0, |(_, reading)| *reading) != current(family);
+            self.hands = faces;
+            self.appearance.forget_hands();
+            if changed && !self.window.is_cells() {
+                self.font = FontEngine::with_editor_settings(&self.appearance.settings);
+                self.refresh_lace_face();
+            }
+            self.window.request_redraw();
+        }
+        for news in library::news() {
+            self.session.message = Some(match news {
+                library::News::Updated(name) => format!("Шрифт «{name}» оновлено"),
+                library::News::Broken(why) => format!("Шрифт не прочитано: {why}"),
+            });
+            self.window.request_redraw();
         }
     }
     fn appearance_changed(&mut self, before: Appearance) {
@@ -2363,6 +2397,7 @@ impl App {
                 self.begin_quit();
             }
         }
+        self.poll_hands();
         self.poll_dialogs();
         let action = self.diary_browser.poll();
         self.diary_action(action);
@@ -3575,6 +3610,56 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_saved_face_changes_the_text_on_screen() {
+        use crate::{appearance::VectorFontFamily, hands::library};
+        let host = Host::graphics(
+            crate::kitty::Size {
+                columns: 100,
+                rows: 40,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let mut app = App::from_shell(
+            Shell {
+                host,
+                renderer: RenderBackend::cells(None),
+                menus: None,
+                wake: Arc::new(|| {}),
+                preferences: None,
+            },
+            vec![],
+        );
+        let root = library::tests::folder("window");
+        let id = "window-test";
+        library::tests::save(&root, id, id, &library::tests::letters(1.));
+        let mut publish = library::tests::publish_face(&root);
+        let family: VectorFontFamily = format!("hand:{id}").try_into().unwrap();
+        assert_eq!(family.name(), id, "a missing face is known by its id");
+        let before = app.appearance.settings.clone();
+        app.appearance.settings.editor_render = crate::appearance::EditorRender::Vector;
+        app.appearance.settings.vector_typography.family = family;
+        app.appearance_changed(before);
+        let width = |app: &App| {
+            let shape = app.font.vector_font().unwrap().shape("а");
+            shape.metrics.carets[1]
+        };
+        let fallback = width(&app);
+        publish();
+        app.tick();
+        assert_eq!(family.name(), "Моя рука");
+        let narrow = width(&app);
+        assert_ne!(narrow, fallback);
+        library::tests::save(&root, id, id, &library::tests::letters(1.5));
+        publish();
+        assert_eq!(width(&app), narrow, "the window follows on its next tick");
+        app.tick();
+        assert!((width(&app) / narrow - 1.5).abs() < 0.01);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
     #[test]
     fn typed_letters_keep_the_pace_of_typing_and_pasted_text_stays_calm() {
         let host = Host::graphics(

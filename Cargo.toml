@@ -19,3 +19,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 crossbeam-channel = "0.5"
+
+# Its tests write every pair of letters, which takes a minute without optimisation.
+[profile.dev.package.suviy-hand]
+opt-level = 2
