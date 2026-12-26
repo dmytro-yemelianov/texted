@@ -2,13 +2,19 @@
 //!
 //! Lines run exactly to the cell's edges, so that neighbours meet; only their middles
 //! tremble.
-use super::{Entry, Exit, Form, Letter, Mood, Node};
-use crate::cursive::{BASELINE, LINE, X_HEIGHT};
+use crate::{
+    cursive::LINE,
+    face::{Entry, Letter, Node, Pen},
+};
 use std::collections::HashMap;
 
-pub(crate) const TOP: f32 = BASELINE / X_HEIGHT;
-pub(crate) const BOTTOM: f32 = (BASELINE - LINE) / X_HEIGHT;
-const MIDDLE: f32 = (TOP + BOTTOM) / 2.;
+/// The top of the line, in x-heights.
+pub(crate) fn top(pen: &Pen) -> f32 {
+    pen.baseline / pen.x_height
+}
+pub(crate) fn bottom(pen: &Pen) -> f32 {
+    (pen.baseline - LINE) / pen.x_height
+}
 /// Half the distance between the two lines of a double frame.
 const GAP: f32 = 0.13;
 
@@ -37,41 +43,55 @@ const FRAMES: &[(char, [u8; 4])] = &[
     ('╩', [2, 2, 0, 2]),
     ('╬', [2, 2, 2, 2]),
 ];
-const ROUND: &[(char, [f32; 2])] = &[
-    ('╭', [1., BOTTOM]),
-    ('╮', [0., BOTTOM]),
-    ('╰', [1., TOP]),
-    ('╯', [0., TOP]),
+/// Round corners: the side they reach, and whether they turn up.
+const ROUND: &[(char, f32, bool)] = &[
+    ('╭', 1., false),
+    ('╮', 0., false),
+    ('╰', 1., true),
+    ('╯', 0., true),
 ];
-/// Shaded blocks: left, right, bottom and top of the filled part, line distance, crossed.
+/// Shaded blocks: left, right, bottom and top of the filled part (−1 the cell's
+/// foot, 0 its middle, 1 its top), line distance, crossed.
 type Shade = (char, [f32; 4], f32, bool);
 const SHADES: &[Shade] = &[
-    ('░', [0., 1., BOTTOM, TOP], 0.42, false),
-    ('▒', [0., 1., BOTTOM, TOP], 0.24, false),
-    ('▓', [0., 1., BOTTOM, TOP], 0.24, true),
-    ('█', [0., 1., BOTTOM, TOP], 0.085, false),
-    ('▀', [0., 1., MIDDLE, TOP], 0.085, false),
-    ('▄', [0., 1., BOTTOM, MIDDLE], 0.085, false),
-    ('▌', [0., 0.5, BOTTOM, TOP], 0.085, false),
-    ('▐', [0.5, 1., BOTTOM, TOP], 0.085, false),
+    ('░', [0., 1., -1., 1.], 0.42, false),
+    ('▒', [0., 1., -1., 1.], 0.24, false),
+    ('▓', [0., 1., -1., 1.], 0.24, true),
+    ('█', [0., 1., -1., 1.], 0.085, false),
+    ('▀', [0., 1., 0., 1.], 0.085, false),
+    ('▄', [0., 1., -1., 0.], 0.085, false),
+    ('▌', [0., 0.5, -1., 1.], 0.085, false),
+    ('▐', [0.5, 1., -1., 1.], 0.085, false),
 ];
 
-fn line(points: &[[f32; 2]]) -> Vec<Node> {
-    points.iter().map(|&at| Node { at, sharp: true }).collect()
+/// The frame of one character cell.
+struct Cell {
+    top: f32,
+    middle: f32,
+    bottom: f32,
+    hair: f32,
 }
-fn frame(sides: [u8; 4]) -> Vec<Vec<Node>> {
-    let center = [0.5, MIDDLE];
-    let ends = [[0.5, TOP], [1., MIDDLE], [0.5, BOTTOM], [0., MIDDLE]];
+impl Cell {
+    fn node(&self, [x, y]: [f32; 2], sharp: bool) -> Node {
+        let w = self.hair;
+        Node { x, y, w, sharp }
+    }
+    fn line(&self, points: &[[f32; 2]]) -> Vec<Node> {
+        points.iter().map(|&at| self.node(at, true)).collect()
+    }
+}
+fn frame(cell: &Cell, sides: [u8; 4]) -> Vec<Vec<Node>> {
+    let (top, middle, bottom) = (cell.top, cell.middle, cell.bottom);
+    let line = |points: &[[f32; 2]]| cell.line(points);
+    let center = [0.5, middle];
+    let ends = [[0.5, top], [1., middle], [0.5, bottom], [0., middle]];
     let ways = [[0., 1.], [1., 0.], [0., -1.], [-1., 0.]];
     let there: Vec<usize> = (0..4).filter(|&i| sides[i] > 0).collect();
     if there.iter().any(|&i| sides[i] == 1) {
         return match there[..] {
             // One line, or one turn, without lifting the pen.
             [a, b] => {
-                let middle = Node {
-                    at: center,
-                    sharp: (b - a) != 2,
-                };
+                let middle = cell.node(center, (b - a) != 2);
                 let mut stroke = line(&[ends[a], ends[b]]);
                 stroke.insert(1, middle);
                 vec![stroke]
@@ -110,8 +130,19 @@ fn frame(sides: [u8; 4]) -> Vec<Vec<Node>> {
     }
     strokes
 }
-fn shade([left, right, bottom, top]: [f32; 4], step: f32, crossed: bool) -> Vec<Vec<Node>> {
+fn shade(
+    cell: &Cell,
+    [left, right, low, high]: [f32; 4],
+    step: f32,
+    crossed: bool,
+) -> Vec<Vec<Node>> {
     const RISE: f32 = 0.5;
+    let edge = |share: f32| match share {
+        s if s < 0. => cell.bottom,
+        s if s > 0. => cell.top,
+        _ => cell.middle,
+    };
+    let (bottom, top) = (edge(low), edge(high));
     let mut strokes = Vec::new();
     for way in [1., -1.].into_iter().take(1 + usize::from(crossed)) {
         let slope = RISE * way;
@@ -125,49 +156,40 @@ fn shade([left, right, bottom, top]: [f32; 4], step: f32, crossed: bool) -> Vec<
             let (a, b) = (at(bottom).min(at(top)), at(bottom).max(at(top)));
             let (from, to) = (left.max(a), right.min(b));
             if to - from > 0.02 {
-                strokes.push(line(&[[from, y(from)], [to, y(to)]]));
+                strokes.push(cell.line(&[[from, y(from)], [to, y(to)]]));
             }
         }
     }
     strokes
 }
-pub(super) fn add(all: &mut HashMap<char, Letter>) {
+/// Gives a face the frames and shading it does not draw itself.
+pub(crate) fn add(all: &mut HashMap<char, Letter>, pen: &Pen) {
+    let (top, bottom) = (top(pen), bottom(pen));
+    let cell = Cell {
+        top,
+        middle: (top + bottom) / 2.,
+        bottom,
+        hair: pen.hair,
+    };
     let mut put = |ch: char, strokes: Vec<Vec<Node>>| {
-        let form = Form {
-            mood: Mood::Any,
-            lead: Vec::new(),
-            smooth: false,
-            strokes,
-            leave: None,
-            low: None,
-        };
-        let letter = Letter {
-            width: 1.,
-            entry: Entry::Grid,
-            exit: Exit::Lift,
-            forms: vec![form],
-            marks: Vec::new(),
-        };
-        assert!(all.insert(ch, letter).is_none(), "{ch} is authored twice");
+        let letter = Letter::plain(1., Entry::Grid, strokes);
+        all.entry(ch).or_insert(letter);
     };
     for &(ch, sides) in FRAMES {
-        put(ch, frame(sides));
+        put(ch, frame(&cell, sides));
     }
-    for &(ch, [side, end]) in ROUND {
-        let bend = if end == TOP { 0.4 } else { -0.4 };
+    for &(ch, side, up) in ROUND {
+        let (bend, end) = if up { (0.4, top) } else { (-0.4, bottom) };
         let near = 0.5 + (side - 0.5) * 0.5;
         let stroke = [
-            [side, MIDDLE],
-            [near, MIDDLE + bend * 0.12],
-            [0.5, MIDDLE + bend],
+            [side, cell.middle],
+            [near, cell.middle + bend * 0.12],
+            [0.5, cell.middle + bend],
             [0.5, end],
         ];
-        put(
-            ch,
-            vec![stroke.map(|at| Node { at, sharp: false }).to_vec()],
-        );
+        put(ch, vec![stroke.map(|at| cell.node(at, false)).to_vec()]);
     }
     for &(ch, part, step, crossed) in SHADES {
-        put(ch, shade(part, step, crossed));
+        put(ch, shade(&cell, part, step, crossed));
     }
 }

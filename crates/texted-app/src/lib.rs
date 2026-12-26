@@ -15,7 +15,8 @@ pub(crate) mod initials;
 #[doc(hidden)]
 pub fn handwriting_font_source() -> String {
     let space = outline_font::advance(appearance::VectorFontFamily::Caveat, ' ');
-    suviy_hand::cursive::font_source(space)
+    let source = suviy_hand::hands::cursive().font_source(space);
+    source.expect("the plain hand fits a font")
 }
 pub mod input;
 pub mod journal;
