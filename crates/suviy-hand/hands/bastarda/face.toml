@@ -12,13 +12,13 @@ x_height = 0.33 # of an em
 baseline = 0.76 # of an em, from the top of the line
 slant = 0.20
 hair = 0.035 # the thinnest stroke
-spacing = 0.03 # added to every letter
+spacing = 0.02 # added to every letter
 space = 0.95 # between words
-nib = { angle = 20, width = 0.14 } # a broad edge: strokes across it are wide
+nib = { angle = 32, width = 0.165 } # a broad edge: strokes across it are wide
 
 [variation]
-stray = 0.012 # how far every point wanders
-weight = 0.05 # how much heavier or lighter a letter may be
+stray = 0.020 # how far every point wanders
+weight = 0.08 # how much heavier or lighter a letter may be
 
 [hurry] # what writing at full speed adds
 slant = 0.18

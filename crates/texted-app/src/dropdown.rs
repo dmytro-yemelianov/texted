@@ -64,11 +64,22 @@ impl Popup {
         total: usize,
         label_width: usize,
     ) -> Self {
+        let row_height = if compact { 16 } else { 32 };
+        Self::with_rows(anchor, size, compact, total, label_width, row_height)
+    }
+    /// A list whose rows need more height than a label.
+    pub fn with_rows(
+        anchor: Rect,
+        size: (usize, usize),
+        compact: bool,
+        total: usize,
+        label_width: usize,
+        row_height: usize,
+    ) -> Self {
         let (width, height) = size;
         let margin = 8;
         let inset_x = 8;
         let inset_y = if compact { 8 } else { 16 };
-        let row_height = if compact { 16 } else { 32 };
         let visible = (height.saturating_sub(2 * margin + 2 * inset_y) / row_height)
             .clamp(1, 12)
             .min(total.max(1));
