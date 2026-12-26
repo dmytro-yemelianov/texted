@@ -403,6 +403,21 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn a_row_ends_on_itself_even_where_a_long_line_wraps() {
+        let text = "Довгий рядок про дорогу додому, де чекають. ".repeat(6);
+        let (mut reader, root) = reader("rows", Some(&text));
+        let page = reader.page();
+        let [_, top, _, high] = page.caret_box(3);
+        let end = page.nearest(900.0, top + high / 2.0);
+        assert!(end > 3 && end < page.len() / 2);
+        assert_eq!(page.caret_box(end)[1], top, "the end of the first row");
+        let next = page.nearest(0.0, top + high * 1.5);
+        assert_eq!(page.caret_box(next)[1], top + high);
+        assert!(next > end && next <= end + 1, "{end} {next}");
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn a_touch_finds_the_caret_where_it_is_drawn() {
         let long = "Довгий абзац про дорогу, яка не закінчується за обрієм. ".repeat(60);
         let (mut reader, root) = reader("caret", Some(&long));

@@ -44,7 +44,38 @@ final class Words: UITextInputStringTokenizer {
             let after = paper.text(in: Span(at..<at + 1)) ?? ""
             if before == "\n" || after.isEmpty || after == "\n" { return true }
         }
+        if granularity == .line, let paper, let at = (position as? Place)?.at {
+            let row = paper.row(at)
+            return at == (back(direction) ? row.lowerBound : row.upperBound)
+        }
         return super.isPosition(position, atBoundary: granularity, inDirection: direction)
+    }
+
+    // Only the page knows where its rows end, for Command and an arrow.
+    private func back(_ direction: UITextDirection) -> Bool {
+        direction == .storage(.backward) || direction == .layout(.left) || direction == .layout(.up)
+    }
+    override func position(
+        from position: UITextPosition, toBoundary granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> UITextPosition? {
+        guard granularity == .line, let paper, let at = (position as? Place)?.at else {
+            return super.position(from: position, toBoundary: granularity, inDirection: direction)
+        }
+        let row = paper.row(at)
+        return Place(back(direction) ? row.lowerBound : row.upperBound)
+    }
+    override func isPosition(
+        _ position: UITextPosition, withinTextUnit granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> Bool {
+        granularity == .line || super.isPosition(position, withinTextUnit: granularity, inDirection: direction)
+    }
+    override func rangeEnclosingPosition(
+        _ position: UITextPosition, with granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> UITextRange? {
+        guard granularity == .line, let paper, let at = (position as? Place)?.at else {
+            return super.rangeEnclosingPosition(position, with: granularity, inDirection: direction)
+        }
+        return Span(paper.row(at))
     }
 }
 
@@ -259,6 +290,15 @@ extension Paper: UITextInput {
             return Place(Int(suviy_nearest(reader, caret.x, caret.y + (rows + 0.5) * caret.height)))
         @unknown default: return nil
         }
+    }
+
+    /// The row of the page a caret stands on.
+    func row(_ at: Int) -> Range<Int> {
+        guard let reader else { return at..<at }
+        let caret = suviy_caret(reader, UInt(at))
+        let middle = caret.y + caret.height / 2
+        let start = Int(suviy_nearest(reader, 0, middle))
+        return start..<max(start, Int(suviy_nearest(reader, Float(bounds.width * contentScaleFactor), middle)))
     }
 
     /// Moves by whole letters, so a caret never stands inside an emoji.

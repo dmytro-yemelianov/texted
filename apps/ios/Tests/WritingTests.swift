@@ -143,7 +143,8 @@ final class WritingTests: XCTestCase {
         keep("other-program")
     }
 
-    func testAHardwareKeyboardMovesSelectsAndCopies() {
+    /// Runs last: after a hardware key the keyboard on the screen has no Latin side any more.
+    func testWithAHardwareKeyboard() {
         open("Мамо, пишу тобі")
         touch(Double(paper.frame.width) - 60, 20)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
@@ -169,6 +170,9 @@ final class WritingTests: XCTestCase {
         paper.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
         paper.typeText("!")
         wait { self.text == "!О, \nМамо, пишу ще вам" }
+        paper.typeKey(right, modifierFlags: .command)
+        paper.typeText("так")
+        wait { self.text == "!О, так\nМамо, пишу ще вам" }
         keep("hardware-keyboard")
     }
 }
