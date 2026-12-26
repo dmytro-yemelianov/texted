@@ -37,7 +37,7 @@ jobs:
         if: matrix.runner == 'macos-15'
         run: |
           rustup target add --toolchain 1.88.0 aarch64-apple-ios
-          cargo check --locked -p texted-app --lib --target aarch64-apple-ios
+          cargo check --locked -p suviy-ios --target aarch64-apple-ios
       - name: Rust regression tests
         run: cargo test --locked --workspace
       - name: Font asset and packaging regression tests
@@ -51,6 +51,34 @@ jobs:
           ./target/release/texted --dump-grid 80x24 README.md > target/cell-grid.json
           python3 scripts/smoke_terminal.py --binary target/release/texted-tui
           python3 scripts/smoke_terminal_graphics.py --binary target/release/texted-tui
+
+  ipad:
+    name: Reader on iPad
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and XcodeGen
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup target add --toolchain 1.88.0 aarch64-apple-ios-sim
+          brew install xcodegen
+      - name: Scroll, pinch and turn a text in the simulator
+        working-directory: apps/ios
+        run: |
+          xcodegen
+          device=$(xcrun simctl list devices available | grep -m1 'iPad Pro 11' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild -project Suviy.xcodeproj -scheme Suviy -destination "id=$device" \
+            -derivedDataPath build -resultBundlePath build/tests.xcresult test
+      - name: Keep the test pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: iPad-tests
+          path: apps/ios/build/tests.xcresult
+          if-no-files-found: ignore
 
   package:
     name: Universal macOS delivery

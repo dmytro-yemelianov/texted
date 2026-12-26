@@ -37,7 +37,14 @@ pub(crate) struct Viewport {
     vertical_remainder: f64,
     follow_caret: bool,
     top_padding_rows: usize,
+    /// Pages for reading by touch: no caret or line numbers, wide margins, and the
+    /// paper stops anywhere, not only at a whole row.
+    pub reading: bool,
+    /// The character that must stay in the top row while rows are laid out anew.
+    anchor: Option<(usize, usize)>,
 }
+/// Rows drawn below the page, so a page moved up by part of a row has no gap.
+const READING_MARGIN: f32 = 2.0;
 impl Viewport {
     pub fn new(wake: impl Fn() + Send + 'static) -> Self {
         Self {
@@ -58,11 +65,80 @@ impl Viewport {
             vertical_remainder: 0.0,
             follow_caret: true,
             top_padding_rows: 0,
+            reading: false,
+            anchor: None,
         }
+    }
+    /// How far the page is moved up from its top row, in pixels.
+    pub fn shift(&self) -> f32 {
+        match self.current.as_ref().filter(|_| self.reading) {
+            Some(frame) => (self.vertical_remainder as f32 * frame.config.line_height_px).round(),
+            None => 0.0,
+        }
+    }
+    /// Keeps the same text at the top when the next frame has other letters or width.
+    pub fn hold(&mut self) {
+        self.anchor = self
+            .current
+            .as_ref()
+            .and_then(|frame| frame.layout.visible_lines.first())
+            .map(|row| (row.line_index, row.start_col));
+    }
+    /// How much of the document lies above the page, from 0 to 1.
+    pub fn progress(&self, snapshot: &BufferSnapshot) -> f32 {
+        let last = snapshot.total_lines.saturating_sub(1).max(1);
+        (self.top_line as f32 / last as f32).min(1.0)
+    }
+    /// Moves the page up by `dy` pixels; false when it is already at that end.
+    pub fn read_on(&mut self, dy: f64, snapshot: &BufferSnapshot, font: &FontEngine) -> bool {
+        let Some(frame) = self.current.as_ref() else {
+            return false;
+        };
+        let line = f64::from(font.line_height_px);
+        let before = (self.top_line, self.top_wrap_row, self.vertical_remainder);
+        self.vertical_remainder += dy / line;
+        let rows = self.vertical_remainder.floor();
+        self.vertical_remainder -= rows;
+        let mut config = frame.config;
+        (config.top_line, config.top_wrap_row) = (self.top_line, self.top_wrap_row);
+        let rows = rows as i32;
+        let moved = config.scroll_rows_counted_with(snapshot, rows, font.measurer());
+        if rows < 0 && moved < rows.unsigned_abs() as usize {
+            self.vertical_remainder = 0.0;
+        }
+        // The last line comes to rest at the bottom, never above it.
+        let page = f64::from(frame.config.height_px) / line - f64::from(READING_MARGIN);
+        let mut end = config;
+        end.top_line = snapshot.total_lines - 1;
+        end.top_wrap_row = end
+            .wrap_rows_with(snapshot, end.top_line, font.measurer())
+            .count()
+            - 1;
+        let above = (page - 1.0).max(0.0);
+        let whole = above.ceil() as i32;
+        let end_rows = end.scroll_rows_counted_with(snapshot, -whole, font.measurer());
+        let rest = if end_rows < whole as usize {
+            0.0
+        } else {
+            f64::from(whole) - above
+        };
+        if (
+            config.top_line,
+            config.top_wrap_row,
+            self.vertical_remainder,
+        ) > (end.top_line, end.top_wrap_row, rest)
+        {
+            config = end;
+            self.vertical_remainder = rest;
+        }
+        self.top_line = config.top_line;
+        self.top_wrap_row = config.top_wrap_row;
+        before != (self.top_line, self.top_wrap_row, self.vertical_remainder)
     }
     pub fn input(&mut self, snap: bool) {
         self.caret = true;
         self.blink = Instant::now();
+        let snap = snap && !self.reading;
         self.snap |= snap;
         if snap {
             self.follow_caret = true;
@@ -72,6 +148,8 @@ impl Viewport {
         self.top_line = 0;
         self.top_wrap_row = 0;
         self.top_padding_rows = 0;
+        self.vertical_remainder = 0.0;
+        self.anchor = None;
         self.current = None;
         self.horizontal.reset();
         self.bar = None;
@@ -100,6 +178,10 @@ impl Viewport {
         let Some(frame) = self.current.as_ref() else {
             return;
         };
+        if self.reading {
+            self.read_on(-dy, snapshot, font);
+            return;
+        }
         let mut dy = dy;
         if !self.wrap {
             let (h, v) = crate::horizontal_scroll::wheel_axes(dx, dy, shift);
@@ -182,6 +264,12 @@ impl Viewport {
             self.caret = !self.caret;
             self.blink = Instant::now();
         }
+        let centred = self.typewriter || self.reading;
+        let height = if self.reading {
+            height + (READING_MARGIN * font.line_height_px).ceil() as usize
+        } else {
+            height
+        };
         let text_height = height.saturating_sub(if self.wrap { 0 } else { BAR_HEIGHT });
         let (cur_line, cur_col) = snap.offset_to_line_col(snap.cursor_offset);
         let visible_rows = (text_height as f32 / font.line_height_px).floor() as usize;
@@ -195,10 +283,10 @@ impl Viewport {
         }
         let (gutter_w, _, line_digits) = compute_gutter_metrics(
             snap.total_lines,
-            self.line_numbers && !self.typewriter,
+            self.line_numbers && !centred,
             font.char_width_px,
         );
-        let inset = if self.typewriter {
+        let inset = if centred {
             self.text_inset
                 .max(
                     (width as f32
@@ -212,7 +300,7 @@ impl Viewport {
             self.text_inset
         };
         let mut config = ViewportConfig {
-            width_px: width as f32 - if self.typewriter { inset } else { 0.0 },
+            width_px: width as f32 - if centred { inset } else { 0.0 },
             height_px: text_height as f32,
             line_height_px: font.line_height_px,
             char_width_px: font.char_width_px,
@@ -229,12 +317,18 @@ impl Viewport {
                 self.horizontal.first_col
             },
             word_wrap: self.wrap,
-            show_line_numbers: self.line_numbers && !self.typewriter,
+            show_line_numbers: self.line_numbers && !centred,
             line_number_gutter_width_px: gutter_w,
             text_inset_px: inset.round(),
             text_top_px: 0.0,
             initials: self.initials,
         };
+        if let Some((line, col)) = self.anchor.take().filter(|_| self.reading) {
+            config.top_line = line.min(snap.total_lines - 1);
+            config.top_wrap_row = config
+                .wrap_rows_with(snap, config.top_line, font.measurer())
+                .row_of(col);
+        }
         config.top_line = config.top_line.min(snap.total_lines - 1);
         if !self.wrap {
             config.top_wrap_row = 0;

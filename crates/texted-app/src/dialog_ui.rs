@@ -224,6 +224,13 @@ pub(crate) fn channel(wake: Wake) -> (Client, DialogUi) {
     )
 }
 impl DialogUi {
+    /// What went wrong, if that is all the dialog says.
+    pub fn error(&self) -> Option<String> {
+        match &self.active.as_ref()?.request.kind {
+            Kind::Error { message } => Some(message.clone()),
+            _ => None,
+        }
+    }
     pub fn open(&self) -> bool {
         self.active.is_some()
     }

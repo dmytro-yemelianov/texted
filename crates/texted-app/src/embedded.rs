@@ -1,0 +1,284 @@
+//! The editor inside a shell that owns the screen, the gestures and the files.
+//! The iOS app uses it through `suviy-ios`. For now it only reads.
+use crate::{
+    app::{App, Shell},
+    appearance::{Appearance, EditorRender, Theme, VectorFontFamily},
+    cursor_ui::Shape,
+    events::{Event, WindowEvent},
+    gpu,
+    surface::{Host, PhysicalSize, Renderer, SystemWindow},
+    Wake,
+};
+use std::{
+    ffi::c_void,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Instant,
+};
+/// The shell's view, as far as the editor needs it.
+struct View {
+    size: Mutex<PhysicalSize>,
+    redraw: AtomicBool,
+    wake: Wake,
+}
+impl SystemWindow for View {
+    fn inner_size(&self) -> PhysicalSize {
+        *self.size.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn request_redraw(&self) {
+        if !self.redraw.swap(true, Ordering::AcqRel) {
+            (self.wake)();
+        }
+    }
+    fn set_title(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+    fn set_minimized(&self, _: bool) {}
+    fn focus_window(&self) {}
+    fn set_cursor_visible(&self, _: bool) {}
+    fn set_cursor_shape(&self, _: Shape) {}
+}
+/// What the shell does after a frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Next {
+    /// Something waits to be drawn, so call on the next screen refresh.
+    pub again: bool,
+    /// Otherwise call after this many seconds, or when woken.
+    pub after: f64,
+}
+pub struct Reader {
+    app: App,
+    view: Arc<View>,
+}
+/// How text looks before the reader chose anything: written by hand, about 26 points high.
+fn first_look(scale: f64) -> Appearance {
+    let mut look = Appearance {
+        editor_render: EditorRender::Vector,
+        ..Default::default()
+    };
+    look.vector_typography.family = VectorFontFamily::Cursive;
+    look.vector_typography.size_px = (26.0 * scale).round().clamp(12.0, 96.0) as u16;
+    look
+}
+impl Reader {
+    /// Opens `file` on a `CAMetalLayer`. `wake` may be called from any thread.
+    ///
+    /// # Safety
+    /// `layer` must be a live `CAMetalLayer`, and the reader must stay on the main thread.
+    pub unsafe fn on_layer(
+        layer: *mut c_void,
+        size: (u32, u32),
+        scale: f64,
+        settings: PathBuf,
+        file: PathBuf,
+        wake: Wake,
+    ) -> Result<Self, String> {
+        let pixels = PhysicalSize::new(size.0.max(1), size.1.max(1));
+        // Safety: passed on from the caller.
+        let renderer = pollster::block_on(unsafe { gpu::Renderer::on_layer(layer, pixels) })?;
+        let renderer = Renderer::Native(Box::new(renderer));
+        Ok(Self::new(renderer, pixels, scale, settings, file, wake))
+    }
+    fn new(
+        renderer: Renderer,
+        size: PhysicalSize,
+        scale: f64,
+        settings: PathBuf,
+        file: PathBuf,
+        wake: Wake,
+    ) -> Self {
+        let view = Arc::new(View {
+            size: Mutex::new(size),
+            redraw: AtomicBool::new(true),
+            wake: wake.clone(),
+        });
+        let first = !settings.exists();
+        let mut app = App::from_shell(
+            Shell {
+                host: Host::native(view.clone()),
+                renderer,
+                menus: None,
+                wake,
+                preferences: Some(settings),
+            },
+            vec![file],
+        );
+        app.read_only();
+        if first {
+            app.restyle(|look| *look = first_look(scale));
+        }
+        app.event(Event::Window(WindowEvent::Focused(true)));
+        Self { app, view }
+    }
+    /// Does what is due and draws if anything changed.
+    pub fn frame(&mut self) -> Next {
+        self.app.event(Event::Idle);
+        if self.view.redraw.swap(false, Ordering::AcqRel) {
+            self.app.event(Event::Window(WindowEvent::RedrawRequested));
+        }
+        let wait = self
+            .app
+            .next_call()
+            .saturating_duration_since(Instant::now());
+        Next {
+            again: self.view.redraw.load(Ordering::Acquire),
+            after: wait.as_secs_f64(),
+        }
+    }
+    pub fn resize(&mut self, width: u32, height: u32) {
+        let size = PhysicalSize::new(width.max(1), height.max(1));
+        let old = std::mem::replace(
+            &mut *self.view.size.lock().unwrap_or_else(|e| e.into_inner()),
+            size,
+        );
+        if old != size {
+            self.app.reflow();
+        }
+    }
+    /// Moves the page up by `dy` pixels; false when it is already at that end.
+    pub fn scroll(&mut self, dy: f64) -> bool {
+        self.app.read_on(dy)
+    }
+    /// Letters' size in percent of the chosen one.
+    pub fn zoom(&self) -> u16 {
+        self.app.settings().text_scale()
+    }
+    pub fn set_zoom(&mut self, percent: u16) {
+        // Every size draws its letters anew, so sizes go in steps the eye still sees.
+        let percent = (percent.clamp(40, 400) + 2) / 5 * 5;
+        if percent != self.zoom() {
+            self.app
+                .restyle(|look| look.vector_typography.zoom_percent = percent);
+        }
+    }
+    /// Follows the system between light and dark.
+    pub fn set_dark(&mut self, dark: bool) {
+        let theme = if dark {
+            Theme::ModernDark
+        } else {
+            Theme::ModernLight
+        };
+        if self.app.settings().theme != theme {
+            self.app.restyle(|look| look.theme = theme);
+        }
+    }
+    /// The paper's colour as 0xRRGGBB, for the shell to continue around it.
+    pub fn paper(&self) -> u32 {
+        self.app
+            .settings()
+            .palette()
+            .map_or(0xffffff, |palette| palette.bg & 0xffffff)
+    }
+    /// Stops motion while the app is not in front.
+    pub fn set_active(&mut self, active: bool) {
+        self.app.event(Event::Window(WindowEvent::Focused(active)));
+    }
+    /// How much of the document lies above the page, from 0 to 1.
+    pub fn progress(&self) -> f32 {
+        self.app.progress()
+    }
+    /// What went wrong since the last call, for the shell to show.
+    pub fn take_error(&mut self) -> Option<String> {
+        self.app.take_error()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn reader(name: &str, text: Option<&str>) -> (Reader, PathBuf) {
+        let root = std::env::temp_dir().join(format!("suviy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("лист.txt");
+        if let Some(text) = text {
+            std::fs::write(&file, text).unwrap();
+        }
+        let settings = root.join("appearance.json");
+        let size = PhysicalSize::new(900, 1200);
+        let screen = crate::kitty::Size {
+            columns: 90,
+            rows: 60,
+            cell_width: 10,
+            cell_height: 20,
+        };
+        let paper = Renderer::kitty(screen, Box::new(std::io::sink()), Default::default());
+        let mut reader = Reader::new(paper, size, 2.0, settings, file, Arc::new(|| {}));
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        for _ in 0..3 {
+            while reader.frame().again || !reader.app.at_rest() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        (reader, root)
+    }
+    #[test]
+    fn a_page_moves_by_pixels_and_stops_at_both_ends() {
+        let text: String = (0..60)
+            .map(|i| format!("Рядок {i} про море, степ і дорогу додому, де чекають.\n"))
+            .collect();
+        let (mut reader, root) = reader("scroll", Some(&text));
+        assert!(!reader.scroll(-40.0), "the first page has nothing above");
+        assert!(reader.scroll(7.0));
+        assert_eq!(reader.app.page_shift(), 7.0, "a page stops between rows");
+        assert!(reader.scroll(-7.0));
+        assert!(!reader.scroll(-1.0));
+        assert_eq!(reader.progress(), 0.0);
+        while reader.scroll(500.0) {}
+        reader.frame();
+        let bottom = reader.app.last_row_bottom();
+        assert!((bottom - 1200.0).abs() <= 1.0, "{bottom}");
+        assert!(reader.progress() > 0.5);
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn the_same_words_stay_on_top_when_letters_or_the_screen_change() {
+        let long = "Довгий абзац про дорогу, яка не закінчується за обрієм. ".repeat(120);
+        let (mut reader, root) = reader("hold", Some(&long));
+        assert!(reader.scroll(900.0));
+        reader.frame();
+        let (_, from, to) = reader.app.top_row();
+        assert!(from > 0);
+        for change in [
+            (|r: &mut Reader| r.set_zoom(150)) as fn(&mut Reader),
+            |r| r.resize(1200, 900),
+            |r| r.set_dark(false),
+        ] {
+            let first = reader.app.top_row().1;
+            change(&mut reader);
+            reader.frame();
+            let (_, start, end) = reader.app.top_row();
+            assert!(
+                (start..end).contains(&first),
+                "{first} not in {start}..{end}"
+            );
+        }
+        assert!(to > from);
+        assert_eq!(reader.zoom(), 150);
+        reader.set_zoom(151);
+        assert_eq!(
+            reader.zoom(),
+            150,
+            "a tremble of the fingers changes nothing"
+        );
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_short_letter_stays_put_and_a_missing_one_says_why_once() {
+        let (mut short, root) = reader("short", Some("Лист із дороги"));
+        assert!(!short.scroll(50.0) && !short.scroll(-50.0));
+        assert!(short.take_error().is_none());
+        drop(short);
+        std::fs::remove_dir_all(root).unwrap();
+        let (mut missing, root) = reader("missing", None);
+        assert!(missing.take_error().is_some());
+        missing.frame();
+        assert!(missing.take_error().is_none());
+        drop(missing);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
