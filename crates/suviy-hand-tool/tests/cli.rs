@@ -41,6 +41,23 @@ fn a_face_is_checked_and_drawn() {
     assert_eq!(fs::read_to_string(face.join("face.toml")).unwrap(), FACE);
 }
 #[test]
+fn a_letter_that_runs_into_others_is_shown() {
+    let post = "  width 1\n  form plain\n    0.5,0 0.5,1\n";
+    let posts: String = "абвг"
+        .chars()
+        .map(|c| format!("letter {c}{post}"))
+        .collect();
+    let tight = "letter е  width 1\n  form tight\n    -0.45,0 -0.45,1 0.5,1\n";
+    let face = folder("tight-hand", &(posts + tight));
+    let out = face.join("proof.png");
+    let (code, text) = hand(&["proof".as_ref(), &face, &out]);
+    assert_eq!(code, Some(0), "{text}");
+    let line = "1. «е» form tight, crowded after other letters, ";
+    assert!(text.starts_with(line), "{text}");
+    assert!(text.contains("T: 1 suspects\n"), "{text}");
+    assert!(fs::read(&out).unwrap().starts_with(b"\x89PNG"));
+}
+#[test]
 fn a_mistake_is_named_by_file_and_line() {
     let face = folder(
         "broken-hand",

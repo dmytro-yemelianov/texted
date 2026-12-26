@@ -35,12 +35,20 @@ A letter keeps its form when others are added, except where a new form takes its
 ## Checking a face
 
     cargo run --release -p suviy-hand-tool -- check FOLDER
+    cargo run --release -p suviy-hand-tool -- proof FOLDER [OUT.png]
     cargo run --release -p suviy-hand-tool -- sheet FOLDER [OUT.png]
 
 `check` names the file and line of the first mistake it cannot read past. In a face that reads
 well it looks for faults, joins that stop short of the next letter and ink cut by the line, and
 fails if there are any. Notes tell what may be meant: missing letters, letters with one form,
 places where the pen lifts.
+
+`proof` writes every pair of letters and compares each with the rest of the face. It names the
+forms that sit badly next to others: crossed by a join, crowded, or so far apart that the gap
+looks like a space. A form to blame for many pairs is named once, the worst first, and the
+picture shows only those, under the same numbers. Suspects are for the eye to judge: a join
+across «х» is often as it should be. They are not faults, so `proof` never fails because of
+them.
 
 `sheet` draws every letter in all its forms, the joins and some words. Letters and forms are
 numbered, so a remark can name them. Frames and shading are left out.

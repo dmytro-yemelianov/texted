@@ -1,10 +1,14 @@
-//! `hand check` and `hand sheet`: what the author of a face needs besides a text editor.
+//! `hand check`, `hand proof` and `hand sheet`: what the author of a face needs besides a text editor.
 mod sheet;
 use std::{path::Path, process::ExitCode};
-use suviy_hand::Face;
+use suviy_hand::{
+    proof::{Pair, Trouble},
+    Face,
+};
 
 const USAGE: &str = "\
 hand check FOLDER            find mistakes in a face
+hand proof FOLDER [OUT.png]  find letters that sit badly next to others, and draw them
 hand sheet FOLDER [OUT.png]  draw its letters, joins and words";
 
 fn main() -> ExitCode {
@@ -13,6 +17,8 @@ fn main() -> ExitCode {
     let words: Vec<_> = words.iter().map(|w| w.as_ref()).collect();
     let done = match words[..] {
         ["check", _] => check(Path::new(&args[1])),
+        ["proof", _] => proof(Path::new(&args[1]), None),
+        ["proof", _, _] => proof(Path::new(&args[1]), Some(Path::new(&args[2]))),
         ["sheet", _] => sheet(Path::new(&args[1]), None),
         ["sheet", _, _] => sheet(Path::new(&args[1]), Some(Path::new(&args[2]))),
         ["help" | "-h" | "--help"] => {
@@ -48,11 +54,62 @@ fn sheet(folder: &Path, out: Option<&Path>) -> Result<bool, String> {
     let face = Face::open(folder).map_err(|e| e.to_string())?;
     let named = format!("{}-sheet.png", face.id);
     let out = out.unwrap_or(Path::new(&named));
+    save(out, || sheet::draw(&face))
+}
+/// Suspects are for the author to look at, so they are no failure.
+fn proof(folder: &Path, out: Option<&Path>) -> Result<bool, String> {
+    /// Pairs named in one line.
+    const NAMED: usize = 10;
+    let face = Face::open(folder).map_err(|e| e.to_string())?;
+    let proof = face.proof();
+    let name = |trouble| match trouble {
+        Trouble::Crossed => "crossed by a join",
+        Trouble::Crowded => "crowded",
+        Trouble::Apart => "apart",
+    };
+    let list = |pairs: &[&Pair]| {
+        let named = pairs
+            .iter()
+            .take(NAMED)
+            .map(|p| String::from_iter(p.letters));
+        let named = named.collect::<Vec<_>>().join(" ");
+        match pairs.len().saturating_sub(NAMED) {
+            0 => named,
+            more => format!("{named} and {more} more"),
+        }
+    };
+    for (number, s) in proof.suspects.iter().enumerate() {
+        let side = if s.second { "after" } else { "before" };
+        let [times, all] = s.times;
+        println!(
+            "{}. «{}» form {}, {} {side} other letters, {times} of {all}: {}",
+            number + 1,
+            s.letter,
+            s.form,
+            name(s.trouble),
+            list(&s.pairs.iter().collect::<Vec<_>>())
+        );
+    }
+    for trouble in [Trouble::Crossed, Trouble::Crowded, Trouble::Apart] {
+        let pairs = proof.others.iter().filter(|(t, _)| *t == trouble);
+        let pairs: Vec<_> = pairs.map(|(_, pair)| pair).collect();
+        if !pairs.is_empty() {
+            println!("now and then {}: {}", name(trouble), list(&pairs));
+        }
+    }
+    println!("{}: {} suspects", face.name, proof.suspects.len());
+    match out {
+        Some(out) if !proof.suspects.is_empty() => {
+            save(out, || sheet::draw_suspects(&face, &proof.suspects))
+        }
+        _ => Ok(true),
+    }
+}
+fn save(out: &Path, draw: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<bool, String> {
     if out.extension().is_none_or(|e| e != "png") {
         return Err(format!("{}: a sheet is a .png", out.display()));
     }
-    let png = sheet::draw(&face)?;
-    std::fs::write(out, png).map_err(|e| format!("{}: {e}", out.display()))?;
+    std::fs::write(out, draw()?).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("{}", out.display());
     Ok(true)
 }

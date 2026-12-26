@@ -12,6 +12,7 @@ mod cursive;
 mod face;
 mod folder;
 pub mod hands;
+pub mod proof;
 pub use face::{curve, Context, Error, Face, Flourishes, Source};
 
 pub type Point = [f32; 2];
