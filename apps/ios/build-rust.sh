@@ -11,7 +11,7 @@ target_dir="${SUVIY_TARGET_DIR:-$root/target}"
 cd "$root"
 # Xcode's own variables describe the iPhone, but the crates' build scripts run on this Mac.
 env -i HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" \
-  PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin" \
+  PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:$PATH" \
   cargo build --locked --release -p suviy-ios --target "$target" --target-dir "$target_dir"
 mkdir -p "$DERIVED_FILE_DIR"
 cp "$target_dir/$target/release/libsuviy_ios.a" "$DERIVED_FILE_DIR/"
