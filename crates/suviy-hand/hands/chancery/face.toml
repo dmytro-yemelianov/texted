@@ -22,6 +22,9 @@ weight = 0.06 # how much heavier or lighter a letter may be
 slant = 0.22
 lower = 0.12
 
+[joins]
+sag = 0.22 # room for the line from the top of «о» down into the hook of «л»
+
 [marks] # strokes that float above this height are written once the word is done
 small = 1.25
 capital = 2.8
