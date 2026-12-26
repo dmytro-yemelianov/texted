@@ -14,6 +14,11 @@ class Engine {
   /** The names of the hands. */
   get hands() { return JSON.parse(this.read(this.wasm.live_hands())); }
 
+  /** The styles a stretch of text may have: `{ name, open, close }`, with their signs. */
+  get styles() {
+    return JSON.parse(this.read(this.wasm.live_styles())).map(([name, open, close]) => ({ name, open, close }));
+  }
+
   /** Begins a text. See README.md for the options. */
   begin(options = {}, text = '') {
     const live = new Live(this);
@@ -72,6 +77,14 @@ class Live {
 
   get text() { return this.#engine.read(this.#engine.wasm.live_text(this.#at)); }
   set text(text) { this.#engine.lend(text, (at) => this.#engine.wasm.live_set_text(this.#at, at)); }
+
+  /** Sets a text with signs around what stands out, such as `~~struck out~~`. */
+  set marked(text) { this.#engine.lend(text, (at) => this.#engine.wasm.live_set_marked(this.#at, at)); }
+
+  /** Gives the characters from `from` to `to` a style, or takes it away. */
+  style(from, to, name, on = true) {
+    this.#engine.lend(name, (at) => this.#engine.wasm.live_style(this.#at, from, to, at, on));
+  }
 
   /** Rows, strokes with their time, characters no hand has, and what did not fit. */
   get page() { return JSON.parse(this.#engine.read(this.#engine.wasm.live_page(this.#at))); }

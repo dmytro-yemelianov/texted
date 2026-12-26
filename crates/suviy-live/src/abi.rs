@@ -5,7 +5,7 @@
 // Safety, for all functions: a `Live` comes from `live_new` and is used by one thread at a
 // time until `live_free`; texts are valid and end with a zero, or are null.
 #![allow(clippy::missing_safety_doc)]
-use crate::{Live, HANDS};
+use crate::{Live, Style, HANDS};
 use serde::Deserialize;
 use std::ffi::{c_char, CStr, CString};
 use suviy_hand::{Face, Source};
@@ -107,6 +107,32 @@ pub unsafe extern "C" fn live_replace(
     text: *const c_char,
 ) -> *mut c_char {
     answer(unsafe { take(text) }.map(|text| unsafe { &mut *live }.replace(from..to, text)))
+}
+/// The same for a text with signs around what stands out, such as `~~struck out~~`.
+#[no_mangle]
+pub unsafe extern "C" fn live_set_marked(live: *mut Live, text: *const c_char) -> *mut c_char {
+    answer(unsafe { take(text) }.map(|text| unsafe { &mut *live }.set_marked(text)))
+}
+/// The styles as JSON: each name with the signs before and after.
+#[no_mangle]
+pub extern "C" fn live_styles() -> *mut c_char {
+    let all = Style::ALL.map(|(_, name, [open, close])| [name, open, close]);
+    give(serde_json::to_string(&all).unwrap_or_default())
+}
+/// Gives the characters from `from` to `to` the style called `name`, or takes it away.
+#[no_mangle]
+pub unsafe extern "C" fn live_style(
+    live: *mut Live,
+    from: usize,
+    to: usize,
+    name: *const c_char,
+    on: bool,
+) -> *mut c_char {
+    answer(unsafe { take(name) }.and_then(|name| {
+        let style = Style::named(name).ok_or(format!("there is no style \"{name}\""))?;
+        unsafe { &mut *live }.style(from..to, style, on);
+        Ok(())
+    }))
 }
 #[no_mangle]
 pub unsafe extern "C" fn live_text(live: *const Live) -> *mut c_char {

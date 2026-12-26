@@ -295,3 +295,70 @@ fn a_face_of_ones_own() {
     let mut built_in = self::live("дім", |o| o.hand = "bastarda".into());
     assert_eq!(own, built_in.path(f64::INFINITY));
 }
+#[test]
+fn strokes_lie_over_their_words_and_stay_while_typing() {
+    for (style, name, [open, close]) in Style::ALL {
+        let text = format!("тут {open}синє море{close} є");
+        let mut live = live("", |o| (o.life, o.width) = (0.5, Some(400.)));
+        live.set_marked(&text);
+        assert_eq!(live.text(), "тут синє море є", "{name}");
+        let page = live.page().clone();
+        let over: Vec<_> = page
+            .strokes
+            .iter()
+            .filter(|s| s.part == Part::Over)
+            .collect();
+        let Style::Over(kind) = style else {
+            assert!(over.is_empty());
+            continue;
+        };
+        assert!(
+            !over.is_empty() && over.iter().all(|s| s.letter == 4),
+            "{name}"
+        );
+        // It covers these two words and leaves the others.
+        let ink = |from: usize, to: usize| {
+            let own = page.strokes.iter().filter(|s| s.part == Part::Body);
+            let own = own.filter(|s| (from..to).contains(&s.letter));
+            let xs = own.flat_map(|s| &s.points).map(|p| p[0]);
+            xs.fold([f32::MAX, f32::MIN], |r, x| [r[0].min(x), r[1].max(x)])
+        };
+        let xs = over.iter().flat_map(|s| &s.points).map(|p| p[0]);
+        let [a, b] = xs.fold([f32::MAX, f32::MIN], |r, x| [r[0].min(x), r[1].max(x)]);
+        let (words, near) = (ink(4, 13), page.size * 0.35);
+        assert!(
+            (a - words[0]).abs() < near && (b - words[1]).abs() < near,
+            "{name}"
+        );
+        // The pen makes it once the words are done.
+        let body = page
+            .strokes
+            .iter()
+            .filter(|s| s.part == Part::Body && s.letter < 13);
+        let done = body.map(|s| s.start + s.seconds).fold(0., f64::max);
+        assert!(over.iter().all(|s| s.start >= done), "{name}");
+        // More text does not move it.
+        live.write(" ще");
+        let again = live.page().strokes.iter().filter(|s| s.part == Part::Over);
+        assert!(
+            again.zip(&over).all(|(a, b)| a.points == b.points),
+            "{name}"
+        );
+        live.style(0..100, Style::Over(kind), false);
+        assert!(live.page().strokes.iter().all(|s| s.part != Part::Over));
+    }
+    // A letter typed inside joins the stretch.
+    let mut live = live("", |_| {});
+    live.set_marked("~~аб~~");
+    live.replace(1..1, "в");
+    assert!(live.letters.iter().all(|l| l.styles != 0));
+}
+#[test]
+fn a_long_stretch_gets_a_line_in_each_row() {
+    let mut live = live("", |o| (o.size, o.width) = (10., Some(60.)));
+    live.set_marked("__довга думка про море і вітер над ним__");
+    let page = live.page();
+    let lines = page.strokes.iter().filter(|s| s.part == Part::Over);
+    assert!(page.rows.len() > 1);
+    assert_eq!(lines.count(), page.rows.len());
+}

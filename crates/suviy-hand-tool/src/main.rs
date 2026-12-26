@@ -56,7 +56,7 @@ fn write(hand: &std::ffi::OsStr, text: &str, out: Option<&Path>) -> Result<bool,
         })?,
         None => live.set_face(Face::open(Path::new(hand)).map_err(|e| e.to_string())?),
     }
-    live.write(text);
+    live.set_marked(text);
     let missing = &live.page().missing;
     if !missing.is_empty() {
         eprintln!("no hand has: {missing}");

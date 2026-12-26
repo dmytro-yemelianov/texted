@@ -19,6 +19,9 @@ char *live_set(Live *live, const char *options);     // JSON, see README.md
 char *live_set_face(Live *live, const char *files);  // {"face": "…", "rules": "…", "letters": ["…"]}
 char *live_set_text(Live *live, const char *text);
 char *live_replace(Live *live, size_t from, size_t to, const char *text);  // places count characters
+char *live_set_marked(Live *live, const char *text);  // with signs: ~~struck out~~
+char *live_styles(void);                             // [["underline", "__", "__"], …]
+char *live_style(Live *live, size_t from, size_t to, const char *name, bool on);
 char *live_text(const Live *live);
 
 char *live_page(Live *live);                         // JSON: rows, strokes, time

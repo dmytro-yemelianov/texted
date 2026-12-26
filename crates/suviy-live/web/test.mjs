@@ -21,6 +21,20 @@ for (const hand of engine.hands) {
   assert.equal(live.text, 'Дім 🌻');
   live.free();
 }
+// Strokes over words, by signs and by place.
+{
+  const live = engine.begin();
+  live.marked = 'ні, ~~четвер~~ пʼятниця';
+  const over = () => live.page.strokes.filter((s) => s.part === 'over').length;
+  assert.equal(live.text, 'ні, четвер пʼятниця');
+  assert.equal(over(), 1);
+  live.style(4, 10, 'strike', false);
+  assert.equal(over(), 0);
+  for (const { name } of engine.styles) live.style(0, 2, name);
+  assert.ok(over() >= 8);
+  assert.throws(() => live.style(0, 2, 'neon'), /neon/);
+  live.free();
+}
 // Memory given back is used again.
 const live = engine.begin({}, 'Мамо');
 live.svg;

@@ -14,7 +14,7 @@ mod time;
 pub use ink::{Page, Part, Row, Shape, Stroke};
 use serde::Deserialize;
 use std::{ops::Range, sync::Arc};
-pub use suviy_hand::{Face, Source};
+pub use suviy_hand::{signs::Style, Face, Over, Source};
 
 /// The hands that come with the engine, as `Options::hand` names them.
 pub const HANDS: [&str; 3] = ["cursive", "chancery", "bastarda"];
@@ -127,6 +127,8 @@ impl Options {
 struct Letter {
     ch: char,
     id: u32,
+    /// The bits of its [`Style`]s.
+    styles: u16,
 }
 /// A text that is being written.
 #[derive(Default)]
@@ -173,12 +175,22 @@ impl Live {
         let end = range.end.min(self.len());
         let start = range.start.min(end);
         let room = LONGEST - (self.len() - (end - start));
+        // What is written inside a stretch belongs to it.
+        let around = |at: Option<usize>| {
+            at.and_then(|at| self.letters.get(at))
+                .map_or(0, |l| l.styles)
+        };
+        let styles = around(start.checked_sub(1)) & around(Some(end));
         let next = &mut self.next;
         let new: Vec<_> = composed(text)
             .take(room)
             .map(|ch| {
                 *next = next.wrapping_add(1);
-                Letter { ch, id: *next }
+                Letter {
+                    ch,
+                    id: *next,
+                    styles,
+                }
             })
             .collect();
         self.letters.splice(start..end, new);
@@ -203,6 +215,26 @@ impl Live {
         }
         let middle: String = new[head..new.len() - tail].iter().collect();
         self.replace(head..old.len() - tail, &middle);
+    }
+    /// Gives the characters of `range` a style or takes it away.
+    pub fn style(&mut self, range: Range<usize>, style: Style, on: bool) {
+        let end = range.end.min(self.len());
+        for letter in &mut self.letters[range.start.min(end)..end] {
+            letter.styles = letter.styles & !style.bit() | if on { style.bit() } else { 0 };
+        }
+        self.page = None;
+    }
+    /// Like [`Live::set_text`], for a text with signs such as `~~struck out~~`; see
+    /// [`Style::ALL`]. Places then count characters without the signs.
+    pub fn set_marked(&mut self, text: &str) {
+        let text: Vec<char> = composed(text).take(2 * LONGEST).collect();
+        let marked = suviy_hand::signs::read(&text);
+        let seen = || text.iter().zip(&marked).filter(|(_, m)| !m.sign);
+        self.set_text(&seen().map(|(c, _)| c).collect::<String>());
+        for (letter, (_, marked)) in self.letters.iter_mut().zip(seen()) {
+            letter.styles = marked.styles;
+        }
+        self.page = None;
     }
     fn face(&self) -> &Face {
         match (self.options.hand.as_str(), &self.own) {

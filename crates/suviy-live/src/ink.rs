@@ -10,6 +10,8 @@ pub enum Part {
     Join,
     /// A dot or a breve, written once the word is done.
     Mark,
+    /// A line, a ring or a scribble over finished words, at their first letter.
+    Over,
 }
 /// One movement of the pen without lifting it.
 #[derive(Clone, Debug, Serialize)]
