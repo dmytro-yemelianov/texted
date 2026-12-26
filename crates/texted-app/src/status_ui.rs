@@ -88,6 +88,43 @@ impl Layout {
         }
     }
 }
+/// A line over the foot of the text, for news nobody asked for.
+pub(crate) fn paint_note(
+    draws: &mut DrawList,
+    font: &mut FontEngine,
+    g: Geometry,
+    c: &Palette,
+    text: &str,
+) {
+    let (pad, h) = if g.compact { (6, 16) } else { (12, 30) };
+    let room = g.width.saturating_sub(pad * 4);
+    let fits = (room as f32 / font.char_width_px) as usize;
+    // The end of a long line holds the mistake itself.
+    let extra = text.chars().count().saturating_sub(fits);
+    let text: String = if extra > 0 {
+        std::iter::once('…')
+            .chain(text.chars().skip(extra + 1))
+            .collect()
+    } else {
+        text.into()
+    };
+    let w = (text.chars().count() as f32 * font.char_width_px).ceil() as usize + pad * 2;
+    let x = g.width.saturating_sub(w) / 2;
+    let y = g.above_commands().saturating_sub(h + pad);
+    draw_box(
+        draws,
+        g.width,
+        g.height,
+        x,
+        y,
+        w,
+        h,
+        c.panel_bg,
+        c.panel_border,
+    );
+    let top = y + h.saturating_sub(font.line_height_px as usize) / 2;
+    font.draw_string(draws, x + w, g.height, x + pad, top, &text, c.text);
+}
 pub(crate) fn selection_label(
     snapshot: &texted_buffer::BufferSnapshot,
     selection: &texted_app::selection::SelectionState,
@@ -379,6 +416,25 @@ impl PanelHelp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_long_note_stays_inside_the_window_and_keeps_its_end() {
+        for (width, height) in [(320, 200), (980, 700)] {
+            let g = Geometry::new(width, height, width == 320, false);
+            let mut font = FontEngine::new(16.);
+            let mut draws = DrawList::default();
+            let palette = texted_app::appearance::Appearance::default()
+                .palette()
+                .unwrap();
+            paint_note(&mut draws, &mut font, g, &palette, &"помилка ".repeat(60));
+            let right = |d: &crate::graphics::Draw| d.rect[0] + d.rect[2];
+            assert!(draws.draws.iter().all(|d| right(d) <= width as f32));
+            assert!(draws
+                .draws
+                .iter()
+                .all(|d| d.rect[1] + d.rect[3] <= height as f32));
+            assert!(draws.draws.iter().filter(|d| d.glyph.is_some()).count() > 20);
+        }
+    }
     #[test]
     fn help_wraps_for_small_framebuffers_without_losing_words() {
         let text = "Статистика документа й відомості про текст (Cmd+Shift+I)";
