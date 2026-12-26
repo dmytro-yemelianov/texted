@@ -1,4 +1,5 @@
 //! Reads a face from its files and refuses anything the engine could not write.
+use super::{dividers::Divider, ink::Ink, tails::Tail};
 use super::{Choice, Entry, Exit, Face, Form, Letter, Mood, Node, Stroke, Swirl};
 use serde::Deserialize;
 use std::{collections::HashMap, fmt, ops::RangeInclusive};
@@ -8,6 +9,7 @@ const FORMAT: u32 = 1;
 const LARGEST_FILE: usize = 1 << 20;
 const MOST_LETTERS: usize = 4096;
 const MOST_FORMS: usize = 16;
+const MOST_TAILS: usize = 64;
 const MOST_POINTS: usize = 512;
 /// How far a point may lie from the letter's origin, in x-heights.
 const FARTHEST: f32 = 12.;
@@ -50,6 +52,8 @@ struct Passport {
     pen: Pen,
     #[serde(default)]
     variation: Variation,
+    #[serde(default)]
+    ink: Ink,
     #[serde(default)]
     hurry: Hurry,
     #[serde(default)]
@@ -134,6 +138,8 @@ impl Default for Marks {
 struct Rules {
     class: HashMap<String, String>,
     choose: Vec<Rule>,
+    tail: Vec<Tail>,
+    divider: Vec<Divider>,
     sweeps: Sweeps,
 }
 #[derive(Deserialize)]
@@ -222,12 +228,23 @@ fn toml<'a, T: Deserialize<'a>>((file, text): (&str, &'a str)) -> Result<T, Erro
         error(line, e.message().into())
     })
 }
-fn within(value: f32, range: RangeInclusive<f32>, what: &str) -> Result<(), String> {
+pub(super) fn within(value: f32, range: RangeInclusive<f32>, what: &str) -> Result<(), String> {
     if range.contains(&value) {
         return Ok(());
     }
     let (from, to) = range.into_inner();
     Err(format!("{what} is {value}, expected {from} to {to}"))
+}
+
+/// Letters written out, or those of a `@class`.
+fn class(text: String, classes: &HashMap<String, String>) -> Result<String, String> {
+    match text.strip_prefix('@') {
+        Some(name) if !name.is_empty() => classes
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("there is no class «{name}»")),
+        _ => Ok(text),
+    }
 }
 
 impl Face {
@@ -246,6 +263,7 @@ impl Face {
             name: passport.name,
             pen: passport.pen,
             variation: passport.variation,
+            ink: passport.ink,
             hurry: passport.hurry,
             marks: passport.marks,
             joins: passport.joins,
@@ -253,6 +271,8 @@ impl Face {
             after: HashMap::new(),
             choices: Vec::new(),
             sweeps: rules.sweeps,
+            tails: Vec::new(),
+            dividers: Vec::new(),
         };
         let at = |file: &str, (line, message)| Error {
             file: file.into(),
@@ -290,6 +310,16 @@ impl Face {
                 .map_err(|m| whole(source.rules.0, m))?;
             face.choices.push(choice);
         }
+        for tail in rules.tail {
+            let tail = face
+                .tail(tail, &rules.class)
+                .map_err(|m| whole(source.rules.0, m))?;
+            face.tails.push(tail);
+        }
+        for divider in rules.divider {
+            face.divider(divider)
+                .map_err(|m| whole(source.rules.0, m))?;
+        }
         Ok(face)
     }
     /// Refuses what the face's way of joining would silently leave out.
@@ -322,14 +352,52 @@ impl Face {
             None => Ok(()),
         }
     }
+    fn divider(&mut self, divider: Divider) -> Result<(), String> {
+        let wrong = |m: String| format!("divider «{}»: {m}", divider.name);
+        if self.joins.heights {
+            return Err(wrong("a face that joins at set heights has none".into()));
+        }
+        if self.dividers.len() == MOST_TAILS {
+            return Err(format!("more than {MOST_TAILS} dividers"));
+        }
+        if self.dividers.iter().any(|d| d.name == divider.name) {
+            return Err(wrong("it is here twice".into()));
+        }
+        within(divider.weight, 0.001..=1000., "the weight").map_err(wrong)?;
+        divider.check().map_err(wrong)?;
+        self.dividers.push(divider);
+        Ok(())
+    }
+    fn tail(&self, mut tail: Tail, classes: &HashMap<String, String>) -> Result<Tail, String> {
+        let name = tail.name.clone();
+        let wrong = |m: String| format!("tail «{name}»: {m}");
+        if self.joins.heights {
+            return Err(wrong(
+                "a face that joins at set heights has no tails".into(),
+            ));
+        }
+        if self.tails.len() == MOST_TAILS {
+            return Err(format!("more than {MOST_TAILS} tails"));
+        }
+        if self.tails.iter().any(|t| t.name == name) {
+            return Err(wrong("it is here twice".into()));
+        }
+        within(tail.weight, 0.001..=1000., "the weight").map_err(wrong)?;
+        tail.check().map_err(wrong)?;
+        tail.letters = class(tail.letters, classes).map_err(wrong)?;
+        for ch in tail.letters.chars() {
+            match self.letters.get(&ch) {
+                None => return Err(wrong(format!("«{ch}» is missing"))),
+                Some(letter) if !Tail::fits(letter) => {
+                    return Err(wrong(format!("the pen always lifts after «{ch}»")))
+                }
+                _ => {}
+            }
+        }
+        Ok(tail)
+    }
     fn choice(&self, rule: Rule, classes: &HashMap<String, String>) -> Result<Choice, String> {
-        let set = |text: String| match text.strip_prefix('@') {
-            Some(name) if !name.is_empty() => classes
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("there is no class «{name}»")),
-            _ => Ok(text),
-        };
+        let set = |text| class(text, classes);
         let letters = set(rule.letters)?;
         for ch in letters.chars() {
             let letter = self.letters.get(&ch);
@@ -724,6 +792,7 @@ fn check_passport(p: &Passport) -> Result<(), String> {
     }
     within(p.variation.stray, 0. ..=0.2, "stray")?;
     within(p.variation.weight, 0. ..=0.5, "weight")?;
+    p.ink.check()?;
     within(p.hurry.slant, -1. ..=1., "hurry.slant")?;
     within(p.hurry.lower, 0. ..=0.6, "hurry.lower")?;
     if let Some(a) = p.accents {
@@ -824,6 +893,161 @@ mod tests {
                     .connection(&chars, 0, context, (1, style), (2, style), 40.)
                     .is_some());
             }
+        }
+    }
+    #[test]
+    fn a_tail_ends_a_word_and_nothing_else() {
+        let rules = "[[tail]]\nname = \"long\"\nletters = \"о\"\nlength = [1, 2]\nrise = 1.5\n";
+        let [bare, tailed] = ["", rules].map(|rules| read(FACE, rules, LETTERS).unwrap());
+        let style = crate::Style::default();
+        let join = |face: &Face, text: &str, seed: u32| {
+            let chars: Vec<char> = text.chars().collect();
+            let context = face.context(&chars, 0);
+            face.connection(&chars, 0, context, (seed, style), (2, style), 40.)
+        };
+        let body = |face: &Face| {
+            let layers = face.render('о', Default::default(), 1, 40., style);
+            format!("{layers:?}")
+        };
+        assert_eq!(body(&bare), body(&tailed));
+        for text in ["о", "оо", "он", "о."] {
+            let [a, b] = [&bare, &tailed].map(|face| format!("{:?}", join(face, text, 1)));
+            assert_eq!(a, b, "{text}");
+        }
+        let width = |face: &Face, seed| join(face, "о ", seed).unwrap().width;
+        let widths: Vec<_> = (0..20).map(|seed| width(&tailed, seed)).collect();
+        assert!(widths.iter().all(|&w| w > width(&bare, 1) + 8));
+        // Every writing draws its own.
+        assert!(widths.iter().max().unwrap() - widths.iter().min().unwrap() > 5);
+    }
+    #[test]
+    fn a_worn_line_stays_near_the_clean_one() {
+        let ink = "[ink]\ncontrast = 0.4\ntaper = 0.3\ntremor = 0.02\nrough = 0.2\npale = 0.5\n";
+        let clean = read(FACE, "", LETTERS).unwrap();
+        let worn = read(&format!("{FACE}{ink}"), "", LETTERS).unwrap();
+        let style = crate::Style::default();
+        for ch in ['о', 'н'] {
+            let [a, b] = [&clean, &worn].map(|f| f.render(ch, Default::default(), 3, 100., style));
+            assert!(a[0].tone.is_none());
+            let tone = b[0].tone.unwrap();
+            let shares: Vec<_> = (0..400)
+                .map(|i| tone.at((i % 20) as f32 * 3., (i / 20) as f32 * 3.))
+                .collect();
+            assert!(shares.iter().all(|s| (0.49..=1.).contains(s)));
+            assert!(shares.iter().any(|&s| s < 0.75) && shares.iter().any(|&s| s > 0.8));
+            for (s, t) in a[0].strokes.iter().zip(&b[0].strokes) {
+                assert_eq!(s.len(), t.len());
+                for ((p, _), (q, w)) in s.iter().zip(t) {
+                    let [x, y] = [0, 1].map(|i| (p[i] - a[0].origin[i]) - (q[i] - b[0].origin[i]));
+                    // Two hundredths of an x-height of 30 pixels.
+                    assert!(x.hypot(y) < 0.7 && *w > 0.);
+                }
+            }
+        }
+        assert!(read(&format!("{FACE}[ink]\npale = 2\n"), "", LETTERS).is_err());
+    }
+    #[test]
+    fn a_line_with_only_a_mark_is_an_ornament() {
+        let rules = "[[divider]]\nname = \"line\"\nmark = \"---\"\nwidth = [6, 9]\n\
+            [[divider]]\nname = \"fir\"\nmark = \"***\"\nwidth = 7\nrows = [6, 9]\nnarrow = 0.1\njoined = true\n";
+        let face = read(FACE, rules, LETTERS).unwrap();
+        let written = |line: &str| -> Vec<usize> {
+            let chars: Vec<char> = line.chars().collect();
+            let layers = (0..chars.len()).map(|at| {
+                let context = face.context(&chars, at);
+                face.render(chars[at], context, 5, 40., crate::Style::default())
+                    .len()
+            });
+            layers.collect()
+        };
+        assert_eq!(written("---"), [0, 0, 1]);
+        assert_eq!(written("  *** "), [0, 0, 0, 0, 1, 0]);
+        // Anything else on the line, and it is plain text again.
+        for line in ["--", "----", "--- о", "**-", "***.", ""] {
+            assert!(!face.divides(&line.chars().collect::<Vec<_>>()), "{line}");
+        }
+        // The ornament starts where its line does, whatever character carries it.
+        let chars = ['-'; 3];
+        let context = face.context(&chars, 2);
+        let line = &face.render('-', context, 5, 40., crate::Style::default())[0];
+        let left = 2. * face.advance('-', context).unwrap() * 40. - line.origin[0];
+        assert!(left.abs() < 12., "{left}");
+        assert!(line.width > 60);
+    }
+    #[test]
+    fn every_kind_of_ornament_can_be_drawn() {
+        for more in [
+            "rows = 16\ngap = 2\nnarrow = 0\njoined = true",
+            "rows = 3\nnarrow = 2\npieces = 16",
+            "waves = 24\nswell = 1\ndip = [-2, 2]",
+            "loops = 16\nsize = 1.5\ncurl = [-4, 4]\nradius = 2\npress = 2",
+        ] {
+            let rules =
+                format!("[[divider]]\nname = \"a\"\nmark = \"~~~\"\nwidth = [0.5, 24]\n{more}");
+            let face = read(FACE, &rules, LETTERS).unwrap();
+            for seed in 0..50 {
+                let drawn = face.dividers[0].strokes(seed, 0.03);
+                let mut points = drawn.iter().flatten().flatten();
+                assert!(points.all(|v| v.is_finite()), "{more}");
+            }
+        }
+        for (mark, more) in [
+            ("--", "width = 3"),
+            ("- -", "width = 3"),
+            ("ооо", "width = 3"),
+            ("---", ""),
+            ("---", "width = 99"),
+            ("---", "width = 3\nrows = 0"),
+            ("---", "width = 3\nstars = 5"),
+        ] {
+            let rules = format!("[[divider]]\nname = \"a\"\nmark = \"{mark}\"\n{more}");
+            assert!(read(FACE, &rules, LETTERS).is_err(), "{mark} {more}");
+        }
+    }
+    #[test]
+    fn every_kind_of_tail_can_be_drawn() {
+        for more in [
+            "waves = 6\nswell = 1",
+            "loop = 1.5\nloop_at = 0.95",
+            "loop = -1.5\nloop_at = 0.05",
+            "back = 8\ndepth = 3\ncurl = -4\nradius = 2",
+            "rise = [-4, 4]\nbend = 6\ndip = [-2, 2]\ncurl = [-4, 4]\npress = 2\ntip = 0.001",
+        ] {
+            let rules =
+                format!("[[tail]]\nname = \"a\"\nletters = \"о\"\nlength = [0.05, 6]\n{more}");
+            let face = read(FACE, &rules, LETTERS).unwrap();
+            for seed in 0..50 {
+                let drawn = face.tails[0].stroke(seed, 1.2, 0.03);
+                assert!(drawn.len() > 5, "{more}");
+                assert!(drawn
+                    .iter()
+                    .all(|n| n.x.is_finite() && n.y.is_finite() && n.w > 0.));
+            }
+        }
+    }
+    #[test]
+    fn a_tail_that_could_never_be_written_is_refused() {
+        let tail = |letters: &str, more: &str| {
+            let rules = format!("[[tail]]\nname = \"a\"\nletters = \"{letters}\"\n{more}");
+            read(FACE, &rules, LETTERS).map(|_| ())
+        };
+        assert_eq!(tail("о", "length = 1"), Ok(()));
+        for (letters, more) in [
+            ("н", "length = 1"),
+            ("ж", "length = 1"),
+            ("@none", "length = 1"),
+            ("о", "rise = 1"),
+            ("о", "length = [2, 1]"),
+            ("о", "length = 90"),
+            ("о", "length = 1\ncurl = nan"),
+            ("о", "length = 1\nweight = 0"),
+            ("о", "length = 1\nspiral = 1"),
+            (
+                "о",
+                "length = 1\n[[tail]]\nname = \"a\"\nletters = \"о\"\nlength = 1",
+            ),
+        ] {
+            assert!(tail(letters, more).is_err(), "{letters} {more}");
         }
     }
     #[test]

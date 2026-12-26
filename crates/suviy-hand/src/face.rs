@@ -4,11 +4,17 @@
 //! the files; a face carries no code, so one from a stranger is safe to open.
 use crate::{
     cursive::{self, Join},
-    noise, Layer, Style, Writing,
+    hash, noise, Layer, Style, Writing,
 };
 use std::collections::HashMap;
+mod dividers;
+mod ink;
 mod read;
 mod sweeps;
+mod tails;
+use dividers::Divider;
+use ink::Ink;
+pub use ink::Tone;
 pub(crate) use read::Pen;
 pub use read::{Error, Source};
 use read::{Hurry, Joins, Marks, Nib, Sweeps, Variation};
@@ -20,6 +26,7 @@ pub struct Face {
     pub name: String,
     pub(crate) pen: Pen,
     variation: Variation,
+    ink: Ink,
     hurry: Hurry,
     marks: Marks,
     joins: Joins,
@@ -28,6 +35,9 @@ pub struct Face {
     after: HashMap<(char, char), Letter>,
     choices: Vec<Choice>,
     sweeps: Sweeps,
+    /// How words may end.
+    tails: Vec<tails::Tail>,
+    dividers: Vec<Divider>,
 }
 /// Letters that take a form because of what stands before them.
 #[derive(Debug)]
@@ -125,13 +135,16 @@ impl Letter {
     }
 }
 impl Form {
+    /// FNV-1a.
+    fn salt(name: &str) -> u32 {
+        name.bytes().fold(0x811c_9dc5, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        })
+    }
     fn new(name: &str, exit: Exit, strokes: Vec<Stroke>) -> Self {
         Self {
             name: name.into(),
-            // FNV-1a.
-            salt: name.bytes().fold(0x811c_9dc5, |h, b| {
-                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-            }),
+            salt: Self::salt(name),
             weight: 1.,
             exit,
             strokes,
@@ -156,6 +169,8 @@ pub struct Context {
     /// The two characters on the left, the nearest first.
     before: [Option<char>; 2],
     swirl: Swirl,
+    /// The line is an ornament, and this is a part of its mark.
+    divider: Option<dividers::Place>,
 }
 /// How far a capital that begins a word may sweep out.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -216,6 +231,13 @@ impl Context {
 impl Face {
     /// What `chars[at]` has to know about the characters on its left.
     pub fn context(&self, chars: &[char], at: usize) -> Context {
+        let divider = Divider::place(&self.dividers, chars, at);
+        if divider.is_some() {
+            return Context {
+                divider,
+                ..Context::default()
+            };
+        }
         let before = [1, 2].map(|back| at.checked_sub(back).map(|i| chars[i]));
         let previous = before[0].and_then(|c| self.letters.get(&c));
         if self.joins.heights {
@@ -249,6 +271,11 @@ impl Face {
         let special = context.before[0].and_then(|before| self.after.get(&(ch, before)));
         special.or_else(|| self.letters.get(&ch))
     }
+    /// Whether the whole line is a mark that this face writes as an ornament.
+    pub fn divides(&self, line: &[char]) -> bool {
+        let start = line.iter().position(|c| !c.is_whitespace());
+        start.is_some_and(|at| Divider::place(&self.dividers, line, at).is_some())
+    }
     pub fn has(&self, ch: char) -> bool {
         self.letters.contains_key(&ch)
     }
@@ -272,6 +299,13 @@ impl Face {
     /// Whether capitals can sweep out.
     pub fn flourishes(&self) -> bool {
         self.sweeps.any()
+    }
+    fn tone(&self, seed: u32, em: f32) -> Option<Tone> {
+        (self.ink.pale > 0.).then_some(Tone {
+            seed,
+            pale: self.ink.pale,
+            unit: self.pen.x_height * em,
+        })
     }
     /// The height of small letters in ems.
     pub fn x_height(&self) -> f32 {
@@ -303,6 +337,9 @@ impl Face {
     }
     /// The width of the letter's cell in ems.
     pub fn advance(&self, ch: char, context: Context) -> Option<f32> {
+        if context.divider.is_some() {
+            return Some(dividers::CELL * self.pen.x_height);
+        }
         if matches!(ch, ' ' | '\u{a0}') {
             return self.pen.space.map(|space| space * self.pen.x_height);
         }
@@ -318,15 +355,7 @@ impl Face {
             .filter(|c| c.letters.contains(ch) && c.near.as_ref().is_none_or(near))
             .find_map(|c| letter.forms.iter().position(|f| f.name == c.form));
         ruled.unwrap_or_else(|| {
-            // Each form draws its own lot, so a new form takes only its share of the letters
-            // already written and moves no other.
-            let lot = |form: &Form| {
-                let even = (noise(seed ^ form.salt) + 1.) / 2.;
-                -even.max(1e-9).ln() / form.weight
-            };
-            (0..letter.forms.len())
-                .min_by(|&a, &b| lot(&letter.forms[a]).total_cmp(&lot(&letter.forms[b])))
-                .unwrap_or(0)
+            draw_lots(letter.forms.iter().map(|f| (f.salt, f.weight)), seed).unwrap_or(0)
         })
     }
     /// The model form of a letter, slanted, in x-heights with `y` up.
@@ -405,11 +434,57 @@ impl Face {
         em: f32,
         style: Style,
     ) -> Vec<Writing> {
+        if let Some(place) = context.divider {
+            return self.ornament(place, seed, em).into_iter().collect();
+        }
         if let Some(hand) = self.by_heights(ch, context, seed, em, style) {
             return hand.render(context.join);
         }
         let hand = Hand::new(self, ch, context, seed, em, style.speed);
         hand.map_or_else(Vec::new, |hand| hand.render(ch))
+    }
+    /// The ornament a mark stands for. It belongs to the mark's last character, so it is
+    /// written once the mark is whole.
+    fn ornament(&self, place: dividers::Place, seed: u32, em: f32) -> Option<Writing> {
+        let divider = Divider::choose(&self.dividers, place.first, seed)?;
+        if !place.last {
+            return None;
+        }
+        let unit = self.pen.x_height * em;
+        let radius = 0.05 * unit;
+        let back = f32::from(place.at) * dividers::CELL;
+        let mut strokes = divider.strokes(seed, self.pen.hair);
+        for (stroke, i) in strokes.iter_mut().zip(0..) {
+            self.ink.wear(stroke, seed ^ hash(i), [true; 2]);
+        }
+        let long: f32 = strokes
+            .iter()
+            .flat_map(|s| s.windows(2))
+            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+            .sum();
+        let ink = |&[x, y, w]: &[f32; 3]| {
+            let at = [(x - back) * unit, self.pen.baseline * em - y * unit];
+            (at, (w * unit).max(1.05) / 2. / radius)
+        };
+        Writing::frame(
+            strokes
+                .iter()
+                .map(|s| s.iter().map(ink).collect())
+                .collect(),
+            radius,
+            |w| w * radius + 1.,
+            None,
+            Layer {
+                advance: dividers::CELL * unit,
+                seconds: f64::from((0.06 * long).clamp(0.4, 2.)),
+                mark: false,
+                connection: false,
+            },
+        )
+        .map(|w| Writing {
+            tone: self.tone(seed, em),
+            ..w
+        })
     }
     /// The stroke from `chars[at]` towards whatever follows it. It exists only once
     /// something does. `this` and `next` are the seed and the speed of the two writings: the
@@ -424,6 +499,20 @@ impl Face {
         em: f32,
     ) -> Option<Writing> {
         let ch = *chars.get(at + 1)?;
+        if context.divider.is_some() {
+            return None;
+        }
+        if ch.is_whitespace() {
+            let hand = Hand::new(self, chars[at], context, this.0, em, this.1.speed)?;
+            if let Some(tail) = hand.tail(chars[at]) {
+                let tail = hand.paint(vec![tail], false, true, [false, true])?;
+                // A long way takes the pen longer than a join does.
+                return Some(Writing {
+                    seconds: 0.35,
+                    ..tail
+                });
+            }
+        }
         let after = self.context(chars, at + 1);
         if let Some(hand) = self.by_heights(chars[at], context, this.0, em, this.1) {
             return hand.connection(after.join?);
@@ -431,8 +520,19 @@ impl Face {
         let hand = Hand::new(self, chars[at], context, this.0, em, this.1.speed)?;
         let next = Hand::new(self, ch, after, next.0, em, next.1.speed);
         let path = hand.connection(next.as_ref())?;
-        hand.paint(vec![path], false, true)
+        hand.paint(vec![path], false, true, [false; 2])
     }
+}
+
+/// Which form a seed takes. Each form draws its own lot, so a new form takes only its share of
+/// the letters already written and moves no other.
+fn draw_lots(forms: impl Iterator<Item = (u32, f32)>, seed: u32) -> Option<usize> {
+    let lots = forms.map(|(salt, weight)| {
+        let even = (noise(seed ^ salt) + 1.) / 2.;
+        -even.max(1e-9).ln() / weight
+    });
+    let first = lots.enumerate().min_by(|a, b| a.1.total_cmp(&b.1));
+    first.map(|(at, _)| at)
 }
 
 fn node(x: f32, y: f32, w: f32) -> Node {
@@ -487,9 +587,10 @@ impl<'a> Hand<'a> {
             .partition(|s| s.iter().all(|n| n.y > above));
         let ink = |strokes: Vec<Stroke>| strokes.iter().map(|s| trace(s, 0)).collect::<Vec<_>>();
         let mut layers = Vec::new();
-        layers.extend(self.paint(ink(body), false, false));
+        let joins = [self.context.joined, self.exit() != Exit::Lift];
+        layers.extend(self.paint(ink(body), false, false, joins.map(|j| !j)));
         if !marks.is_empty() {
-            layers.extend(self.paint(ink(marks), true, false));
+            layers.extend(self.paint(ink(marks), true, false, [true; 2]));
         }
         layers
     }
@@ -581,6 +682,29 @@ impl<'a> Hand<'a> {
         let height = y * low;
         [self.width() + x + (slant - own) * height, height / own_low]
     }
+    /// How the pen runs on from the body when the word ends.
+    fn tail(&self, ch: char) -> Option<Vec<[f32; 3]>> {
+        let tails = &self.face.tails;
+        let mut own = tails.iter().filter(|t| t.letters.contains(ch));
+        let lots = own.clone().map(|t| (t.salt(), t.weight));
+        let tail = own.nth(draw_lots(lots, self.seed)?)?;
+        let strokes = self.strokes();
+        let from = &strokes[Self::leaving(&strokes)];
+        let end = match self.exit() {
+            Exit::Lift => return None,
+            Exit::Base => self.held(from),
+            Exit::High => *from.last()?,
+        };
+        let mut path = vec![from[from.len() - 2], end];
+        let slope = (end.y - path[0].y) / (end.x - path[0].x).max(0.05);
+        let run = tail.stroke(self.seed, slope.clamp(-1.2, 1.2), self.face.pen.hair);
+        path.extend(run.iter().map(|n| Node {
+            x: end.x + n.x,
+            y: end.y + n.y,
+            ..*n
+        }));
+        Some(trace(&path, 1))
+    }
     /// From where the body stops into `next`, or into the hairline that ends a word.
     fn connection(&self, next: Option<&Hand>) -> Option<Vec<[f32; 3]>> {
         let exit = self.exit();
@@ -633,7 +757,24 @@ impl<'a> Hand<'a> {
         }
         Some(trace(&path, 1))
     }
-    fn paint(&self, strokes: Vec<Vec<[f32; 3]>>, mark: bool, connection: bool) -> Option<Writing> {
+    /// `free` tells whether nothing comes before the first stroke and nothing after the one
+    /// that reaches furthest to the right.
+    fn paint(
+        &self,
+        mut strokes: Vec<Vec<[f32; 3]>>,
+        mark: bool,
+        connection: bool,
+        free: [bool; 2],
+    ) -> Option<Writing> {
+        let end = |s: &[[f32; 3]]| s.last().map_or(f32::MIN, |p| p[0]);
+        let leaving =
+            (0..strokes.len()).max_by(|&a, &b| end(&strokes[a]).total_cmp(&end(&strokes[b])));
+        let part = u32::from(mark) * 64 + u32::from(connection) * 128;
+        for (i, stroke) in strokes.iter_mut().enumerate() {
+            let free = [i > 0 || free[0], Some(i) != leaving || free[1]];
+            let seed = self.seed ^ hash(part + i as u32);
+            self.face.ink.wear(stroke, seed, free);
+        }
         let Face {
             pen,
             variation,
@@ -684,6 +825,10 @@ impl<'a> Hand<'a> {
                 connection,
             },
         )
+        .map(|w| Writing {
+            tone: self.face.tone(self.seed ^ part, self.em),
+            ..w
+        })
     }
 }
 
