@@ -1,6 +1,6 @@
 import XCTest
 
-/// Reads a text with real touches. The paper reports "place %, size %" as its value.
+/// Reads a text with real touches. The paper reports "place %, size %" as its label.
 final class ReadingTests: XCTestCase {
     private var app: XCUIApplication!
     private var paper: XCUIElement { app.descendants(matching: .any)["paper"] }
@@ -17,7 +17,7 @@ final class ReadingTests: XCTestCase {
     }
 
     private var numbers: [Int] {
-        (paper.value as? String ?? "").split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        (paper.label).split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
     }
 
     private func wait(_ met: @escaping () -> Bool) {

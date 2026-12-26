@@ -9,7 +9,6 @@ final class WritingTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchEnvironment["SUVIY_WRITE"] = "1"
     }
 
     override func tearDown() {
@@ -66,7 +65,7 @@ final class WritingTests: XCTestCase {
 
     /// What the text becomes when misspelt words are typed after "Так, ".
     private func correct(_ words: String, latin: Bool, system: Bool) -> String {
-        app.launchEnvironment["SUVIY_WRITE"] = system ? "system" : "1"
+        app.launchEnvironment["SUVIY_WRITE"] = system ? "system" : nil
         app.launchEnvironment["SUVIY_TEXT"] = "Так, "
         app.launch()
         let field = system ? app.textViews["system"] : paper
@@ -111,5 +110,35 @@ final class WritingTests: XCTestCase {
         press("т")
         wait { !self.text.contains("Синє") || !self.text.contains("море") }
         keep("replaced")
+    }
+
+    /// The system may close the app at any moment after it left the screen.
+    func testTheTextIsSavedAndComesBack() {
+        open("Мамо")
+        touch(Double(paper.frame.width) - 60, 20)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        press(" пишу")
+        wait { self.text == "Мамо пишу" }
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.terminate()
+        app.launchEnvironment["SUVIY_TEXT"] = nil
+        app.launch()
+        XCTAssertTrue(paper.waitForExistence(timeout: 20))
+        wait { self.text == "Мамо пишу" }
+        paper.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: 20)).tap()
+        press(" ще")
+        app.buttons["Готово"].tap()
+        wait { !self.app.keyboards.firstMatch.exists }
+        app.buttons["Файли"].tap()
+        wait { !self.paper.exists }
+    }
+
+    func testAChangeByAnotherProgramAppears() {
+        app.launchEnvironment["SUVIY_OTHER"] = "Мамо, я вдома"
+        open("Мамо, пишу")
+        app.buttons["Інша програма"].tap()
+        wait { self.text == "Мамо, я вдома" }
+        keep("other-program")
     }
 }

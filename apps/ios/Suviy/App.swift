@@ -20,8 +20,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("Лист.txt")
             try? text.write(to: url, atomically: true, encoding: .utf8)
             browser.read(url)
+            return
         }
         #endif
+        if options.urlContexts.isEmpty, let (url, caret) = Last.find() { browser.read(url, caret: caret) }
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -34,7 +36,7 @@ final class Browser: UIDocumentBrowserViewController, UIDocumentBrowserViewContr
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
-        allowsDocumentCreation = false
+        allowsDocumentCreation = true
         allowsPickingMultipleItems = false
     }
 
@@ -42,8 +44,33 @@ final class Browser: UIDocumentBrowserViewController, UIDocumentBrowserViewContr
         if let url = urls.first { read(url) }
     }
 
-    func read(_ url: URL) {
-        let page = UINavigationController(rootViewController: ReaderController(url: url))
+    /// A new text starts empty; the browser asks for its name and place.
+    func documentBrowser(
+        _ controller: UIDocumentBrowserViewController,
+        didRequestDocumentCreationWithHandler importHandler: @escaping (URL?, UIDocumentBrowserViewController.ImportMode) -> Void
+    ) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Новий текст.txt")
+        do {
+            try Data().write(to: url)
+            importHandler(url, .move)
+        } catch { importHandler(nil, .none) }
+    }
+
+    func documentBrowser(
+        _ controller: UIDocumentBrowserViewController, didImportDocumentAt source: URL, toDestinationURL url: URL
+    ) { read(url) }
+
+    func documentBrowser(
+        _ controller: UIDocumentBrowserViewController, failedToImportDocumentAt url: URL, error: Error?
+    ) {
+        let alert = UIAlertController(
+            title: "Не вдалося створити", message: error?.localizedDescription, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Гаразд", style: .default))
+        present(alert, animated: true)
+    }
+
+    func read(_ url: URL, caret: Int = 0) {
+        let page = UINavigationController(rootViewController: ReaderController(url: url, caret: caret))
         page.modalPresentationStyle = .fullScreen
         if presentedViewController != nil {
             dismiss(animated: false) { self.present(page, animated: false) }

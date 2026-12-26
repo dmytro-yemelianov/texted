@@ -26,6 +26,15 @@ void suviy_set_dark(SuviyReader *reader, bool dark);
 uint32_t suviy_paper(SuviyReader *reader);
 void suviy_set_active(SuviyReader *reader, bool active);
 float suviy_progress(SuviyReader *reader);
+// Saving. The system writes the file; the editor knows its encoding and line endings.
+bool suviy_unsaved(SuviyReader *reader);
+// Gives the file's bytes to `take`, which must copy them. Returns whether they had to become
+// UTF-8 because the old encoding cannot hold the text. `done` is false if there is no text yet.
+bool suviy_contents(SuviyReader *reader, void *context,
+                    void (*take)(void *context, const uint8_t *bytes, uintptr_t length), bool *done);
+void suviy_written(SuviyReader *reader, const char *path);
+void suviy_reread(SuviyReader *reader, const char *path);
+
 // Writing. Places in the text count UTF-16 units; boxes are in pixels.
 // Edits are done when these functions return.
 typedef struct { float x, y, width, height; } SuviyBox;

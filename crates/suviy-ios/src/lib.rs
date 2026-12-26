@@ -137,6 +137,18 @@ readers! {
     suviy_set_active(reader, active: bool) { reader.set_active(active) }
     /// How much of the text lies above the page, from 0 to 1.
     suviy_progress(reader) -> f32 { reader.progress() }
+    /// Whether the file lacks something of the text.
+    suviy_unsaved(reader) -> bool { reader.page().unsaved() }
+    /// The file at `path`, a C string, now holds the bytes `suviy_contents` gave last.
+    suviy_written(reader, path_: *const c_char) {
+        // Safety: promised by the caller.
+        if let Some(file) = unsafe { path(path_) } { reader.page().written(file) }
+    }
+    /// The file at `path`, a C string, was replaced by another program or device.
+    suviy_reread(reader, path_: *const c_char) {
+        // Safety: promised by the caller.
+        if let Some(file) = unsafe { path(path_) } { reader.page().reread(file) }
+    }
     /// Places in the text count UTF-16 units. Edits are done when these functions return.
     suviy_length(reader) -> usize { reader.page().len() }
     /// The text between two places; free it with `suviy_free`.
@@ -186,6 +198,27 @@ readers! {
     suviy_take_error(reader) -> *mut c_char {
         reader.take_error().map_or(ptr::null_mut(), text)
     }
+}
+/// Gives the file's bytes to `take`, which must copy them, and says whether the old encoding
+/// could not hold the text, so that they are UTF-8. False in `done`: there is nothing to write.
+///
+/// # Safety
+/// `reader` must be open, `done` writable; `take(context, bytes, length)` is called at most once.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_contents(
+    reader: *mut Reader,
+    context: *mut c_void,
+    take: extern "C" fn(*mut c_void, *const u8, usize),
+    done: *mut bool,
+) -> bool {
+    // Safety: promised by the caller, as below.
+    let result = unsafe { &mut *reader }.page().contents();
+    unsafe { *done = result.is_ok() };
+    let Ok((bytes, changed)) = result else {
+        return false;
+    };
+    take(context, bytes.as_ptr(), bytes.len());
+    changed
 }
 /// # Safety
 /// `value` must be a string this library returned, or null.

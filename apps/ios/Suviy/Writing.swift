@@ -66,12 +66,12 @@ extension Paper: UITextInput {
     override var canBecomeFirstResponder: Bool { writes && reader != nil }
     override func becomeFirstResponder() -> Bool {
         let taken = super.becomeFirstResponder()
-        if taken { showCaret(true) }
+        if taken { showCaret(true); writing(true) }
         return taken
     }
     override func resignFirstResponder() -> Bool {
         let left = super.resignFirstResponder()
-        if left { showCaret(false) }
+        if left { showCaret(false); writing(false) }
         return left
     }
     private var marks: [UITextSelectionDisplayInteraction] {
@@ -92,7 +92,7 @@ extension Paper: UITextInput {
         if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "now" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 self.change { suviy_select($0, suviy_length($0), suviy_length($0)) }
-                self.becomeFirstResponder()
+                _ = self.becomeFirstResponder()
             }
         }
         #endif
@@ -114,6 +114,7 @@ extension Paper: UITextInput {
     private func edited() {
         guard let reader else { return }
         _ = suviy_reveal(reader)
+        if suviy_unsaved(reader) { changed() }
         start()
     }
 
@@ -139,6 +140,35 @@ extension Paper: UITextInput {
         let scale = contentScaleFactor
         return CGRect(x: CGFloat(box.x) / scale, y: CGFloat(box.y) / scale,
                       width: CGFloat(box.width) / scale, height: CGFloat(box.height) / scale)
+    }
+
+    // MARK: The file
+
+    var caret: Int { selected.upperBound }
+
+    /// The file's bytes, and whether its old encoding had to become UTF-8; nil while it is read.
+    func contents() -> (Data, Bool)? {
+        guard let reader else { return nil }
+        var data = Data()
+        var done = false
+        let changed = withUnsafeMutablePointer(to: &data) { data in
+            suviy_contents(reader, data, { data, bytes, length in
+                guard let bytes, length > 0 else { return }
+                data?.assumingMemoryBound(to: Data.self).pointee.append(bytes, count: Int(length))
+            }, &done)
+        }
+        return done ? (data, changed) : nil
+    }
+
+    func written(_ url: URL) { if let reader { suviy_written(reader, url.path) } }
+
+    func reread(_ url: URL) {
+        guard let reader else { return }
+        marked = nil
+        inputDelegate?.textWillChange(self)
+        suviy_reread(reader, url.path)
+        inputDelegate?.textDidChange(self)
+        start()
     }
 
     // MARK: Text

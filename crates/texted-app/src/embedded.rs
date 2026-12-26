@@ -304,6 +304,62 @@ mod tests {
         drop(reader);
         std::fs::remove_dir_all(root).unwrap();
     }
+    fn settle(reader: &mut Reader) {
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        while reader.frame().again || !reader.app.at_rest() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    #[test]
+    fn a_system_writes_the_file_in_its_own_format_and_brings_changes_back() {
+        // Windows-1251 with CRLF, as an old letter may be.
+        let (mut reader, root) = reader("save", Some("тимчасове"));
+        let file = root.join("лист.txt");
+        let old = [0xcc, 0xe0, 0xec, 0xee, b'\r', b'\n', 0xf2, 0xe0, 0xea];
+        std::fs::write(&file, old).unwrap();
+        reader.page().reread(file.clone());
+        assert!(
+            reader.page().contents().is_err(),
+            "nothing to write while reading"
+        );
+        settle(&mut reader);
+        let page = reader.page();
+        assert_eq!(page.text_in(0..8), "Мамо\nтак");
+        assert!(!page.unsaved());
+        assert_eq!(page.contents().unwrap(), (old.to_vec(), false));
+        let end = page.len();
+        assert!(page.select(end..end) && page.write("і") && page.unsaved());
+        let (bytes, changed) = page.contents().unwrap();
+        assert_eq!((&bytes[..9], bytes[9], changed), (&old[..], 0xb3, false));
+        // A letter typed while the system writes stays unsaved.
+        assert!(page.write("!"));
+        std::fs::write(&file, bytes).unwrap();
+        page.written(file.clone());
+        assert!(page.unsaved());
+        // No old encoding has a sunflower: the file becomes UTF-8 instead of losing it.
+        assert!(page.write("🌻"));
+        let (bytes, changed) = page.contents().unwrap();
+        assert!(changed);
+        assert_eq!(bytes, "Мамо\r\nтакі!🌻".as_bytes());
+        std::fs::write(&file, bytes).unwrap();
+        page.written(file.clone());
+        assert!(!page.unsaved());
+        // Another device changed the file.
+        std::fs::write(&file, "Мамо, я вдома").unwrap();
+        page.reread(file.clone());
+        settle(&mut reader);
+        let page = reader.page();
+        assert_eq!(page.text_in(0..page.len()), "Мамо, я вдома");
+        assert!(!page.unsaved());
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+        // A file that could not be read is never overwritten.
+        let (mut missing, root) = self::reader("save-missing", None);
+        assert!(missing.page().contents().is_err() && !missing.page().unsaved());
+        drop(missing);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn a_touch_finds_the_caret_where_it_is_drawn() {
         let long = "Довгий абзац про дорогу, яка не закінчується за обрієм. ".repeat(60);

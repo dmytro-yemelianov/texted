@@ -559,6 +559,37 @@ impl Documents {
         });
     }
     /// Reports a newer or missing file once; an unchanged document simply rereads it.
+    /// The file as it would be saved now, for a shell whose system does the writing. A text
+    /// its old encoding cannot hold becomes UTF-8, for no letter may be lost; true tells so.
+    pub fn encoded(&mut self, content: &Rope) -> Result<(Vec<u8>, bool), String> {
+        let bytes = IoManager::encode_rope(content, self.bom, self.ending, self.encoding);
+        match bytes {
+            Ok(bytes) => Ok((bytes, false)),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                (self.encoding, self.bom) = (TextEncoding::Utf8, false);
+                IoManager::encode_rope(content, false, self.ending, self.encoding)
+                    .map(|bytes| (bytes, true))
+                    .map_err(|e| e.to_string())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    /// The shell's system has written `snapshot` to `path`.
+    pub fn written(&mut self, path: PathBuf, snapshot: BufferSnapshot) {
+        self.disk = DiskStamp::of(&path).ok();
+        self.saved_text = snapshot.content.clone();
+        self.saved_format = (self.encoding, self.bom);
+        self.path = Some(path.clone());
+        // Only letter shapes, so a failure costs nothing the next save does not mend.
+        thread::spawn(move || {
+            crate::handwriting_store::save(&path, &snapshot.content, &snapshot.character_ids)
+        });
+    }
+    /// Reads the file again after the shell's system replaced it.
+    pub fn reread(&mut self, path: PathBuf) {
+        self.path = Some(path.clone());
+        self.open(path, None, Caret::Keep);
+    }
     fn disk_checked(&mut self, now: Option<DiskStamp>, snapshot: &BufferSnapshot) -> Effect {
         if now == self.disk || self.warned == Some(now) {
             return Effect::None;
