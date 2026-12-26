@@ -60,9 +60,10 @@ A pen marks words that are already written, each time a little differently. The 
 | `ring` | `((text))` | a ring around them |
 | `frame` | `[[text]]` | four lines around them |
 | `press` | `**text**` | the letters themselves, with a heavy hand |
+| `insert` | `{{text}}` | small words above the line: over the words struck out before them, or over a tick |
 
 ```js
-live.marked = 'Чекай ~~у четвер~~ __у п’ятницю__';  // a text with signs
+live.marked = 'Чекай ~~у четвер~~ {{у п’ятницю}}';  // a text with signs
 live.text = 'Чекай у п’ятницю';                    // or a plain one
 live.style(6, 16, 'underline');                    // and a style by places
 ```

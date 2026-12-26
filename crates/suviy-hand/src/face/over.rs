@@ -20,9 +20,11 @@ pub enum Over {
     Crosses,
     Ring,
     Frame,
+    /// A tick under words that are put in above the line.
+    Caret,
 }
 impl Over {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Underline,
         Self::Double,
         Self::Wavy,
@@ -31,6 +33,7 @@ impl Over {
         Self::Crosses,
         Self::Ring,
         Self::Frame,
+        Self::Caret,
     ];
 }
 
@@ -185,6 +188,20 @@ fn paths(over: Over, width: f32, top: f32, lots: &mut Lots) -> Vec<Path> {
                 ]
             };
             vec![(0..=steps).map(point).collect()]
+        }
+        Over::Caret => {
+            let (x, low) = (width / 2. + lots.near(0., 0.04), lots.near(-0.2, 0.05));
+            let mut side = |way: f32| {
+                let to = [x + way * lots.near(0.3, 0.05), top + lots.near(0., 0.08)];
+                let middle = [
+                    x + way * lots.near(0.11, 0.02),
+                    low + (to[1] - low) * lots.near(0.5, 0.03),
+                ];
+                [middle, to]
+            };
+            let ([a, b], [c, d]) = (side(-1.), side(1.));
+            // Down to the point and up again, each half a stroke, or the point would be round.
+            vec![vec![b, a, [x, low]], vec![[x, low], c, d]]
         }
         Over::Frame => {
             let (low, high) = (lots.near(-0.45, 0.05), top + lots.near(0.3, 0.05));

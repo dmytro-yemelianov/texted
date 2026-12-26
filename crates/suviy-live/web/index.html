@@ -35,7 +35,7 @@
   <label>Кому<input data-field="to" value="Марії Коваленко"></label>
   <label>Індекс<input data-field="code" value="79000" maxlength="5" inputmode="numeric"></label>
   <label>Місто<input data-field="city" value="Львів"></label>
-  <label>Текст<textarea data-field="text">Люба Маріє! Пишу з дороги: сніг, тихо, і потяг спізнюється на годину. Чекай нас ~~у четвер~~ __у п’ятницю__, привеземо яблук і меду.</textarea></label>
+  <label>Текст<textarea data-field="text">Люба Маріє! Пишу з дороги: сніг, тихо, і потяг спізнюється на годину. Чекай нас ~~у четвер~~ {{у п’ятницю}}, привеземо яблук і меду.</textarea></label>
   <div id="styles" role="group" aria-label="Стиль виділеного тексту"></div>
   <div class="row">
     <label>Почерк<select id="hand">
@@ -106,7 +106,7 @@
   // A style goes around what is selected in the field used last, or away if it is there.
   const names = {
     underline: 'Підкреслити', double: 'Двічі', wavy: 'Хвилею', strike: 'Закреслити', scribble: 'Вичоркати',
-    crosses: 'Забити', ring: 'Обвести', frame: 'У рамку', press: 'З натиском',
+    crosses: 'Забити', ring: 'Обвести', frame: 'У рамку', press: 'З натиском', insert: 'Над рядком',
   };
   let used = fields.text.input;
   for (const { input } of Object.values(fields)) input.addEventListener('focus', () => { used = input; });

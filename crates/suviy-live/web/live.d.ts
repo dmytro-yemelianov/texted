@@ -41,7 +41,7 @@ export interface Page {
   rest: number | null;
 }
 export type Style =
-  | 'underline' | 'double' | 'wavy' | 'strike' | 'scribble' | 'crosses' | 'ring' | 'frame' | 'press';
+  | 'underline' | 'double' | 'wavy' | 'strike' | 'scribble' | 'crosses' | 'ring' | 'frame' | 'press' | 'insert';
 export interface Live {
   text: string;
   /** Sets a text with signs around what stands out, such as `~~struck out~~`. */

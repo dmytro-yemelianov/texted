@@ -309,7 +309,8 @@ fn strokes_lie_over_their_words_and_stay_while_typing() {
             .filter(|s| s.part == Part::Over)
             .collect();
         let Style::Over(kind) = style else {
-            assert!(over.is_empty());
+            // A heavy hand needs no stroke; a tick stands under words above the line.
+            assert_eq!(over.is_empty(), style == Style::Press);
             continue;
         };
         assert!(
@@ -361,4 +362,84 @@ fn a_long_stretch_gets_a_line_in_each_row() {
     let lines = page.strokes.iter().filter(|s| s.part == Part::Over);
     assert!(page.rows.len() > 1);
     assert_eq!(lines.count(), page.rows.len());
+}
+#[test]
+fn words_are_put_in_above_the_line() {
+    let marked = |text: &str| {
+        let mut live = live("", |o| (o.life, o.width) = (0., Some(500.)));
+        live.set_marked(text);
+        live
+    };
+    let xs = |page: &Page, from: usize, to: usize| {
+        let own = page
+            .strokes
+            .iter()
+            .filter(|s| (from..to).contains(&s.letter));
+        let body = own.filter(|s| s.part == Part::Body);
+        let points = body.flat_map(|s| s.points.clone());
+        points.fold([f32::MAX, f32::MIN, f32::MIN], |r, p| {
+            [r[0].min(p[0]), r[1].max(p[0]), r[2].max(p[1])]
+        })
+    };
+    let ticks = |page: &Page| page.strokes.iter().filter(|s| s.part == Part::Over).count();
+    // The line itself is as if nothing had been put in.
+    let mut plain = marked("тут море");
+    let mut above = marked("тут {{синє}} море");
+    assert_eq!(above.text(), "тут синє море");
+    let (plain, page) = (plain.page().clone(), above.page().clone());
+    assert_eq!(page.rows.len(), 1);
+    assert!((plain.rows[0].width - page.rows[0].width).abs() < 0.01);
+    assert_eq!((page.rows[0].from, page.rows[0].to), (0, 13));
+    // Small words stand higher than the line, about the gap, over a tick.
+    let [from, to, low] = xs(&page, 4, 8);
+    assert!(low < page.rows[0].baseline - 0.3 * page.size);
+    let gap = (xs(&page, 0, 3)[1] + xs(&page, 9, 13)[0]) / 2.;
+    assert!(((from + to) / 2. - gap).abs() < 0.3 * page.size);
+    assert_eq!(ticks(&page), 2);
+    // Over what is struck out there is no tick.
+    let mut gone = marked("тут ~~синє~~ {{тихе}} море");
+    let page = gone.page().clone();
+    assert_eq!(ticks(&page), 1);
+    let (old, new) = (xs(&page, 4, 8), xs(&page, 9, 13));
+    assert!(((old[0] + old[1] - new[0] - new[1]) / 2.).abs() < 0.3 * page.size);
+    // Above a scribble it can be read, and no gap is left before the full stop.
+    let mut page = marked("тут ##синє## {{тихе}}. Ще");
+    let page = page.page().clone();
+    let scribble = page.strokes.iter().filter(|s| s.part == Part::Over);
+    let top = scribble
+        .flat_map(|s| &s.points)
+        .fold(f32::MAX, |y, p| y.min(p[1]));
+    assert!(xs(&page, 9, 13)[2] < top);
+    assert!(xs(&page, 13, 14)[0] - xs(&page, 4, 8)[1] < 0.3 * page.size);
+    // Alone, first, last, in a box, too low for its field: always a page.
+    for text in [
+        "{{а}}",
+        "{{а}} б",
+        "б {{а}}",
+        "б{{а}}",
+        "{{а}}{{б}}\n{{в}}",
+        "~~а~~ {{ ґ 🌻}}",
+    ] {
+        assert!(!marked(text).page().strokes.is_empty(), "{text}");
+        let mut boxed = marked(text);
+        let options = Options {
+            cell: Some(9.),
+            height: Some(1.),
+            ..Options::default()
+        };
+        boxed.set(options).unwrap();
+        boxed.page();
+    }
+    // What is typed later leaves the ink above alone.
+    let ink = |live: &mut Live| {
+        let own = live
+            .page()
+            .strokes
+            .iter()
+            .filter(|s| (9..13).contains(&s.letter));
+        own.map(|s| s.points.clone()).collect::<Vec<_>>()
+    };
+    let before = ink(&mut gone);
+    gone.write(" ще");
+    assert_eq!(before, ink(&mut gone));
 }
