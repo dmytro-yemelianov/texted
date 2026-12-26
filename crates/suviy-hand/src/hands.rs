@@ -37,7 +37,7 @@ face!(
     chancery
 );
 face!(
-    /// «Бастарда»: Materot's upright, unjoined hand for long reading, written with a broad nib.
+    /// «Бастарда»: a lively joined hand after Materot, written with a broad nib.
     bastarda
 );
 

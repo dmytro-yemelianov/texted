@@ -41,6 +41,10 @@ width there, which is how dots keep their weight.
   replaces. Without `entry` nothing joins from the left.
 - `exit` is `base`, `high` (from the top, as «о») or `lift` (the default). A form may have
   its own.
+- A join lands on the next letter as it was really written, so every form has to pass near
+  the `entry`. From a `high` exit the pen lifts before a `low` entry, because the line would
+  turn «ол» into «оп»; `sag = 0.38` under `[joins]` in `face.toml` joins them instead and
+  gives the line that much room.
 - `letter т after с` is a shape for «т» straight after «с».
 - A line that begins with `#` is a comment.
 

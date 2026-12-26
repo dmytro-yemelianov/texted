@@ -32,8 +32,9 @@ type WrittenKey = (char, Joining, u32, u8, bool);
 enum Joining {
     Plain(Option<crate::cursive::Join>),
     Face(hands::Context),
-    /// The stroke of a face towards the next character, with that character's own context.
-    Towards(hands::Context, char, hands::Context),
+    /// The stroke of a face towards the next character, with that character's own context,
+    /// seed and pace.
+    Towards(hands::Context, char, hands::Context, u32, u8),
 }
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
@@ -42,6 +43,10 @@ pub(crate) struct VectorFont {
     ink: BoundedCache<Vec<u32>, Option<Ink>>,
     cursive: BoundedCache<WrittenKey, Vec<Arc<CachedGlyph>>>,
     connections: BoundedCache<WrittenKey, Arc<CachedGlyph>>,
+}
+/// A share of the fastest pace.
+fn hurry(pace: u8) -> f32 {
+    f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE)
 }
 impl VectorFont {
     pub fn new(mut settings: VectorTypography) -> Self {
@@ -154,6 +159,25 @@ impl VectorFont {
         self.shapes.borrow_mut().insert(key, shaped.clone(), cost);
         shaped
     }
+    /// What makes the writing of `text[at]` its own: its seed and the pace it was typed at.
+    fn writing(&self, line: usize, source_col: usize, at: usize, ch: char) -> (u32, u8) {
+        let column = source_col + at;
+        let identity = self.source.as_ref().and_then(|snap| {
+            (line < snap.total_lines)
+                .then(|| snap.content.line_to_char(line) + column)
+                .and_then(|at| snap.character_ids.written(at))
+        });
+        let seed = identity.map_or_else(
+            || (line as u32).wrapping_mul(0x9e3779b9) ^ (column as u32).wrapping_mul(0x85ebca6b),
+            |(id, _)| {
+                (id as u32).wrapping_mul(0x85ebca6b) ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9)
+            },
+        ) ^ ch as u32;
+        let pace = identity
+            .filter(|_| self.settings.typing_pace)
+            .map_or(0, |(_, pace)| pace);
+        (seed, pace)
+    }
     pub fn draw(
         &mut self,
         target: &mut DrawList,
@@ -177,7 +201,7 @@ impl VectorFont {
     ) {
         let shaped = self.shape(text);
         let em = self.settings.pixels();
-        let style = crate::cursive::style(&self.settings);
+        let plain_style = crate::cursive::style(&self.settings);
         let chars: Vec<_> = text.chars().collect();
         for run in &shaped.runs {
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
@@ -193,27 +217,9 @@ impl VectorFont {
                 // Two hands never join each other.
                 let plain = |c: &char| !face.is_some_and(|f| f.has(*c));
                 let previous = at.checked_sub(1).map(|i| chars[i]);
-                let identity = self.source.as_ref().and_then(|snap| {
-                    (line < snap.total_lines)
-                        .then(|| snap.content.line_to_char(line) + source_col + run.source.start)
-                        .and_then(|at| snap.character_ids.written(at))
-                });
-                let pace = identity
-                    .filter(|_| self.settings.typing_pace)
-                    .map_or(0, |(_, pace)| pace);
-                let mut style = style
-                    .hurried(f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE));
+                let (seed, pace) = self.writing(line, source_col, at, ch);
+                let mut style = plain_style.hurried(hurry(pace));
                 style.among = ch.is_ascii_digit() && previous.is_some_and(|p| p.is_ascii_digit());
-                let seed = identity.map_or_else(
-                    || {
-                        (line as u32).wrapping_mul(0x9e3779b9)
-                            ^ ((source_col + run.source.start) as u32).wrapping_mul(0x85ebca6b)
-                    },
-                    |(id, _)| {
-                        (id as u32).wrapping_mul(0x85ebca6b)
-                            ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9)
-                    },
-                ) ^ ch as u32;
                 let (size, drop) = match face {
                     Some(f) if own.is_none() => {
                         (em * hands::plain_size(f), em * hands::plain_drop(f))
@@ -255,11 +261,11 @@ impl VectorFont {
                     .filter(|c| plain(c))
                     .and_then(|&next| crate::cursive::join(ch, next));
                 let towards = match (next, own) {
-                    (Some(&next), Some((face, context))) => Some(Joining::Towards(
-                        context,
-                        next,
-                        face.context(&chars, at + 1),
-                    )),
+                    (Some(&next), Some((face, context))) => {
+                        let (seed, pace) = self.writing(line, source_col, at + 1, next);
+                        let after = face.context(&chars, at + 1);
+                        Some(Joining::Towards(context, next, after, seed, pace))
+                    }
                     _ => join.map(|join| Joining::Plain(Some(join))),
                 };
                 if let Some(towards) = towards {
@@ -267,7 +273,13 @@ impl VectorFont {
                     if self.connections.get(&key).is_none() {
                         let mask = match (own, join) {
                             (Some((face, context)), _) => {
-                                hands::connection(face, &chars, at, context, seed, em, style.speed)
+                                let Joining::Towards(_, _, _, other, pace) = towards else {
+                                    unreachable!("a face joins by its own rules")
+                                };
+                                // The next letter may have been written at another pace.
+                                let next = (other, plain_style.hurried(hurry(pace)).speed);
+                                let this = (seed, style.speed);
+                                hands::connection(face, &chars, at, context, this, next, em)
                             }
                             (None, Some(join)) => {
                                 crate::cursive::connection(ch, join, seed, size, style)

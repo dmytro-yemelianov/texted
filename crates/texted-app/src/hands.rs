@@ -54,11 +54,11 @@ pub(crate) fn connection(
     chars: &[char],
     at: usize,
     context: Context,
-    seed: u32,
+    this: (u32, f32),
+    next: (u32, f32),
     em: f32,
-    speed: f32,
 ) -> Option<Arc<CachedGlyph>> {
-    paint(face.connection(chars, at, context, seed, em, speed)?)
+    paint(face.connection(chars, at, context, this, next, em)?)
 }
 
 #[cfg(test)]
@@ -127,9 +127,9 @@ mod tests {
                 96,
                 [
                     "мамамама молоко",
-                    "дідусь удвох гуде",
-                    "юля чарує юного юнака",
-                    "рука бере букет",
+                    "дідусь удвох гуде, ольга",
+                    "зозуля любов, хор, соловʼї",
+                    "рука бере букет, їжа, щука",
                     "little hidden boy",
                 ],
             ),
@@ -156,7 +156,10 @@ mod tests {
                 font.draw_at(
                     &mut draws,
                     text,
-                    [40., 12. + row as f32 * size_px as f32 * 1.6],
+                    [
+                        40.,
+                        12. + row as f32 * size_px as f32 * if name == "joins" { 1.3 } else { 1.6 },
+                    ],
                     [0., 0., 1200., 660.],
                     0xf2e5cd,
                     row,
