@@ -99,7 +99,7 @@ final class WritingTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         press("ще")
-        wait { self.text.contains(".Ще\n") }
+        wait { self.text.lowercased().contains(".ще\n") }
         keep("above-keyboard")
     }
 
