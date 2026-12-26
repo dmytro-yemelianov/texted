@@ -61,8 +61,16 @@ final class Words: UITextInputStringTokenizer {
         guard granularity == .line, let paper, let at = (position as? Place)?.at else {
             return super.position(from: position, toBoundary: granularity, inDirection: direction)
         }
-        let row = paper.row(at)
-        return Place(back(direction) ? row.lowerBound : row.upperBound)
+        // From an edge the way goes on to the next one, and none is left at the end of the text:
+        // the system walks until it gets nowhere, so the same place again would hold it forever.
+        if back(direction) {
+            let edge = paper.row(at).lowerBound
+            if edge < at { return Place(edge) }
+            return at > 0 ? Place(min(paper.row(at - 1).lowerBound, at - 1)) : nil
+        }
+        let edge = paper.row(at).upperBound
+        if edge > at { return Place(edge) }
+        return at < paper.length ? Place(max(paper.row(at + 1).upperBound, at + 1)) : nil
     }
     override func isPosition(
         _ position: UITextPosition, withinTextUnit granularity: UITextGranularity, inDirection direction: UITextDirection
@@ -161,7 +169,7 @@ extension Paper: UITextInput {
         edited()
     }
 
-    private var length: Int { reader.map { Int(suviy_length($0)) } ?? 0 }
+    var length: Int { reader.map { Int(suviy_length($0)) } ?? 0 }
     private var selected: Range<Int> {
         guard let reader else { return 0..<0 }
         let range = suviy_selected(reader)

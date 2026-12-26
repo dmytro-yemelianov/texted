@@ -163,6 +163,8 @@ final class WritingTests: XCTestCase {
         paper.typeText("вам")
         wait { self.text == "Мамо, пишу ще вам" }
         paper.typeKey(left, modifierFlags: .command)
+        // Already at the edge, it stays there.
+        paper.typeKey(left, modifierFlags: .command)
         paper.typeText("О, ")
         wait { self.text == "О, Мамо, пишу ще вам" }
         paper.typeText("\n")
