@@ -151,6 +151,7 @@ impl Patch {
                 }
             }
         }
-        2. * near / self.scale
+        // The edge of the ink lies half a pixel before the middle of the first blank one.
+        2. * (near - 0.5).max(0.) / self.scale
     }
 }

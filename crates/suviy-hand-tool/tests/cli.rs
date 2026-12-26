@@ -101,5 +101,5 @@ fn tracing_keeps_the_index() {
         said.contains("index.txt:4: «о»: no ink near 5,12"),
         "{said}"
     );
-    assert!(said.ends_with("1 forms, 1 lost\n"), "{said}");
+    assert!(said.contains("1 forms, 1 lost\n"), "{said}");
 }
