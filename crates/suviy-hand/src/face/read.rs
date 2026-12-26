@@ -63,6 +63,18 @@ pub(super) struct Pen {
     pub hair: f32,
     #[serde(default)]
     pub spacing: f32,
+    /// The gap between words, if the face sets its own.
+    pub space: Option<f32>,
+    pub nib: Option<Nib>,
+}
+/// A broad edge, which makes a stroke wide by its direction.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Nib {
+    /// In degrees from the line of writing.
+    pub angle: f32,
+    /// What a stroke straight across the edge adds to a hairline.
+    pub width: f32,
 }
 #[derive(Deserialize, Default, Debug)]
 #[serde(deny_unknown_fields, default)]
@@ -105,6 +117,11 @@ pub(super) struct Sweeps {
     grand: Option<Level>,
 }
 impl Sweeps {
+    pub fn any(&self) -> bool {
+        [&self.modest, &self.rich, &self.grand]
+            .iter()
+            .any(|l| l.is_some())
+    }
     pub fn level(&self, swirl: Swirl) -> Option<&Level> {
         match swirl {
             Swirl::None => None,
@@ -448,6 +465,11 @@ fn check_passport(p: &Passport) -> Result<(), String> {
     within(p.pen.slant, -1. ..=1., "slant")?;
     within(p.pen.hair, 0.001..=0.5, "hair")?;
     within(p.pen.spacing, -0.5..=1., "spacing")?;
+    within(p.pen.space.unwrap_or(0.5), 0.05..=4., "space")?;
+    if let Some(nib) = &p.pen.nib {
+        within(nib.angle, -90. ..=90., "nib.angle")?;
+        within(nib.width, 0. ..=1., "nib.width")?;
+    }
     within(p.variation.stray, 0. ..=0.2, "stray")?;
     within(p.variation.weight, 0. ..=0.5, "weight")?;
     within(p.hurry.slant, -1. ..=1., "hurry.slant")?;

@@ -617,6 +617,7 @@ impl SuviyServer {
             "editor_vector_fonts": texted_app::appearance::VectorFontFamily::ALL.into_iter().map(|f|serde_json::json!({"id":f,"name":f.name()})).collect::<Vec<_>>(),
             "editor_vector_font_setting":"vector_typography.family",
             "editor_vector_chancery": {"family":"chancery","flourishes":"vector_typography.flourishes","flourishes_values":["off","modest","rich","grand"],"flourishes_default":"modest","omitted_when_default":true,"writing_speed":"vector_typography.writing_speed","typing_pace":"vector_typography.typing_pace","letters":"ukrainian, english, digits, punctuation; other characters use the cursive hand"},
+            "editor_vector_bastarda": {"family":"bastarda","writing_speed":"vector_typography.writing_speed","typing_pace":"vector_typography.typing_pace","letters":"ukrainian, english, digits, punctuation; other characters use the cursive hand"},
             "editor_vector_font": {"id":"cormorant_garamond","name":texted_app::publication_vector::FONT_NAME},
             "editor_vector_typography_defaults": texted_app::appearance::VectorTypography::default(),
             "writing_defaults": {"typewriter":false,"writing_columns":76,"min_columns":32,"max_columns":120},

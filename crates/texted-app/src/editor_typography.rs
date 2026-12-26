@@ -4,7 +4,7 @@ use crate::{
     appearance::VectorTypography,
     bounded_cache::BoundedCache,
     graphics::{CachedGlyph, DrawList, GlyphKey},
-    publication_vector,
+    hands, publication_vector,
 };
 use std::{cell::RefCell, sync::Arc};
 use texted_layout::{
@@ -31,9 +31,9 @@ type WrittenKey = (char, Joining, u32, u8, bool);
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Joining {
     Plain(Option<crate::cursive::Join>),
-    Chancery(crate::chancery::Context),
-    /// The chancery stroke towards the next character, with that character's own context.
-    Towards(crate::chancery::Context, char, crate::chancery::Context),
+    Face(hands::Context),
+    /// The stroke of a face towards the next character, with that character's own context.
+    Towards(hands::Context, char, hands::Context),
 }
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
@@ -57,24 +57,15 @@ impl VectorFont {
     }
     /// The width in ems of a letter the pen writes, or `None` for one set from the font.
     fn written_advance(&self, chars: &[char], at: usize) -> Option<f32> {
-        use crate::appearance::VectorFontFamily::{Chancery, Cursive};
-        match self.settings.family {
-            Cursive => crate::cursive::advance(chars[at]),
-            Chancery => {
-                let context = crate::chancery::face().context(chars, at).flourished(
-                    chars,
-                    at,
-                    self.settings.flourishes.into(),
-                );
-                crate::chancery::face()
-                    .advance(chars[at], context)
-                    .or_else(|| {
-                        crate::cursive::advance(chars[at])
-                            .map(|a| a * crate::chancery::plain_size())
-                    })
-            }
-            _ => None,
+        if self.settings.family == crate::appearance::VectorFontFamily::Cursive {
+            return crate::cursive::advance(chars[at]);
         }
+        let face = hands::face(self.settings.family)?;
+        let context =
+            face.context(chars, at)
+                .flourished(chars, at, self.settings.flourishes.into());
+        face.advance(chars[at], context)
+            .or_else(|| crate::cursive::advance(chars[at]).map(|a| a * hands::plain_size(face)))
     }
     pub(crate) fn shape(&self, text: &str) -> Arc<ShapedText> {
         let key = text.to_owned();
@@ -192,16 +183,15 @@ impl VectorFont {
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
                 let at = run.source.start;
                 let ch = chars[at];
-                let chancery =
-                    self.settings.family == crate::appearance::VectorFontFamily::Chancery;
-                let own = chancery && crate::chancery::face().has(ch);
-                let context = crate::chancery::face().context(&chars, at).flourished(
-                    &chars,
-                    at,
-                    self.settings.flourishes.into(),
-                );
-                // The two hands never join each other.
-                let plain = |c: &char| !chancery || !crate::chancery::face().has(*c);
+                let face = hands::face(self.settings.family);
+                // The face that writes this character, and what it sees on the left.
+                let own = face.filter(|f| f.has(ch)).map(|f| {
+                    let context = f.context(&chars, at);
+                    let style = self.settings.flourishes.into();
+                    (f, context.flourished(&chars, at, style))
+                });
+                // Two hands never join each other.
+                let plain = |c: &char| !face.is_some_and(|f| f.has(*c));
                 let previous = at.checked_sub(1).map(|i| chars[i]);
                 let identity = self.source.as_ref().and_then(|snap| {
                     (line < snap.total_lines)
@@ -224,29 +214,24 @@ impl VectorFont {
                             ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9)
                     },
                 ) ^ ch as u32;
-                let (size, drop) = if chancery && !own {
-                    (
-                        em * crate::chancery::plain_size(),
-                        em * crate::chancery::plain_drop(),
-                    )
-                } else {
-                    (em, 0.)
+                let (size, drop) = match face {
+                    Some(f) if own.is_none() => {
+                        (em * hands::plain_size(f), em * hands::plain_drop(f))
+                    }
+                    _ => (em, 0.),
                 };
                 let cell = [origin[0] + shaped.metrics.carets[at], origin[1] + drop];
                 let entry = previous
                     .filter(plain)
                     .and_then(|p| crate::cursive::join(p, ch));
-                let joining = if own {
-                    Joining::Chancery(context)
-                } else {
-                    Joining::Plain(entry)
-                };
+                let joining = own.map_or(Joining::Plain(entry), |(_, c)| Joining::Face(c));
                 let key = (ch, joining, seed, pace, style.among);
                 if self.cursive.get(&key).is_none() {
-                    let layers = if own {
-                        crate::chancery::render(ch, context, seed, em, style.speed)
-                    } else {
-                        crate::cursive::render(ch, entry, seed, size, style)
+                    let layers = match own {
+                        Some((face, context)) => {
+                            hands::render(face, ch, context, seed, em, style.speed)
+                        }
+                        None => crate::cursive::render(ch, entry, seed, size, style),
                     };
                     let cost = layers
                         .iter()
@@ -258,7 +243,7 @@ impl VectorFont {
                 }
                 // The sweep of a row's first capital may run out into the margin.
                 let mut room = area;
-                if at == 0 && own && cell[0] >= area[0] {
+                if at == 0 && own.is_some() && cell[0] >= area[0] {
                     room[0] = (area[0] - em).max(0.);
                 }
                 for mask in self.cursive.get(&key).into_iter().flatten() {
@@ -269,29 +254,25 @@ impl VectorFont {
                 let join = next
                     .filter(|c| plain(c))
                     .and_then(|&next| crate::cursive::join(ch, next));
-                let towards = match (next, join) {
-                    (Some(&next), _) if own => Some(Joining::Towards(
+                let towards = match (next, own) {
+                    (Some(&next), Some((face, context))) => Some(Joining::Towards(
                         context,
                         next,
-                        crate::chancery::face().context(&chars, at + 1),
+                        face.context(&chars, at + 1),
                     )),
-                    (_, Some(join)) => Some(Joining::Plain(Some(join))),
-                    _ => None,
+                    _ => join.map(|join| Joining::Plain(Some(join))),
                 };
                 if let Some(towards) = towards {
                     let key = (ch, towards, seed, pace, style.among);
                     if self.connections.get(&key).is_none() {
-                        let mask = match join {
-                            _ if own => crate::chancery::connection(
-                                &chars,
-                                at,
-                                context,
-                                seed,
-                                em,
-                                style.speed,
-                            ),
-                            Some(join) => crate::cursive::connection(ch, join, seed, size, style),
-                            None => None,
+                        let mask = match (own, join) {
+                            (Some((face, context)), _) => {
+                                hands::connection(face, &chars, at, context, seed, em, style.speed)
+                            }
+                            (None, Some(join)) => {
+                                crate::cursive::connection(ch, join, seed, size, style)
+                            }
+                            _ => None,
                         };
                         if let Some(mask) = mask {
                             let cost =

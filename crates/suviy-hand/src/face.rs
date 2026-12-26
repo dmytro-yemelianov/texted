@@ -1,13 +1,13 @@
 //! A handwriting face whose letters, rules and flourishes are data.
 //!
-//! Every point of a letter has a pressure of its own. `docs/handwriting-format.md` describes
+//! Every point of a letter may have a pressure of its own. `docs/handwriting-format.md` describes
 //! the files; a face carries no code, so one from a stranger is safe to open.
 use crate::{noise, Layer, Writing};
 use std::collections::HashMap;
 mod read;
 mod sweeps;
 pub use read::{Error, Source};
-use read::{Hurry, Marks, Pen, Sweeps, Variation};
+use read::{Hurry, Marks, Nib, Pen, Sweeps, Variation};
 
 /// A face, read and checked.
 #[derive(Debug)]
@@ -160,6 +160,10 @@ impl Face {
     pub fn has(&self, ch: char) -> bool {
         self.letters.contains_key(&ch)
     }
+    /// Whether capitals can sweep out.
+    pub fn flourishes(&self) -> bool {
+        self.sweeps.any()
+    }
     /// The height of small letters in ems.
     pub fn x_height(&self) -> f32 {
         self.pen.x_height
@@ -182,6 +186,9 @@ impl Face {
     }
     /// The width of the letter's cell in ems.
     pub fn advance(&self, ch: char, context: Context) -> Option<f32> {
+        if matches!(ch, ' ' | '\u{a0}') {
+            return self.pen.space.map(|space| space * self.pen.x_height);
+        }
         let letter = self.letter(ch, context)?;
         Some((letter.width + self.bearing(context.swirl, letter)) * self.pen.x_height)
     }
@@ -428,12 +435,20 @@ impl<'a> Hand<'a> {
         let inked = strokes
             .iter()
             .map(|s| {
-                s.iter()
-                    .map(|&[x, y, w]| {
-                        // A hurried hand lies lower.
-                        let y = y * (1. - self.speed * hurry.lower);
+                // A hurried hand lies lower.
+                let low = 1. - self.speed * hurry.lower;
+                let leaning: Vec<[f32; 3]> = s
+                    .iter()
+                    .map(|&[x, y, w]| [x + slant * (y * low), y * low, w])
+                    .collect();
+                let edge = pen.nib.as_ref().map(|nib| nib.widths(&leaning, pen.hair));
+                leaning
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &[x, y, w])| {
+                        let w = edge.as_ref().map_or(w, |edge| w.max(edge[i]));
                         (
-                            [(x + slant * y) * unit, pen.baseline * self.em - y * unit],
+                            [x * unit, pen.baseline * self.em - y * unit],
                             thick(w) / 2. / radius,
                         )
                     })
@@ -456,6 +471,30 @@ impl<'a> Hand<'a> {
                 connection,
             },
         )
+    }
+}
+
+impl Nib {
+    /// How wide a broad edge writes along a traced stroke: thin along itself, wide across.
+    fn widths(&self, stroke: &[[f32; 3]], hair: f32) -> Vec<f32> {
+        /// The edge turns with the hand, not at once.
+        const EASE: usize = 4;
+        let last = stroke.len() - 1;
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let raw: Vec<f32> = (0..=last)
+            .map(|i| {
+                let (a, b) = (stroke[i.saturating_sub(1)], stroke[(i + 1).min(last)]);
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let across = (dx * sin - dy * cos).abs() / dx.hypot(dy).max(1e-6);
+                hair + self.width * across.powf(1.7)
+            })
+            .collect();
+        (0..=last)
+            .map(|i| {
+                let near = &raw[i.saturating_sub(EASE)..=(i + EASE).min(last)];
+                near.iter().sum::<f32>() / near.len() as f32
+            })
+            .collect()
     }
 }
 
@@ -514,7 +553,7 @@ pub fn curve(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chancery::face;
+    use crate::hands::chancery as face;
     const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюя";
 
     const LATIN: &str = "abcdefghijklmnopqrstuvwxyz";

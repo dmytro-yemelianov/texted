@@ -7,9 +7,9 @@
 //!
 //! A letter depends only on what stands before it. Whatever needs the next character is a
 //! separate connection, so typing never changes ink that is already on the page.
-pub mod chancery;
 pub mod cursive;
 mod face;
+pub mod hands;
 pub use face::{curve, Context, Error, Face, Flourishes, Source};
 
 pub type Point = [f32; 2];

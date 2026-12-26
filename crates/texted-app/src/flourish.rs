@@ -22,7 +22,7 @@ type Stroke = Vec<[f32; 3]>;
 
 /// The chancery capital, centred. `None` for characters that hand does not write.
 fn letter(ch: char) -> Option<Vec<Stroke>> {
-    let strokes = suviy_hand::chancery::face().strokes(ch)?;
+    let strokes = suviy_hand::hands::chancery().strokes(ch)?;
     let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for &[x, y, _] in strokes.iter().flatten() {
         bounds[0] = bounds[0].min(x);

@@ -637,17 +637,19 @@ pub enum VectorFontFamily {
     Caveat,
     Cursive,
     Chancery,
+    Bastarda,
 }
 impl VectorFontFamily {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CormorantGaramond,
         Self::Caveat,
         Self::Cursive,
         Self::Chancery,
+        Self::Bastarda,
     ];
     /// Whether letters are written by a pen here rather than taken from a font file.
     pub fn handwritten(self) -> bool {
-        matches!(self, Self::Cursive | Self::Chancery)
+        matches!(self, Self::Cursive | Self::Chancery | Self::Bastarda)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -655,6 +657,7 @@ impl VectorFontFamily {
             Self::Caveat => "Caveat",
             Self::Cursive => "Почерк — прототип",
             Self::Chancery => "Канцелярський — прототип",
+            Self::Bastarda => "Бастарда — прототип",
         }
     }
 }
