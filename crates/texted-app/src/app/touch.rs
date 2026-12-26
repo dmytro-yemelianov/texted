@@ -132,6 +132,36 @@ impl App {
                 })
             && self.select(end..end)
     }
+    /// Whether the file lacks something of the text.
+    pub fn unsaved(&self) -> bool {
+        self.session.files.documents.path.is_some()
+            && self.session.files.idle()
+            && self.session.files.documents.dirty(&self.text().snapshot)
+    }
+    /// The file's bytes for the shell to write, and whether its encoding had to become UTF-8.
+    /// A text that is not read yet has none: an empty page must never replace a file.
+    pub fn contents(&mut self) -> Result<(Vec<u8>, bool), String> {
+        let files = &mut self.session.files;
+        if files.documents.path.is_none() || !files.idle() {
+            return Err("Текст ще не прочитано".into());
+        }
+        let snapshot = self.session.buffer.client.latest().snapshot.clone();
+        let result = files.documents.encoded(&snapshot.content)?;
+        self.writing = Some(snapshot);
+        Ok(result)
+    }
+    /// The bytes last given are now in the file at `path`.
+    pub fn written(&mut self, path: std::path::PathBuf) {
+        if let Some(snapshot) = self.writing.take() {
+            self.session.files.documents.written(path, snapshot);
+        }
+    }
+    /// Another program or device replaced the file.
+    pub fn reread(&mut self, path: std::path::PathBuf) {
+        self.writing = None;
+        self.session.files.documents.reread(path);
+        self.window.request_redraw();
+    }
     pub fn undo(&mut self, back: bool) -> bool {
         self.now(if back {
             EditorCommand::Undo

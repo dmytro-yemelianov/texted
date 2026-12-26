@@ -331,7 +331,55 @@ fn resolve_links(path: &Path) -> io::Result<PathBuf> {
     }
     Err(io::Error::other("Too many levels of symbolic links"))
 }
+/// Writes text the way a file keeps it: its mark, line endings and encoding.
+fn encode<'a>(
+    mut writer: impl Write,
+    chunks: impl Iterator<Item = &'a str>,
+    has_bom: bool,
+    ending: LineEnding,
+    encoding: TextEncoding,
+) -> io::Result<()> {
+    if has_bom {
+        writer.write_all(encoding.bom())?;
+    }
+    let mut text = EncodedWriter::new(&mut writer, encoding);
+    let mut previous_cr = false;
+    for chunk in chunks {
+        if ending == LineEnding::Lf {
+            text.write_str(chunk)?;
+            continue;
+        }
+        let mut rest = chunk;
+        while let Some(newline) = rest.find('\n') {
+            let line = &rest[..newline];
+            if !line.is_empty() {
+                previous_cr = line.ends_with('\r');
+                text.write_str(line)?;
+            }
+            // A CR already before the LF stays a single CRLF.
+            text.write_str(if previous_cr { "\n" } else { "\r\n" })?;
+            previous_cr = false;
+            rest = &rest[newline + 1..];
+        }
+        if !rest.is_empty() {
+            previous_cr = rest.ends_with('\r');
+            text.write_str(rest)?;
+        }
+    }
+    Ok(())
+}
 impl IoManager {
+    /// The bytes a saved file would have, for a system that writes files itself.
+    pub fn encode_rope(
+        content: &Rope,
+        has_bom: bool,
+        ending: LineEnding,
+        encoding: TextEncoding,
+    ) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(content.len_bytes() + 3);
+        encode(&mut bytes, content.chunks(), has_bom, ending, encoding)?;
+        Ok(bytes)
+    }
     pub fn open_file<P: AsRef<Path>>(path: P) -> io::Result<LoadedDocument> {
         Self::open_file_as(path, None)
     }
@@ -508,33 +556,7 @@ impl IoManager {
                 file.set_permissions(meta.permissions())?;
             }
             let mut writer = BufWriter::new(file);
-            if has_bom {
-                writer.write_all(encoding.bom())?;
-            }
-            let mut text = EncodedWriter::new(&mut writer, encoding);
-            let mut previous_cr = false;
-            for chunk in chunks {
-                if ending == LineEnding::Lf {
-                    text.write_str(chunk)?;
-                    continue;
-                }
-                let mut rest = chunk;
-                while let Some(newline) = rest.find('\n') {
-                    let line = &rest[..newline];
-                    if !line.is_empty() {
-                        previous_cr = line.ends_with('\r');
-                        text.write_str(line)?;
-                    }
-                    // A CR already before the LF stays a single CRLF.
-                    text.write_str(if previous_cr { "\n" } else { "\r\n" })?;
-                    previous_cr = false;
-                    rest = &rest[newline + 1..];
-                }
-                if !rest.is_empty() {
-                    previous_cr = rest.ends_with('\r');
-                    text.write_str(rest)?;
-                }
-            }
+            encode(&mut writer, chunks, has_bom, ending, encoding)?;
             writer.flush()?;
             writer.get_ref().sync_all()?;
             drop(writer);

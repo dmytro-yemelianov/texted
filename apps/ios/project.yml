@@ -60,7 +60,7 @@ targets:
                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
         CFBundleDocumentTypes:
           - CFBundleTypeName: Текст
-            CFBundleTypeRole: Viewer
+            CFBundleTypeRole: Editor
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.plain-text]
   SuviyTests:

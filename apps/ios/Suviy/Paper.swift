@@ -15,6 +15,11 @@ final class Paper: UIView {
 
     var failed: (String) -> Void = { _ in }
     var coloured: (UIColor) -> Void = { _ in }
+    /// The text has something its file does not.
+    var changed: () -> Void = {}
+    /// The keyboard came or went.
+    var writing: (Bool) -> Void = { _ in }
+    private var wanted: Int?
     private(set) var reader: OpaquePointer?
     private var file: URL?
     private var id: UInt64 = 0
@@ -56,8 +61,9 @@ final class Paper: UIView {
 
     deinit { close() }
 
-    func open(_ url: URL) {
+    func open(_ url: URL, caret: Int = 0) {
         file = url
+        wanted = caret > 0 ? caret : nil
         setNeedsLayout()
     }
 
@@ -133,12 +139,20 @@ final class Paper: UIView {
         glide(link.targetTimestamp)
         let next = suviy_frame(reader)
         if let error = message(suviy_take_error(reader)) { failed(error) }
+        if let caret = wanted, !next.again {
+            // Back to the place where the text was left.
+            wanted = nil
+            if caret <= suviy_length(reader) { change { suviy_select($0, UInt(caret), UInt(caret)) } }
+        }
+        #if DEBUG
+        // Tests read the place and the size of letters here.
+        accessibilityLabel = "\(Int((suviy_progress(reader) * 100).rounded())) %, \(suviy_zoom(reader)) %"
+        #endif
         if writes {
             followCaret()
             // Long texts would make every frame slow; assistive tools read them through the text input.
             accessibilityValue = suviy_length(reader) < 5000 ? message(suviy_text(reader, 0, suviy_length(reader))) : nil
         }
-        if !writes { accessibilityValue = "\(Int((suviy_progress(reader) * 100).rounded())) %, \(suviy_zoom(reader)) %" }
         if next.again || speed != 0 || next.after < 0.05 { return }
         link.invalidate()
         self.link = nil

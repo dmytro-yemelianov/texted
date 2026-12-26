@@ -1,6 +1,8 @@
 # Suviy for iPad and iPhone
 
-In development. It opens a plain text from Files or iCloud Drive and shows it in the editor's own handwriting. A finger scrolls the page and a pinch changes the size of the letters. It does not edit yet.
+In development. It opens and creates plain texts in Files or iCloud Drive and writes them in the editor's own handwriting with the system keyboard. A finger scrolls the page and a pinch changes the size of the letters.
+
+Texts save themselves shortly after the last letter, in their own encoding and line endings. If another device or program changes the file meanwhile, the version that would be lost becomes a copy in Suviy's folder in Files.
 
 Swift owns the screen, the gestures and the files. The editor (`crates/suviy-ios`, declared in `Suviy/suviy.h`) lays out the text and draws it on a Metal layer.
 

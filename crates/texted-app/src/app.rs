@@ -61,6 +61,8 @@ pub struct App {
     commands: bool,
     /// The system draws the controls and the text is only read; see `embedded.rs`.
     reading: bool,
+    /// The text whose bytes the shell is writing to the file.
+    writing: Option<texted_buffer::BufferSnapshot>,
     pending_open: std::collections::VecDeque<Action>,
     closing: bool,
     quitting: bool,
@@ -232,6 +234,7 @@ impl App {
             tab_first: 0,
             commands: true,
             reading: false,
+            writing: None,
             pending_open,
             closing: false,
             quitting: false,
@@ -406,7 +409,10 @@ impl App {
     }
     /// Another program may have changed the file while Suviy was in the background.
     pub(crate) fn focus_gained(&mut self) {
-        self.session.files.check_disk();
+        // A shell's system watches the file by itself.
+        if !self.reading {
+            self.session.files.check_disk();
+        }
         self.window.request_redraw();
     }
     pub(crate) fn resized(&mut self) {
