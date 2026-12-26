@@ -587,6 +587,10 @@ fn hit_panel(p: &Panel, x: f32, y: f32) -> Option<Hit> {
     }
 }
 
+/// What every face writes in the list, so that they can be compared.
+const SAMPLE: &str = "Їжак, ґава і щастя";
+/// Where the samples begin in a wide list, after the longest name.
+const SAMPLE_X: usize = 290;
 struct Choice {
     label: String,
     value: Value,
@@ -2374,14 +2378,17 @@ impl AppearanceUi {
                 .max()
                 .unwrap_or(0)
         };
-        Popup::new(
-            self.panel(width, height, compact)
-                .row(self.slot_of(d.field).unwrap_or(0)),
-            (width, height),
-            compact,
-            choices.len(),
-            label_width,
-        )
+        let anchor = self
+            .panel(width, height, compact)
+            .row(self.slot_of(d.field).unwrap_or(0));
+        let size = (width, height);
+        if d.field == 2 {
+            // Every face shows itself, large enough to judge.
+            let row = if compact { 40 } else { 56 };
+            Popup::with_rows(anchor, size, compact, choices.len(), label_width, row)
+        } else {
+            Popup::new(anchor, size, compact, choices.len(), label_width)
+        }
     }
     fn open_dropdown(&mut self, row: usize, width: usize, height: usize, compact: bool) {
         self.cancel_preview();
@@ -3644,7 +3651,13 @@ impl AppearanceUi {
                     c.selection,
                 );
             }
-            let y = row.y + if compact { 3 } else { 4 };
+            let sampled = d.field == 2 && choice.enabled;
+            let y = row.y
+                + match (compact, sampled) {
+                    (true, _) => 3,
+                    (false, true) => (row.h - 16) / 2,
+                    (false, false) => 4,
+                };
             if choice.value == selected {
                 label(
                     draws,
@@ -3667,21 +3680,25 @@ impl AppearanceUi {
                 } else {
                     c.gutter_text
                 },
-                row.w.saturating_sub(if d.field == 2 && choice.enabled {
-                    if compact {
-                        84
-                    } else {
-                        180
-                    }
+                row.w.saturating_sub(if sampled && !compact {
+                    row.w.saturating_sub(SAMPLE_X) + 28
                 } else if compact {
                     16
                 } else {
                     24
                 }),
             );
-            if d.field == 2 && choice.enabled {
+            if sampled {
+                // Beside the name, or under it where the window is narrow.
+                let (dx, dy) = if compact { (12, 14) } else { (SAMPLE_X, 4) };
+                let sample = Rect {
+                    x: row.x + dx,
+                    y: row.y + dy,
+                    w: row.w.saturating_sub(dx + 4),
+                    h: row.h - dy - 2,
+                };
                 if let Value::VectorFont(family) = choice.value {
-                    let size = row.h.saturating_sub(6).clamp(12, 96) as u16;
+                    let size = sample.h.clamp(12, 96) as u16;
                     let index = self
                         .outline_previews
                         .iter()
@@ -3703,18 +3720,12 @@ impl AppearanceUi {
                             ));
                             self.outline_previews.len() - 1
                         });
-                    let available = if compact { 64. } else { 150. };
-                    let x = (row.x + row.w) as f32 - available - 8.;
                     self.outline_previews[index].2.draw(
                         draws,
-                        if family.handwritten() {
-                            "мама пишу щастя"
-                        } else {
-                            "Їжак ґанок"
-                        },
-                        [x, row.y as f32 + 3.],
+                        SAMPLE,
+                        [sample.x as f32 + 4., sample.y as f32],
                         [
-                            x,
+                            sample.x as f32,
                             row.y as f32,
                             (row.x + row.w - 4) as f32,
                             (row.y + row.h) as f32,
@@ -3723,13 +3734,12 @@ impl AppearanceUi {
                     );
                 }
                 if let Value::Font(family) = choice.value {
-                    let available = if compact { 64.0 } else { 150.0 };
                     self.preview_font(family).draw_preview(
                         draws,
                         [width as f32, height as f32],
-                        [(row.x + row.w) as f32 - available - 8.0, row.y as f32 + 3.0],
-                        [available, row.h.saturating_sub(6) as f32],
-                        "AaЇїҐґ",
+                        [sample.x as f32, sample.y as f32],
+                        [sample.w as f32, sample.h as f32],
+                        SAMPLE,
                         c.text,
                     );
                 }

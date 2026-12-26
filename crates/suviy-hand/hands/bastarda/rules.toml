@@ -1,1 +1,13 @@
-# The bastarda is for long reading: its letters vary by chance alone and never flourish.
+[class]
+tails = "рфзуцщfgjpqy"
+
+# Two long tails would tangle: beside one, these letters take a shorter form.
+[[choose]]
+letters = "уgy"
+near = "@tails"
+form = "third"
+
+[[choose]]
+letters = "дзцщ"
+near = "@tails"
+form = "first"
