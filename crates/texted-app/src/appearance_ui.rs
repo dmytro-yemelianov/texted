@@ -1076,8 +1076,8 @@ impl AppearanceUi {
             }
             CAPITALS
                 if !self.settings.vector_editor()
-                    || self.settings.vector_typography.family
-                        != crate::appearance::VectorFontFamily::Chancery =>
+                    || !crate::hands::face(self.settings.vector_typography.family)
+                        .is_some_and(|f| f.flourishes()) =>
             {
                 Some("Лише «Канцелярський»")
             }
@@ -1093,11 +1093,8 @@ impl AppearanceUi {
             {
                 Some("Лише перо")
             }
-            // The chancery hand presses instead of turning a broad nib.
-            NIB_TILT
-                if self.settings.vector_typography.family
-                    == crate::appearance::VectorFontFamily::Chancery =>
-            {
+            // Faces made of data hold the pen their own way.
+            NIB_TILT if crate::hands::face(self.settings.vector_typography.family).is_some() => {
                 Some("Лише «Почерк»")
             }
             _ => None,
@@ -5048,6 +5045,9 @@ mod tests {
             crate::appearance::Flourishes::Rich
         );
         pick(&mut ui, CAPITALS, "Скромні");
+        ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Bastarda;
+        assert_eq!(ui.idle_row(CAPITALS), Some("Лише «Канцелярський»"));
+        assert_eq!(ui.idle_row(NIB_TILT), Some("Лише «Почерк»"));
         ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Cursive;
         // Older versions reject unknown settings, so an unused one is not written.
         let json = serde_json::to_string(&ui.settings).unwrap();

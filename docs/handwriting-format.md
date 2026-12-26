@@ -1,7 +1,8 @@
 # Handwriting faces as data
 
 A face is a folder of text. It holds no code, so the engine (`suviy-hand`) can open one from a
-stranger. The built-in example is [`hands/chancery`](../crates/suviy-hand/hands/chancery).
+stranger. The built-in ones are
+[`chancery`](../crates/suviy-hand/hands/chancery) and [`bastarda`](../crates/suviy-hand/hands/bastarda).
 
 The format is at version 1 and still **unstable**: it may change until more faces use it.
 Suviy does not load faces from disk yet.
@@ -12,6 +13,17 @@ Suviy does not load faces from disk yet.
 
 Lengths are in x-heights: the baseline is 0, small letters reach 1, `y` grows upwards.
 Letters stand upright; the slant is added later.
+
+## The pen
+
+`[pen]` in `face.toml` sets the size, the slant, the hairline and, with `space`, the gap between words. A pointed pen presses where the
+points say so. A broad one is
+
+    nib = { angle = 20, width = 0.14 }
+
+Its edge lies `angle` degrees from the line of writing, so a stroke is wide across the edge and
+thin along it, and the letters need no widths. A width given to a point still holds as the least
+width there, which is how dots keep their weight.
 
 ## Letters
 
