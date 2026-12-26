@@ -30,6 +30,15 @@ final class ReaderController: UIViewController {
         paper.coloured = { [weak self] in self?.view.backgroundColor = $0 }
         #if DEBUG
         paper.writes = ProcessInfo.processInfo.environment["SUVIY_WRITE"] != nil
+        // The system's own text view, for tests to compare with.
+        if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "system" {
+            let plain = UITextView(frame: view.bounds.insetBy(dx: 40, dy: 120))
+            plain.accessibilityIdentifier = "system"
+            plain.font = .systemFont(ofSize: 26)
+            plain.text = ProcessInfo.processInfo.environment["SUVIY_TEXT"]
+            view.addSubview(plain)
+            return
+        }
         #endif
         paper.failed = { [weak self] in self?.show($0) }
         fetch()

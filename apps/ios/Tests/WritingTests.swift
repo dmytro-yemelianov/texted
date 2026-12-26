@@ -36,10 +36,13 @@ final class WritingTests: XCTestCase {
     }
 
     /// Presses the keys of the keyboard on the screen, one by one.
-    private func press(_ letters: String) {
+    private func press(_ letters: String, latin: Bool = false) {
         // This keyboard also has a Latin side and may open on it.
-        let turn = app.keyboards.keys["Перемкнути з латиниці"]
-        if turn.waitForExistence(timeout: 2) { turn.tap() }
+        let keys = app.keyboards.keys
+        XCTAssertTrue(keys.matching(NSPredicate(format: "label IN {'q', 'Q', 'й', 'Й'}")).firstMatch.waitForExistence(timeout: 5))
+        if keys.matching(NSPredicate(format: "label ==[c] 'q'")).firstMatch.exists != latin {
+            keys.matching(NSPredicate(format: "label CONTAINS 'латиниц'")).firstMatch.tap()
+        }
         for letter in letters {
             let name = letter == " " ? "пробіл" : String(letter)
             let key = app.keyboards.keys.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch
@@ -61,18 +64,33 @@ final class WritingTests: XCTestCase {
         keep("written")
     }
 
-    /// "превіт" is not a word; the keyboard may put "привіт" when a space follows.
-    func testTheKeyboardCorrects() {
-        open("Так, ")
-        touch(Double(paper.frame.width) - 60, 20)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        press("превіт")
-        keep("before-correction")
-        press(" ")
-        wait { self.text.hasPrefix("Так, пр") && self.text.hasSuffix("іт ") }
-        keep("after-correction")
-        XCTContext.runActivity(named: "Corrected to: \(text)") { _ in }
-        print("CORRECTED: \(text)")
+    /// What the text becomes when misspelt words are typed after "Так, ".
+    private func correct(_ words: String, latin: Bool, system: Bool) -> String {
+        app.launchEnvironment["SUVIY_WRITE"] = system ? "system" : "1"
+        app.launchEnvironment["SUVIY_TEXT"] = "Так, "
+        app.launch()
+        let field = system ? app.textViews["system"] : paper
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: Double(field.frame.width) - 60, dy: 20)).tap()
+        press(words, latin: latin)
+        Thread.sleep(forTimeInterval: 1)
+        keep(system ? "system" : "suviy")
+        return field.value as? String ?? ""
+    }
+
+    /// Corrections are the system's: the page must get the same ones as the system's own text view.
+    func testUkrainianIsCorrectedAsInOtherApps() {
+        let ours = correct("превіт дкую ", latin: false, system: false)
+        let theirs = correct("превіт дкую ", latin: false, system: true)
+        print("CORRECTED ours: \(ours)| system: \(theirs)|")
+        XCTAssertEqual(ours, theirs)
+    }
+
+    func testEnglishIsCorrectedAsInOtherApps() {
+        let ours = correct("teh freind ", latin: true, system: false)
+        let theirs = correct("teh freind ", latin: true, system: true)
+        print("CORRECTED ours: \(ours)| system: \(theirs)|")
+        XCTAssertEqual(ours, theirs)
     }
 
     func testTheCaretStaysAboveTheKeyboard() {
@@ -81,7 +99,7 @@ final class WritingTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         press("ще")
-        wait { self.text.contains(".ще\n") }
+        wait { self.text.contains(".Ще\n") }
         keep("above-keyboard")
     }
 

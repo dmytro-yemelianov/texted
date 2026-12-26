@@ -179,7 +179,10 @@ extension Paper: UITextInput {
         get { reader == nil ? nil : Span(selected) }
         set {
             guard let reader, let range = (newValue as? Span)?.range, range != selected else { return }
+            // Capitals and suggestions depend on where the caret is.
+            inputDelegate?.selectionWillChange(self)
             _ = suviy_select(reader, UInt(range.lowerBound), UInt(range.upperBound))
+            inputDelegate?.selectionDidChange(self)
             edited()
         }
     }
