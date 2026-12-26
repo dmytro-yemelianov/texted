@@ -254,13 +254,28 @@ impl Face {
             choices: Vec::new(),
             sweeps: rules.sweeps,
         };
+        let at = |file: &str, (line, message)| Error {
+            file: file.into(),
+            line: Some(line),
+            message,
+        };
+        // Accents wait for the letters of every file, whatever the files' order.
+        let mut accented = Vec::new();
         for &(file, text) in source.letters {
-            face.read_letters(text, passport.accents)
-                .map_err(|(line, message)| Error {
-                    file: file.into(),
-                    line: Some(line),
-                    message,
-                })?;
+            let waiting = face.read_letters(text, passport.accents);
+            accented.push((file, waiting.map_err(|e| at(file, e))?));
+        }
+        for (file, waiting) in accented {
+            for Accented {
+                line,
+                accent,
+                made,
+                bases,
+            } in waiting
+            {
+                face.accented(&accent, &made, &bases)
+                    .map_err(|m| at(file, (line, m)))?;
+            }
         }
         if face.letters.is_empty() {
             return Err(whole(source.face.0, "the face has no letters".into()));
@@ -333,7 +348,8 @@ impl Face {
         &mut self,
         text: &str,
         accents: Option<Accents>,
-    ) -> Result<(), (usize, String)> {
+    ) -> Result<Vec<Accented>, (usize, String)> {
+        let mut waiting = Vec::new();
         if text.len() > LARGEST_FILE {
             return Err((1, "the file is too large".into()));
         }
@@ -363,7 +379,15 @@ impl Face {
             }
             if let Some(accent) = &mut accent {
                 match line.split_once(" from ") {
-                    Some((made, bases)) => self.accented(accent, made.trim(), bases.trim()),
+                    Some((made, bases)) => {
+                        waiting.push(Accented {
+                            line: at,
+                            accent: accent.clone(),
+                            made: made.trim().into(),
+                            bases: bases.trim().into(),
+                        });
+                        Ok(())
+                    }
                     None => points(&mut accent.strokes, line, self.pen.hair),
                 }
                 .map_err(|m| (at, m))?;
@@ -379,10 +403,10 @@ impl Face {
             }
             .map_err(|m| (at, m))?;
         }
-        match open {
-            Some(draft) => self.close(draft),
-            None => Ok(()),
+        if let Some(draft) = open {
+            self.close(draft)?;
         }
+        Ok(waiting)
     }
     fn close(&mut self, draft: Draft) -> Result<(), (usize, String)> {
         let Draft {
@@ -421,14 +445,22 @@ impl Face {
         }
         for (ch, base) in made.chars().zip(bases.chars()) {
             let letter = self.letters.get(&base);
-            let letter = letter.ok_or_else(|| format!("«{base}» is not here yet"))?;
+            let letter = letter.ok_or_else(|| format!("the face has no «{base}»"))?;
             self.put(ch, None, accent.on(letter, base.is_uppercase()))?;
         }
         Ok(())
     }
 }
 
+/// A line of accented letters, until all plain ones are read.
+struct Accented {
+    line: usize,
+    accent: Accent,
+    made: String,
+    bases: String,
+}
 /// A mark that makes one letter into another.
+#[derive(Clone)]
 struct Accent {
     /// Over the letter, not through it or under it.
     above: bool,
