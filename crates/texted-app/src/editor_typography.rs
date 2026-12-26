@@ -4,9 +4,14 @@ use crate::{
     appearance::VectorTypography,
     bounded_cache::BoundedCache,
     graphics::{CachedGlyph, DrawList, GlyphKey},
-    hands, publication_vector,
+    hands::{self, Look},
+    publication_vector,
 };
 use std::{cell::RefCell, sync::Arc};
+use suviy_hand::{
+    signs::{self, Marked, Style},
+    Over,
+};
 use texted_layout::{
     measured::{Measurement, TextMeasurer},
     page::{self, ShapedRun},
@@ -25,8 +30,12 @@ struct Ink {
     mask: Arc<CachedGlyph>,
     rect: page::Rect,
 }
-/// A written letter: character, what it sees on the left, seed and typing pace.
-type WrittenKey = (char, hands::Context, u32, u8);
+/// A written letter: character, what it sees on the left, seed, typing pace and look.
+type WrittenKey = (char, hands::Context, u32, u8, Look);
+/// A stroke over words: its kind, width, height, owner and seed, in tenths of a pixel.
+type CrossKey = (Over, [i32; 3], u32);
+/// Longer lines are not searched for signs.
+const LONGEST: usize = 20_000;
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
     face: Option<hands::Held>,
@@ -36,6 +45,9 @@ pub(crate) struct VectorFont {
     cursive: BoundedCache<WrittenKey, Vec<Arc<CachedGlyph>>>,
     /// By the letter a join leaves and the one it reaches.
     connections: BoundedCache<(WrittenKey, WrittenKey), Arc<CachedGlyph>>,
+    /// The signs in a line, by its text.
+    signs: BoundedCache<String, Arc<Vec<Marked>>>,
+    crosses: BoundedCache<CrossKey, Option<Arc<CachedGlyph>>>,
 }
 fn writer<'a>(
     face: &'a Option<hands::Held>,
@@ -60,6 +72,8 @@ impl VectorFont {
             ink: BoundedCache::new(2048, 8 * 1024 * 1024),
             cursive: BoundedCache::new(2048, 16 * 1024 * 1024),
             connections: BoundedCache::new(1024, 8 * 1024 * 1024),
+            signs: BoundedCache::new(256, 1024 * 1024),
+            crosses: BoundedCache::new(256, 16 * 1024 * 1024),
         }
     }
     /// The width in ems of a letter the pen writes, or `None` for one set from the font.
@@ -176,6 +190,102 @@ impl VectorFont {
             .map_or(0, |(_, pace)| pace);
         (seed, pace)
     }
+    /// The styles of a row's characters. Signs may stand in other rows of the same line.
+    fn marked(&mut self, text: &str, chars: usize, line: usize, col: usize) -> Vec<Marked> {
+        let whole = self.source.as_ref().and_then(|snap| {
+            let whole = (line < snap.total_lines).then(|| snap.content.line(line))?;
+            let end = col + chars;
+            // A caller may draw a text of its own.
+            (whole.len_chars() <= LONGEST
+                && end <= whole.len_chars()
+                && whole.slice(col..end) == *text)
+                .then(|| whole.to_string())
+        });
+        let (whole, col) = whole.map_or_else(|| (text.to_owned(), 0), |whole| (whole, col));
+        if self.signs.get(&whole).is_none() {
+            let chars: Vec<_> = whole.chars().collect();
+            let cost = whole.len() + chars.len() * std::mem::size_of::<Marked>();
+            self.signs
+                .insert(whole.clone(), Arc::new(signs::read(&chars)), cost);
+        }
+        match self.signs.get(&whole) {
+            Some(marked) => marked[col..col + chars].to_vec(),
+            None => vec![Marked::default(); chars],
+        }
+    }
+    /// Draws lines, rings and scribbles over the words of a row. `tops` tells how far each
+    /// letter reaches above the baseline.
+    #[allow(clippy::too_many_arguments)]
+    fn cross(
+        &mut self,
+        target: &mut DrawList,
+        chars: &[char],
+        marked: &[Marked],
+        carets: &[f32],
+        tops: &[f32],
+        origin: [f32; 2],
+        area: [f32; 4],
+        color: u32,
+        place: (usize, usize),
+    ) {
+        let em = self.settings.pixels();
+        for (style, ..) in Style::ALL {
+            let Style::Over(over) = style else { continue };
+            let on = |at: usize| marked[at].styles & style.bit() != 0 && !marked[at].sign;
+            let mut at = 0;
+            while at < chars.len() {
+                if !on(at) || chars[at].is_whitespace() {
+                    at += 1;
+                    continue;
+                }
+                let start = at;
+                // Up to the last letter, and no wider than one stroke can be.
+                let mut end = at + 1;
+                while at < chars.len() && (on(at) || marked[at].sign && at > start) {
+                    if carets[at + 1] - carets[start] > suviy_hand::LARGEST * 0.9 {
+                        break;
+                    }
+                    at += 1;
+                    if on(at - 1) && !chars[at - 1].is_whitespace() {
+                        end = at;
+                    }
+                }
+                at = at.max(end);
+                // The second character of the sign behind it, if that is in this row.
+                let owner = if marked.get(end + 1).is_some_and(|m| m.sign) {
+                    end + 1
+                } else {
+                    end - 1
+                };
+                let top = tops[start..end].iter().fold(0., |a: f32, &b| a.max(b));
+                let sizes = [
+                    carets[end] - carets[start],
+                    top,
+                    carets[owner] - carets[start],
+                ];
+                let tenths = sizes.map(|v| (v * 10.).round() as i32);
+                let (seed, _) = self.writing(place.0, place.1, start, chars[start]);
+                let key = (over, tenths, seed);
+                let Some(face) = &self.face else { return };
+                if self.crosses.get(&key).is_none() {
+                    let [width, top, owner] = sizes;
+                    let mask = hands::cross(face, over, [width, top], seed, em, owner);
+                    let cost = mask.as_ref().map_or(0, |mask| {
+                        mask.coverage.capacity() + mask.pen.as_ref().map_or(0, |p| p.plan.bytes())
+                    });
+                    self.crosses.insert(key, mask, cost);
+                }
+                if let Some(Some(mask)) = self.crosses.get(&key) {
+                    let cell = [origin[0] + carets[owner], origin[1]];
+                    let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                    // Rings may reach into the margin.
+                    let mut room = area;
+                    room[0] = (area[0] - em).max(0.);
+                    target.push_within(rect, room, color, Some(mask.clone()));
+                }
+            }
+        }
+    }
     pub fn draw(
         &mut self,
         target: &mut DrawList,
@@ -201,6 +311,17 @@ impl VectorFont {
         let em = self.settings.pixels();
         let plain_style = crate::cursive::style(&self.settings);
         let chars: Vec<_> = text.chars().collect();
+        let marked = if self.face.is_some() {
+            self.marked(text, chars.len(), line, source_col)
+        } else {
+            Vec::new()
+        };
+        let look = |at: usize| match marked[at] {
+            Marked { sign: true, .. } => Look::Sign,
+            Marked { styles, .. } if styles & Style::Press.bit() != 0 => Look::Heavy,
+            _ => Look::Plain,
+        };
+        let mut tops = vec![0.; marked.len()];
         for run in &shaped.runs {
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
                 let at = run.source.start;
@@ -215,10 +336,17 @@ impl VectorFont {
                     origin[0] + shaped.metrics.carets[at],
                     origin[1] + em * writer.drop,
                 ];
-                let key = (ch, writer.context, seed, pace);
+                let key = (ch, writer.context, seed, pace, look(at));
                 if self.cursive.get(&key).is_none() {
-                    let layers =
-                        hands::render(writer.face, ch, writer.context, seed, size, style(pace));
+                    let layers = hands::render(
+                        writer.face,
+                        ch,
+                        writer.context,
+                        seed,
+                        size,
+                        style(pace),
+                        look(at),
+                    );
                     let cost = layers
                         .iter()
                         .map(|g| {
@@ -234,20 +362,23 @@ impl VectorFont {
                 }
                 for mask in self.cursive.get(&key).into_iter().flatten() {
                     let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                    let own = self.face.as_ref().map_or(0., |face| face.baseline());
+                    tops[at] = f32::max(tops[at], origin[1] + own * em - rect[1] - 1.);
                     target.push_within(rect, room, color, Some(mask.clone()));
                 }
-                if let Some((next, after)) = writer.next() {
+                let joins = |at: usize| marked.get(at).is_some_and(|m| !m.sign);
+                if let Some((next, after)) = writer.next().filter(|_| joins(at) && joins(at + 1)) {
                     // The next letter may have been written at another pace.
                     let other = if writer.face.reaches_for_ink() {
                         self.writing(line, source_col, at + 1, next)
                     } else {
                         (0, 0)
                     };
-                    let key = (key, (next, after, other.0, other.1));
+                    let key = (key, (next, after, other.0, other.1, look(at + 1)));
                     if self.connections.get(&key).is_none() {
                         let this = (seed, style(pace));
                         let next = (other.0, style(other.1));
-                        if let Some(mask) = hands::connection(&writer, this, next, size) {
+                        if let Some(mask) = hands::connection(&writer, this, next, size, look(at)) {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
                             self.connections.insert(key, mask, cost);
@@ -335,6 +466,13 @@ impl VectorFont {
                     Some(ink.mask.clone()),
                 );
             }
+        }
+        if marked.iter().any(|m| m.sign || m.styles != 0) {
+            let carets = &shaped.metrics.carets;
+            let place = (line, source_col);
+            self.cross(
+                target, &chars, &marked, carets, &tops, origin, area, color, place,
+            );
         }
     }
 }
@@ -1042,5 +1180,68 @@ mod tests {
             assert_eq!(line, 0);
             assert!(col <= 4);
         }
+    }
+    #[test]
+    fn signs_put_strokes_over_words_in_every_row_and_the_pen_makes_them_last() {
+        use crate::appearance::VectorFontFamily::{Bastarda, Chancery, Cursive};
+        for family in [Cursive, Chancery, Bastarda] {
+            let mut font = FontEngine::with_editor_settings(&Appearance {
+                editor_render: EditorRender::Vector,
+                vector_typography: VectorTypography {
+                    family,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut paint = |text: &str, width: f32| {
+                let snap = TextBuffer::from_string(text.into()).create_snapshot();
+                font.bind_snapshot(&snap);
+                let c = config(&font, width);
+                let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
+                let mut draws = DrawList::default();
+                for row in &layout.visible_lines {
+                    font.draw_document_row(&mut draws, row, &c, 2000, 0xffffff);
+                }
+                (draws.draws, layout.visible_lines.len())
+            };
+            let width = |d: &crate::graphics::Draw| d.rect[2];
+            let widest =
+                |draws: &[crate::graphics::Draw]| draws.iter().map(width).fold(0., f32::max);
+            let (plain, _) = paint("тут синє море є", 900.);
+            for (style, name, [open, close]) in Style::ALL {
+                let (draws, _) = paint(&format!("тут {open}синє море{close} є"), 900.);
+                if style == Style::Press {
+                    let ink = |draws: &[crate::graphics::Draw]| {
+                        let glyphs = draws.iter().filter_map(|d| d.glyph.as_ref());
+                        let sums =
+                            glyphs.map(|g| g.coverage.iter().map(|&a| u64::from(a)).sum::<u64>());
+                        sums.sum::<u64>()
+                    };
+                    assert!(ink(&draws) > ink(&plain) * 5 / 4);
+                } else if name == "crosses" {
+                    assert!(draws.len() > plain.len());
+                } else {
+                    assert!(widest(&draws) > 2. * widest(&plain), "{family:?} {name}");
+                }
+                // Without a pair they are only characters.
+                let (alone, _) = paint(&format!("тут {open}синє море є"), 900.);
+                assert!(widest(&alone) < 2. * widest(&plain), "{family:?} {name}");
+            }
+            // A stretch that wraps has a line in each row.
+            let (draws, rows) = paint("__довга думка про море і про вітер над ним__", 260.);
+            assert!(rows > 1);
+            let lines = draws
+                .iter()
+                .filter(|d| d.rect[2] > 2. * widest(&plain) * 0.8);
+            assert!(lines.count() >= rows - 1, "{family:?}");
+        }
+        // Another font shows the signs as they are.
+        let mut font = VectorFont::new(VectorTypography::default());
+        let mut draws = DrawList::default();
+        font.draw(&mut draws, "~~а~~", [9.; 2], [0., 0., 900., 90.], 0xffffff);
+        assert!(draws
+            .draws
+            .iter()
+            .all(|d| d.glyph.as_ref().unwrap().pen.is_none()));
     }
 }

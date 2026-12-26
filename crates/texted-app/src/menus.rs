@@ -3,6 +3,18 @@ use texted_app::{
     commands::{DeleteUnit, EditorCommand},
     input::{FileIntent, Intent},
 };
+/// What the styles of `suviy_hand::signs::Style::ALL` are called, in the same order.
+pub(crate) const SIGNS: [&str; 9] = [
+    "Підкреслити",
+    "Підкреслити двічі",
+    "Підкреслити хвилею",
+    "Закреслити",
+    "Вичоркати",
+    "Забити хрестами",
+    "Обвести",
+    "Узяти в рамку",
+    "Написати з натиском",
+];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     New,
@@ -29,6 +41,8 @@ pub enum MenuCommand {
     MoveLineUp,
     MoveLineDown,
     TrimTrailingSpaces,
+    /// A style by its place in [`SIGNS`].
+    Sign(usize),
     GoToLine,
     Find,
     Replace,
@@ -85,6 +99,7 @@ impl MenuCommand {
                 up: self == MoveLineUp,
             }),
             TrimTrailingSpaces => Intent::Edit(EditorCommand::TrimTrailingWhitespace),
+            Sign(style) => Intent::Edit(EditorCommand::Sign(style)),
             GoToLine => Intent::GoToLine,
             Find => Intent::Find,
             Replace => Intent::Replace,
@@ -203,6 +218,7 @@ mod mac {
             let app = Submenu::new("Suviy", true);
             let file = Submenu::new("Файл", true);
             let edit = Submenu::new("Змінити", true);
+            let hand = Submenu::new("Від руки", true);
             let search = Submenu::new("Пошук", true);
             let view = Submenu::new("Вигляд", true);
             let window = Submenu::new("Вікно", true);
@@ -332,6 +348,16 @@ mod mac {
                 Some((option, Code::ArrowDown)),
             )?;
             add(&edit, TrimTrailingSpaces, "Прибрати кінцеві пробіли", None)?;
+            edit.append(&sep()).map_err(|e| e.to_string())?;
+            edit.append(&hand).map_err(|e| e.to_string())?;
+            for (style, label) in SIGNS.into_iter().enumerate() {
+                let shortcut = match style {
+                    0 => Some((cmd, Code::KeyU)),
+                    3 => Some((shift, Code::KeyX)),
+                    _ => None,
+                };
+                add(&hand, Sign(style), label, shortcut)?;
+            }
             add(&search, Find, "Знайти…", Some((cmd, Code::KeyF)))?;
             add(&search, Replace, "Замінити…", Some((cmd, Code::KeyR)))?;
             add(
@@ -516,5 +542,15 @@ mod tests {
         state.clipboard_available = false;
         assert!(!state.enabled(MenuCommand::Cut));
         assert!(!state.enabled(MenuCommand::Paste));
+    }
+    #[test]
+    fn every_style_has_its_name() {
+        use suviy_hand::signs::Style;
+        let named = |name| Style::ALL.iter().position(|s| s.1 == name).unwrap();
+        assert_eq!(SIGNS.len(), Style::ALL.len());
+        assert_eq!(SIGNS[named("underline")], "Підкреслити");
+        assert_eq!(SIGNS[named("strike")], "Закреслити");
+        assert_eq!(SIGNS[named("scribble")], "Вичоркати");
+        assert_eq!(SIGNS[named("press")], "Написати з натиском");
     }
 }

@@ -87,6 +87,9 @@ const ITEMS: &[(crate::menus::MenuCommand, &str)] = &[
     (crate::menus::MenuCommand::Delete, "Видалити виділене"),
     (crate::menus::MenuCommand::SelectAll, "Виділити все"),
     (crate::menus::MenuCommand::Block, "Прямокутне виділення"),
+    (crate::menus::MenuCommand::Sign(0), crate::menus::SIGNS[0]),
+    (crate::menus::MenuCommand::Sign(3), crate::menus::SIGNS[3]),
+    (crate::menus::MenuCommand::Sign(4), crate::menus::SIGNS[4]),
     (crate::menus::MenuCommand::DuplicateLines, "Дублювати рядок"),
     (
         crate::menus::MenuCommand::TrimTrailingSpaces,

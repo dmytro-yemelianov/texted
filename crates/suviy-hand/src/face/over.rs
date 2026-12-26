@@ -4,7 +4,7 @@
 //! Such a stroke lies over a stretch of a line, not over one letter. Every writing of it
 //! differs, and the same seed gives the same one.
 use super::{node, trace, Face};
-use crate::{hash, noise};
+use crate::{hash, noise, Layer, Writing};
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -254,5 +254,28 @@ impl Face {
             (points, f64::from((0.05 * long.powf(0.75)).clamp(0.08, 1.4)))
         });
         strokes.collect()
+    }
+    /// The same in pixels for letters of the size `em`, from the top left corner of the
+    /// stretch. None if it is wider than a writing can be.
+    pub fn cross(&self, over: Over, width: f32, top: f32, seed: u32, em: f32) -> Option<Writing> {
+        let radius = 0.05 * self.pen.x_height * em;
+        let strokes = self.over(over, width / em, top / em, seed);
+        let seconds = strokes.iter().map(|s| s.1).sum();
+        let ink = |&[x, y, w]: &[f32; 3]| {
+            let at = [x * em, (self.pen.baseline + y) * em];
+            (at, (w * em).max(1.05) / 2. / radius)
+        };
+        let strokes = strokes.iter().map(|(s, _)| s.iter().map(ink).collect());
+        let layer = Layer {
+            advance: width,
+            seconds,
+            mark: false,
+            connection: false,
+        };
+        let edge = |w| w * radius + 1.;
+        Writing::frame(strokes.collect(), radius, edge, None, layer).map(|w| Writing {
+            tone: self.tone(seed, em),
+            ..w
+        })
     }
 }

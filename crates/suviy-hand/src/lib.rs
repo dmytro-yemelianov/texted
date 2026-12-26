@@ -20,8 +20,10 @@ pub type Point = [f32; 2];
 /// Points of a pen's path, each with its pressure as a share of the pen's radius.
 pub type Stroke = Vec<(Point, f32)>;
 
+/// How much wider the ink of a heavy hand is.
+pub const HEAVY: f32 = 1.75;
 /// The largest side of a writing, in pixels.
-const LARGEST: f32 = 2048.;
+pub const LARGEST: f32 = 2048.;
 
 /// How the pen is held and how hurried it is, each from 0 to 1.
 ///
@@ -115,6 +117,23 @@ impl Writing {
             connection: layer.connection,
             tone: None,
         })
+    }
+    /// The same letter written with a heavy hand.
+    pub fn pressed(mut self) -> Self {
+        let widest = self
+            .strokes
+            .iter()
+            .flatten()
+            .fold(0., |w: f32, p| w.max(p.1));
+        let room = (widest * self.radius * (HEAVY - 1.)).ceil();
+        for (p, w) in self.strokes.iter_mut().flatten() {
+            *p = p.map(|v| v + room);
+            *w *= HEAVY;
+        }
+        self.origin = self.origin.map(|v| v + room);
+        self.width += 2 * room as u32;
+        self.height += 2 * room as u32;
+        self
     }
 }
 

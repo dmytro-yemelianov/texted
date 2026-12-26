@@ -120,7 +120,15 @@ pub(crate) mod tests {
     }
     fn render(ch: char, seed: u32, em: f32, style: Style) -> Vec<Arc<CachedGlyph>> {
         let face = suviy_hand::hands::cursive();
-        crate::hands::render(face, ch, Default::default(), seed, em, style)
+        crate::hands::render(
+            face,
+            ch,
+            Default::default(),
+            seed,
+            em,
+            style,
+            Default::default(),
+        )
     }
 
     #[test]
@@ -255,7 +263,9 @@ pub(crate) mod tests {
                 0,
             );
             let writer = writer.unwrap();
-            let join = crate::hands::connection(&writer, (3, style), (0, style), 96.).unwrap();
+            let join =
+                crate::hands::connection(&writer, (3, style), (0, style), 96., Default::default())
+                    .unwrap();
             (amount(&render('/', 3, 96., style)[0]), amount(&join))
         };
         let (round, broad) = (ink(0.), ink(1.));

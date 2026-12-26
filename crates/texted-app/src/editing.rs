@@ -188,6 +188,7 @@ impl EditorModel {
             }
             EditorCommand::DuplicateLines => self.duplicate_lines(),
             EditorCommand::MoveLines { up } => self.move_lines(up),
+            EditorCommand::Sign(style) => self.sign(style),
             EditorCommand::TrimTrailingWhitespace => self.trim_trailing_whitespace(),
             EditorCommand::SetSelection(selection) => {
                 self.selection = selection;
@@ -281,6 +282,96 @@ impl EditorModel {
         self.follow_lines(caret, if up { -1 } else { 1 });
     }
     /// Spaces and tabs only, so a raw `\r` before a newline is kept.
+    fn sign(&mut self, style: usize) {
+        let Some((_, _, signs)) = suviy_hand::signs::Style::ALL.get(style) else {
+            return;
+        };
+        let [open, close] = *signs;
+        let snap = self.buffer.create_snapshot();
+        let (first, last) = match self.selection.mode {
+            SelectionMode::Stream => {
+                let (a, b) = self.selection.offsets(&snap);
+                (snap.offset_to_line_col(a), snap.offset_to_line_col(b))
+            }
+            SelectionMode::Block => return,
+            SelectionMode::None => {
+                let (line, col) = snap.offset_to_line_col(snap.cursor_offset);
+                let text: Vec<char> = snap.line(line).chars().collect();
+                let part = |c: &char| c.is_alphanumeric() || "'’ʼ-\u{301}".contains(*c);
+                let col = col.min(text.len());
+                let before = text[..col].iter().rev().take_while(|c| part(c)).count();
+                let after = text[col..].iter().take_while(|c| part(c)).count();
+                ((line, col - before), (line, col + after))
+            }
+        };
+        // Signs work within one line, so every line gets its own.
+        let mut spans = Vec::new();
+        for line in first.0..=last.0 {
+            let text: Vec<char> = snap.line(line).chars().collect();
+            let mut from = if line == first.0 { first.1 } else { 0 };
+            let mut to = if line == last.0 { last.1 } else { text.len() };
+            to = to.min(text.len());
+            while from < to && text[from].is_whitespace() {
+                from += 1;
+            }
+            while from < to && text[to - 1].is_whitespace() {
+                to -= 1;
+            }
+            if from >= to {
+                continue;
+            }
+            let is = |at: usize, sign: &str| {
+                sign.chars()
+                    .eq(text[at.min(text.len())..].iter().copied().take(2))
+            };
+            // Either sign may be selected too.
+            let inner = from + if is(from, open) { 2 } else { 0 };
+            let outer = to
+                - if to >= inner + 2 && is(to - 2, close) {
+                    2
+                } else {
+                    0
+                };
+            let signed = inner >= 2 && inner < outer && is(inner - 2, open) && is(outer, close);
+            if signed {
+                (from, to) = (inner, outer);
+            }
+            spans.push((line, from, to, signed));
+        }
+        let Some(&(top, start, ..)) = spans.first() else {
+            return;
+        };
+        let &(bottom, _, end, _) = spans.last().unwrap();
+        let away = spans.iter().all(|s| s.3);
+        self.buffer.transaction(|buffer| {
+            // Bottom-up, so the snapshot's offsets stay valid for what is above.
+            for &(line, from, to, signed) in spans.iter().rev() {
+                let at = |col| snap.line_col_to_offset(line, col);
+                if away {
+                    buffer.delete(at(to), at(to + 2));
+                    buffer.delete(at(from - 2), at(from));
+                } else if !signed {
+                    buffer.insert(at(to), close);
+                    buffer.insert(at(from), open);
+                }
+            }
+        });
+        let shift = |col: usize, signed: bool| match (away, signed) {
+            (true, _) => col - 2,
+            (_, false) => col + 2,
+            _ => col,
+        };
+        let now = self.buffer.create_snapshot();
+        let start = now.line_col_to_offset(top, shift(start, spans[0].3));
+        let end = now.line_col_to_offset(bottom, shift(end, spans[spans.len() - 1].3));
+        if self.selection.mode == SelectionMode::Stream {
+            self.select_offsets(start, end);
+        } else {
+            // Behind the word, where writing goes on.
+            let end = if away { end } else { end + close.len() };
+            self.buffer.set_cursor_offset(end);
+        }
+    }
     fn trim_trailing_whitespace(&mut self) {
         let snap = self.buffer.create_snapshot();
         let caret = snap.offset_to_line_col(snap.cursor_offset);
@@ -903,5 +994,32 @@ two",
             })
             .is_err());
         assert_eq!(model.selection, selected);
+    }
+    #[test]
+    fn signs_go_around_words_and_away_again() {
+        let mut e = EditorModel::new(ropey::Rope::from_str("перша думка\n\n  друга  "));
+        let text = |e: &EditorModel| e.buffer.create_snapshot().content.to_string();
+        // The word at the caret, and again to take the signs away.
+        e.buffer.set_cursor_offset("пер".len());
+        e.apply(EditorCommand::Sign(3)).unwrap();
+        assert_eq!(text(&e), "~~перша~~ думка\n\n  друга  ");
+        e.apply(EditorCommand::Undo).unwrap();
+        assert_eq!(text(&e), "перша думка\n\n  друга  ");
+        // Every line of a selection, without the gaps around it.
+        e.apply(EditorCommand::SelectAll).unwrap();
+        e.apply(EditorCommand::Sign(6)).unwrap();
+        assert_eq!(text(&e), "((перша думка))\n\n  ((друга))  ");
+        e.apply(EditorCommand::Sign(6)).unwrap();
+        assert_eq!(text(&e), "перша думка\n\n  друга  ");
+        // Selected with its signs.
+        e.apply(EditorCommand::Sign(0)).unwrap();
+        e.apply(EditorCommand::SelectAll).unwrap();
+        e.apply(EditorCommand::Sign(0)).unwrap();
+        assert_eq!(text(&e), "перша думка\n\n  друга  ");
+        // Nothing to mark.
+        e.selection.mode = SelectionMode::None;
+        e.buffer.set_cursor_offset("перша думка\n".len());
+        e.apply(EditorCommand::Sign(0)).unwrap();
+        assert_eq!(text(&e), "перша думка\n\n  друга  ");
     }
 }
