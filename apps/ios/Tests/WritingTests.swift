@@ -59,6 +59,7 @@ final class WritingTests: XCTestCase {
         touch(Double(paper.frame.width) - 60, 20)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         press(" з моря")
+        keep("pen")
         wait { self.text == "Мамо, пишу тобі з моря" }
         keep("written")
     }
@@ -140,5 +141,34 @@ final class WritingTests: XCTestCase {
         app.buttons["Інша програма"].tap()
         wait { self.text == "Мамо, я вдома" }
         keep("other-program")
+    }
+
+    func testAHardwareKeyboardMovesSelectsAndCopies() {
+        open("Мамо, пишу тобі")
+        touch(Double(paper.frame.width) - 60, 20)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let left = XCUIKeyboardKey.leftArrow.rawValue, right = XCUIKeyboardKey.rightArrow.rawValue
+        paper.typeKey(left, modifierFlags: .option)
+        paper.typeText("ще ")
+        wait { self.text == "Мамо, пишу ще тобі" }
+        paper.typeKey("a", modifierFlags: .command)
+        paper.typeKey("c", modifierFlags: .command)
+        paper.typeKey(right, modifierFlags: [])
+        paper.typeKey("v", modifierFlags: .command)
+        wait { self.text == "Мамо, пишу ще тобіМамо, пишу ще тобі" }
+        paper.typeKey("z", modifierFlags: .command)
+        wait { self.text == "Мамо, пишу ще тобі" }
+        paper.typeKey(left, modifierFlags: [.option, .shift])
+        paper.typeText("вам")
+        wait { self.text == "Мамо, пишу ще вам" }
+        paper.typeKey(left, modifierFlags: .command)
+        paper.typeText("О, ")
+        wait { self.text == "О, Мамо, пишу ще вам" }
+        paper.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        wait { self.text == "О, \nМамо, пишу ще вам" }
+        paper.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
+        paper.typeText("!")
+        wait { self.text == "!О, \nМамо, пишу ще вам" }
+        keep("hardware-keyboard")
     }
 }

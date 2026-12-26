@@ -13,6 +13,7 @@ use crate::{
 pub(crate) struct Feedback {
     pending: std::collections::VecDeque<Pending>,
     observed: Option<(u64, crate::buffer_service::EditContext)>,
+    wrote: bool,
 }
 struct Pending {
     sequence: u64,
@@ -56,7 +57,17 @@ impl Feedback {
             inserted,
         });
     }
+    /// Whether the last places taken are new letters, not a caret that moved.
+    pub fn wrote(&self) -> bool {
+        self.wrote
+    }
+    /// The text as it is now needs no effect.
+    pub fn forget(&mut self, tab: u64, current: &crate::buffer_service::Published) {
+        self.pending.clear();
+        self.observed = Some((tab, current.context()));
+    }
     pub fn take(&mut self, tab: u64, current: &crate::buffer_service::Published) -> Vec<usize> {
+        self.wrote = false;
         let mut ready = Vec::new();
         self.pending.retain(|pending| {
             if pending.tab != tab || pending.before.document != current.document {
@@ -86,6 +97,7 @@ impl Feedback {
             return vec![cursor];
         }
         if ready.iter().all(|(_, inserted)| *inserted) {
+            self.wrote = !ready.is_empty();
             let count = ready.iter().map(|(count, _)| count).sum::<usize>().min(32);
             let end = current.snapshot.content.byte_to_char(cursor);
             // IME commits and queued typing still get one burst at each letter,

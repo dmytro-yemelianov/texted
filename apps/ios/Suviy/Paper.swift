@@ -106,6 +106,8 @@ final class Paper: UIView {
         if reader == nil { failed(message(error) ?? "") }
         follow()
         if reader != nil, writes { beginWriting() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(follow), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     func message(_ text: UnsafeMutablePointer<CChar>?) -> String? {
@@ -114,8 +116,9 @@ final class Paper: UIView {
         return String(cString: text)
     }
 
-    private func follow() {
+    @objc private func follow() {
         guard let reader else { return }
+        suviy_set_pen(reader, writes && !UIAccessibility.isReduceMotionEnabled)
         suviy_set_dark(reader, traitCollection.userInterfaceStyle == .dark)
         let paper = suviy_paper(reader)
         let part = { (shift: UInt32) in CGFloat((paper >> shift) & 255) / 255 }
