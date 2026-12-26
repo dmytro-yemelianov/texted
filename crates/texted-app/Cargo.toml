@@ -30,6 +30,7 @@ serde_json = "1"
 texted-kernel = { path = "../texted-kernel" }
 crossbeam-channel.workspace = true
 texted-buffer = { path = "../texted-buffer" }
+suviy-hand = { path = "../suviy-hand" }
 texted-layout = { path = "../texted-layout" }
 texted-io = { path = "../texted-io" }
 winit = "0.29"

@@ -1992,6 +1992,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "suviy-hand"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2034,6 +2042,7 @@ dependencies = [
  "rustybuzz",
  "serde",
  "serde_json",
+ "suviy-hand",
  "texted-buffer",
  "texted-io",
  "texted-kernel",

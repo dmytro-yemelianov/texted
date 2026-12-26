@@ -64,7 +64,7 @@ impl VectorFont {
                 let context = crate::chancery::Context::of(chars, at).flourished(
                     chars,
                     at,
-                    self.settings.flourishes,
+                    self.settings.flourishes.into(),
                 );
                 crate::chancery::advance(chars[at], context).or_else(|| {
                     crate::cursive::advance(chars[at]).map(|a| a * crate::chancery::PLAIN)
@@ -183,7 +183,7 @@ impl VectorFont {
     ) {
         let shaped = self.shape(text);
         let em = self.settings.pixels();
-        let style = crate::cursive::Style::of(&self.settings);
+        let style = crate::cursive::style(&self.settings);
         let chars: Vec<_> = text.chars().collect();
         for run in &shaped.runs {
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
@@ -195,7 +195,7 @@ impl VectorFont {
                 let context = crate::chancery::Context::of(&chars, at).flourished(
                     &chars,
                     at,
-                    self.settings.flourishes,
+                    self.settings.flourishes.into(),
                 );
                 // The two hands never join each other.
                 let plain = |c: &char| !chancery || !crate::chancery::has(*c);
@@ -208,7 +208,8 @@ impl VectorFont {
                 let pace = identity
                     .filter(|_| self.settings.typing_pace)
                     .map_or(0, |(_, pace)| pace);
-                let mut style = style.at_pace(pace);
+                let mut style = style
+                    .hurried(f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE));
                 style.among = ch.is_ascii_digit() && previous.is_some_and(|p| p.is_ascii_digit());
                 let seed = identity.map_or_else(
                     || {

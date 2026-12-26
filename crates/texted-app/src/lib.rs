@@ -14,7 +14,8 @@ pub(crate) mod initials;
 /// The handwriting as pen strokes, for `scripts/build_handwriting_font.py`.
 #[doc(hidden)]
 pub fn handwriting_font_source() -> String {
-    cursive::export::font_source()
+    let space = outline_font::advance(appearance::VectorFontFamily::Caveat, ' ');
+    suviy_hand::cursive::font_source(space)
 }
 pub mod input;
 pub mod journal;

@@ -50,7 +50,8 @@ fn cycle(forms: &[usize]) -> [usize; WRITINGS] {
         _ => std::array::from_fn(|i| forms[i]),
     }
 }
-pub(crate) fn font_source() -> String {
+/// `space` is the width of a space in ems.
+pub fn font_source(space: f32) -> String {
     let mut all: Vec<_> = letters::all().iter().collect();
     all.sort_by_key(|(ch, _)| **ch);
     let letters = all
@@ -136,7 +137,6 @@ pub(crate) fn font_source() -> String {
             }
         })
         .collect();
-    let space = crate::outline_font::advance(crate::appearance::VectorFontFamily::Caveat, ' ');
     serde_json::to_string(&Source {
         space: space * EM,
         letters,
@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn every_join_the_editor_makes_has_a_drawing_on_both_sides() {
-        let source: serde_json::Value = serde_json::from_str(&font_source()).unwrap();
+        let source: serde_json::Value = serde_json::from_str(&font_source(0.25)).unwrap();
         let has = |ch: char, side: &str, join: Join| {
             let letters = source["letters"].as_array().unwrap();
             let glyphs = letters.iter().find(|l| l["ch"] == ch.to_string()).unwrap();

@@ -1,0 +1,103 @@
+//! Suviy's handwriting engine.
+//!
+//! It turns characters into [`Writing`]s: the path of a pen with its pressure, in the order
+//! a hand would move. Painting, animation and font export all start from the same strokes,
+//! so they always show the same letter. Nothing here knows about the editor, draws a pixel
+//! or has a clock.
+//!
+//! A letter depends only on what stands before it. Whatever needs the next character is a
+//! separate connection, so typing never changes ink that is already on the page.
+pub mod chancery;
+pub mod cursive;
+
+pub type Point = [f32; 2];
+/// Points of a pen's path, each with its pressure as a share of the pen's radius.
+pub type Stroke = Vec<(Point, f32)>;
+
+/// The largest side of a writing, in pixels.
+const LARGEST: f32 = 2048.;
+
+/// One layer of one written letter, in pixels from the corner of its own frame.
+#[derive(Clone, Debug)]
+pub struct Writing {
+    pub strokes: Vec<Stroke>,
+    /// Half the pen's width at a pressure of 1.
+    pub radius: f32,
+    /// The frame that holds all the ink.
+    pub width: u32,
+    pub height: u32,
+    /// Top left corner of the letter's cell, from the frame's own corner. Slanted ink reaches
+    /// beyond the cell, so the two differ.
+    pub origin: Point,
+    /// The width of the letter's cell.
+    pub advance: f32,
+    /// How long the pen takes at the ordinary pace.
+    pub seconds: f64,
+    /// Dots and breves, written once the word is done.
+    pub mark: bool,
+    /// The stroke towards the next letter.
+    pub connection: bool,
+}
+/// What a layer is, apart from its ink.
+struct Layer {
+    advance: f32,
+    seconds: f64,
+    mark: bool,
+    connection: bool,
+}
+impl Writing {
+    /// Frames strokes given in pixels from the cell's corner. `edge` is the room ink of a
+    /// given pressure needs; a `line` height cuts the frame to the letter's own line.
+    fn frame(
+        mut strokes: Vec<Stroke>,
+        radius: f32,
+        edge: impl Fn(f32) -> f32,
+        line: Option<f32>,
+        layer: Layer,
+    ) -> Option<Self> {
+        let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (p, w) in strokes.iter().flatten() {
+            let edge = edge(*w);
+            bounds[0] = bounds[0].min(p[0] - edge);
+            bounds[1] = bounds[1].min(p[1] - edge);
+            bounds[2] = bounds[2].max(p[0] + edge);
+            bounds[3] = bounds[3].max(p[1] + edge);
+        }
+        if let Some(line) = line {
+            bounds[1] = bounds[1].max(0.);
+            bounds[3] = bounds[3].min(line);
+        }
+        let (left, top) = (bounds[0].floor(), bounds[1].floor());
+        let (width, height) = ((bounds[2] - left).ceil(), (bounds[3] - top).ceil());
+        if !(1. ..=LARGEST).contains(&width) || !(1. ..=LARGEST).contains(&height) {
+            return None;
+        }
+        for (p, _) in strokes.iter_mut().flatten() {
+            p[0] -= left;
+            p[1] -= top;
+        }
+        Some(Self {
+            strokes,
+            radius,
+            width: width as u32,
+            height: height as u32,
+            origin: [-left, -top],
+            advance: layer.advance,
+            seconds: layer.seconds,
+            mark: layer.mark,
+            connection: layer.connection,
+        })
+    }
+}
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    x ^ (x >> 16)
+}
+/// Evenly spread over −1..1, and always the same for the same seed.
+pub fn noise(seed: u32) -> f32 {
+    hash(seed) as f32 / u32::MAX as f32 * 2. - 1.
+}
