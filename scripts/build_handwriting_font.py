@@ -11,12 +11,14 @@ Each weight becomes an OTF, a full WOFF2 and a lighter WOFF2 with Ukrainian, pla
 digits and everyday signs.
 
 The editor's own pen strokes become outlines. Joins, alternating letter forms and digits
-that look at their neighbours are contextual alternates (`calt`).
+that look at their neighbours are contextual alternates (`calt`). Lines under and through
+the words are stylistic sets (`ss01` and on).
 """
 
 import json
 import math
 import os
+import random
 import sys
 from concurrent.futures import ProcessPoolExecutor
 
@@ -29,7 +31,7 @@ from fontTools import subset
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
 FAMILY = "Suviy"
-VERSION = "1.000"
+VERSION = "1.100"
 # The editor's letters are small for their em; a font sits beside others in the same line.
 SCALE = 1.2
 BASELINE, LINE, X_HEIGHT, CAP_HEIGHT = (round(v * SCALE) for v in (760, 1120, 370, 650))
@@ -69,6 +71,81 @@ def outline(strokes, weight=1.0):
         # Slits narrower than the eye can see only add points.
         rings += [np.array(r.coords)[:-1] for r in part.interiors if shapely.Polygon(r).area > 12]
     return rings
+
+
+# Stylistic sets that draw over the words, with their names in font menus.
+OVER = {
+    "ss01": ("line", "Underlined by hand", "Підкреслено від руки"),
+    "ss02": ("strike", "Struck out by hand", "Закреслено від руки"),
+    "ss03": ("scribble", "Scribbled over", "Вичоркано"),
+    "ss04": ("wave", "Wavy underline by hand", "Підкреслено хвилею"),
+    "ss05": ("double", "Underlined twice by hand", "Підкреслено двічі"),
+}
+# Every character carries its own piece of the line. Pieces come in widths of this step.
+STEP = 20
+PIECES = 4
+
+
+def piece(kind, width, number):
+    """One character's piece of a line, over the `width` units before it. All pieces of a kind
+    meet at the same height, level and equally thick, so together they are one line."""
+    lots = random.Random(f"{kind} {width} {number}")
+    # Kerning may pull two characters apart; level ends can overlap instead.
+    lap = 45
+    smooth = lambda t: t * t * (3 - 2 * t)
+
+    def line(y, sway=20):
+        a, b = lots.uniform(-sway, sway), lots.uniform(-sway, sway)
+        thick = lots.uniform(-2.5, 3)
+        points = [(-width - lap, y, 17.0), (-width, y, 17.0)]
+        for i in range(1, 24):
+            t = i / 24
+            hump = smooth(min(t, 1 - t) * 2)
+            points.append((-width * (1 - t), y + hump * (a * (1 - t) + b * t), 17 + thick * hump))
+        return points + [(0, y, 17.0), (lap, y, 17.0)]
+
+    if kind == "line":
+        strokes = [line(-95)]
+    elif kind == "strike":
+        strokes = [line(195)]
+    elif kind == "double":
+        strokes = [line(-80, 12), line(-168, 14)]
+    elif kind == "wave":
+        waves = max(1, round(width / 190))
+        high = lots.uniform(24, 32)
+        steps = 16 * waves
+        strokes = [[
+            (-width * (1 - i / steps), -115 + high * math.sin(2 * math.pi * waves * i / steps), 15.0)
+            for i in range(steps + 1)
+        ]]
+    else:
+        count = max(2, round(width / 72))
+        zigzag = []
+        for i in range(count + 1):
+            x = -width * (1 - i / count)
+            zigzag.append((x - 45 + lots.uniform(-16, 16), lots.uniform(-90, 40), 13.0))
+            zigzag.append((x + 30 + lots.uniform(-16, 16), lots.uniform(500, 680), 13.0))
+        strokes = [zigzag] + [line(y, 45) for y in (70, 215, 350, 480)]
+    # Back into the editor's units, from the top of the line.
+    return [[(x / SCALE, (BASELINE - y) / SCALE, r / SCALE) for x, y, r in s] for s in strokes]
+
+
+def overlay(kind, width, name):
+    """The piece for a character of this width. Which of them, its name decides."""
+    number = sum(map(ord, name)) * 7 % PIECES
+    return f"over.{kind}.{math.ceil(width / STEP) * STEP}.{number}"
+
+
+def over_rules(widths):
+    rules = []
+    for tag, (kind, english, ukrainian) in OVER.items():
+        rules.append(f"feature {tag} {{\nfeatureNames {{")
+        rules.append(f'name "{english}";')
+        # Every sign by its code, so the file's own encoding does not matter.
+        rules.append(f'name 3 1 0x422 "{"".join(f"{chr(92)}{ord(c):04X}" for c in ukrainian)}";\n}};')
+        rules += [f"sub {n} by {n} {overlay(kind, w, n)};" for n, w in widths.items()]
+        rules.append(f"}} {tag};")
+    return rules
 
 
 def unit(v):
@@ -195,7 +272,7 @@ def kerning(letters):
     return pairs
 
 
-def features(letters, bounds):
+def features(letters, bounds, written, overlays):
     """Which writing of a letter goes where. The order of the three steps matters."""
     named = {}
     for letter in letters:
@@ -278,7 +355,16 @@ def features(letters, bounds):
     kern.append("feature kern {\nlookupflag IgnoreMarks;")
     kern += [f"pos @L{ord(a):04X} @R{ord(b):04X} {by};" for (a, b), by in sorted(pairs.items())]
     kern.append("} kern;")
-    rules = [systems, lookups, f"feature calt {{ {used} }} calt;", *stress, *(kern if pairs else [])]
+    # As marks, the pieces do not come between letters that are kerned or carry a stress.
+    classes = [
+        "table GDEF {",
+        f"GlyphClassDef {group(written)}, , {group([STRESS, *overlays])}, ;",
+        "} GDEF;",
+    ]
+    rules = [
+        systems, lookups, f"feature calt {{ {used} }} calt;", *over_rules(written),
+        *stress, *(kern if pairs else []), *classes,
+    ]
     return "\n".join(rules) + "\n"
 
 
@@ -309,6 +395,17 @@ def build_style(source, folder, style, only):
             name = glyph_name(letter["ch"], d)
             widths[name] = round(letter["width"] * SCALE)
             jobs.append((name, widths[name], d["strokes"], weight))
+    written = {name: width for name, width in widths.items() if width and name != ".notdef"}
+    overlays = {}
+    for kind, *_ in OVER.values():
+        for name, width in written.items():
+            over = overlay(kind, width, name)
+            if over not in overlays:
+                size, number = map(int, over.split(".")[2:])
+                overlays[over] = piece(kind, size, number)
+    for over in sorted(overlays):
+        widths[over] = 0
+        jobs.append((over, 0, overlays[over], weight))
     with ProcessPoolExecutor(max(1, min(6, (os.cpu_count() or 2) // 2))) as pool:
         drawn = dict(pool.map(draw, jobs, chunksize=64))
     drawn["space"] = T2CharStringPen(space, None).getCharString()
@@ -348,7 +445,7 @@ def build_style(source, folder, style, only):
     )
     font.font["head"].fontRevision = float(VERSION)
     font.font["head"].macStyle = int(bold)
-    font.addOpenTypeFeatures(features(letters, bounds))
+    font.addOpenTypeFeatures(features(letters, bounds, written, sorted(overlays)))
     font.font["OS/2"].recalcUnicodeRanges(font.font)
     font.font["OS/2"].recalcCodePageRanges(font.font)
     font.setupPost(keepGlyphNames=False, underlinePosition=-120, underlineThickness=36)
@@ -363,24 +460,27 @@ def build_style(source, folder, style, only):
     cut.populate(text=EVERYDAY)
     cut.subset(small)
     subset.save_font(small, light, options)
-    check(target, letters)
+    check(target, letters, order)
     sizes = " + ".join(f"{os.path.getsize(f) // 1024} KB" for f in (target, web, light))
     print(f"{target}: {len(order)} glyphs, {len(cmap)} characters, {sizes}")
 
 
-def check(path, letters):
+def check(path, letters, names):
     """Shape text the way an application does and make sure the rules took hold."""
     import uharfbuzz as hb
 
     font = hb.Font(hb.Face(hb.Blob.from_file_path(path)))
-    names = [".notdef", "space", STRESS] + [glyph_name(l["ch"], d) for l in letters for d in l["drawings"]]
 
-    def shape(text):
+    def shape(text, **features):
         buffer = hb.Buffer()
         buffer.add_str(text)
         buffer.guess_segment_properties()
-        hb.shape(font, buffer)
+        hb.shape(font, buffer, features)
+        # The pen's place after each glyph, to see that no piece moves the text.
+        places.append(sum(p.x_advance for p in buffer.glyph_positions))
         return [names[g.codepoint] for g in buffer.glyph_infos]
+
+    places = []
 
     kinds = {l["ch"]: l for l in letters}
     joinable = [c for c in kinds if kinds[c]["entry"] != "fresh"]
@@ -404,6 +504,12 @@ def check(path, letters):
         plain = shape("мама")
         stressed = shape("ма\u0301ма")
         assert [n for n in stressed if n != STRESS] == plain and len(stressed) == 5, stressed
+    sample = "".join(c for c in "Та мама, 25 АУ." if c in kinds or c == " ")
+    for tag, (kind, *_) in OVER.items():
+        plain, over = shape(sample), shape(sample, **{tag: True})
+        assert over[::2] == plain and len(over) == 2 * len(plain), (tag, over)
+        assert all(n.startswith(f"over.{kind}.") for n in over[1::2]), (tag, over)
+        assert places[-1] == places[-2], (tag, places[-2:])
     assert [".n" in n for n in shape("7 25")] == [False, False, True, True]
 
 

@@ -13,6 +13,10 @@ uv run scripts/build_handwriting_font.py target/handwriting.json target/font
   digits take plainer forms.
 - The last letter of a word ends in a longer stroke. The editor leaves it out, because it
   never changes ink already on the page.
+- Stylistic sets draw over the words: `ss01` underlines, `ss02` strikes out, `ss03`
+  scribbles over, `ss04` underlines with a wave and `ss05` twice. Each character brings its
+  own piece of the line, and the pieces meet. In CSS: `font-feature-settings: "ss02"`; in
+  Word: Font → Advanced → Stylistic sets. The text underneath stays in the file.
 - A combining acute (U+0301) marks the stress over any Cyrillic vowel and does not break
   the joins.
 - Regular and Bold each become an OTF, a full WOFF2 and a light WOFF2 with Ukrainian, plain
