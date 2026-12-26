@@ -71,7 +71,7 @@ struct Accents {
 }
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Pen {
+pub(crate) struct Pen {
     pub x_height: f32,
     pub baseline: f32,
     pub slant: f32,
@@ -80,7 +80,7 @@ pub(super) struct Pen {
     pub spacing: f32,
     /// The gap between words, if the face sets its own.
     pub space: Option<f32>,
-    pub nib: Option<Nib>,
+    pub(super) nib: Option<Nib>,
 }
 /// A broad edge, which makes a stroke wide by its direction.
 #[derive(Deserialize, Debug)]
@@ -109,6 +109,9 @@ pub(super) struct Joins {
     /// Room for the line from the top of a round letter down into a hook. Without it the pen
     /// lifts there.
     pub sag: Option<f32>,
+    /// Whether every letter hands the pen over at heights all of them share, instead of
+    /// reaching for the next one's own ink.
+    pub heights: bool,
 }
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -229,31 +232,6 @@ fn within(value: f32, range: RangeInclusive<f32>, what: &str) -> Result<(), Stri
 
 impl Face {
     pub fn read(source: &Source) -> Result<Self, Error> {
-        let face = Self::parse(source)?;
-        // What only the plain hand's own engine writes so far.
-        let foreign = |l: &Letter| {
-            let of_form = |f: &Form| {
-                f.mood != Mood::Any
-                    || !f.lead.is_empty()
-                    || f.smooth
-                    || f.leave.is_some()
-                    || f.low.is_some()
-            };
-            l.entry == Entry::Middle || !l.marks.is_empty() || l.forms.iter().any(of_form)
-        };
-        let mut letters: Vec<_> = face.letters.iter().collect();
-        letters.sort_by_key(|(ch, _)| **ch);
-        match letters.into_iter().find(|(_, l)| foreign(l)) {
-            Some((ch, _)) => Err(Error {
-                file: source.face.0.into(),
-                line: None,
-                message: format!("«{ch}» needs what only the plain hand can write so far"),
-            }),
-            None => Ok(face),
-        }
-    }
-    /// Reads all the format holds, whether or not this engine can write it.
-    pub(crate) fn parse(source: &Source) -> Result<Self, Error> {
         let passport: Passport = toml(source.face)?;
         let rules: Rules = toml(source.rules)?;
         let whole = |file: &str, message: String| Error {
@@ -287,6 +265,10 @@ impl Face {
         if face.letters.is_empty() {
             return Err(whole(source.face.0, "the face has no letters".into()));
         }
+        face.check_joins().map_err(|m| whole(source.face.0, m))?;
+        if face.joins.heights {
+            crate::cursive::signs::add(&mut face.letters, &face.pen);
+        }
         for rule in rules.choose {
             let choice = face
                 .choice(rule, &rules.class)
@@ -294,6 +276,36 @@ impl Face {
             face.choices.push(choice);
         }
         Ok(face)
+    }
+    /// Refuses what the face's way of joining would silently leave out.
+    fn check_joins(&self) -> Result<(), String> {
+        let heights = self.joins.heights;
+        if heights && (self.pen.nib.is_some() || self.sweeps.any() || !self.after.is_empty()) {
+            return Err("a face that joins at set heights has no nib, sweeps or «after»".into());
+        }
+        let foreign = |l: &Letter| {
+            let of_form = |f: &Form| {
+                f.mood != Mood::Any
+                    || !f.lead.is_empty()
+                    || f.smooth
+                    || f.leave.is_some()
+                    || f.low.is_some()
+            };
+            if heights {
+                matches!(l.entry, Entry::At(..)) || l.forms.iter().any(|f| f.exit != l.exit)
+            } else {
+                l.entry == Entry::Middle || !l.marks.is_empty() || l.forms.iter().any(of_form)
+            }
+        };
+        let mut letters: Vec<_> = self.letters.iter().collect();
+        letters.sort_by_key(|(ch, _)| **ch);
+        match letters.into_iter().find(|(_, l)| foreign(l)) {
+            Some((ch, _)) if heights => Err(format!(
+                "«{ch}» has a place to enter or an exit of a form, which need joins without heights"
+            )),
+            Some((ch, _)) => Err(format!("«{ch}» needs joins with heights")),
+            None => Ok(()),
+        }
     }
     fn choice(&self, rule: Rule, classes: &HashMap<String, String>) -> Result<Choice, String> {
         let set = |text: String| match text.strip_prefix('@') {
@@ -575,21 +587,7 @@ impl Draft {
     fn form(&mut self, text: &str) -> Result<(), String> {
         let mut words = text.split_whitespace();
         let name = words.next().ok_or("the form has no name")?;
-        let mut form = Form {
-            name: name.into(),
-            // FNV-1a.
-            salt: name.bytes().fold(0x811c_9dc5, |h, b| {
-                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-            }),
-            weight: 1.,
-            exit: self.letter.exit,
-            strokes: vec![Stroke::new()],
-            mood: Mood::Any,
-            lead: Stroke::new(),
-            smooth: false,
-            leave: None,
-            low: None,
-        };
+        let mut form = Form::new(name, self.letter.exit, vec![Stroke::new()]);
         while let Some(word) = words.next() {
             match word {
                 "weight" => form.weight = number(words.next().unwrap_or_default())?,
@@ -783,15 +781,15 @@ mod tests {
         let face = read(FACE, "", LETTERS).unwrap();
         assert!(face.has('о') && !face.has('x'));
         let chars = ['о', 'н'];
-        for speed in [0., 1.] {
+        for style in [0., 1.].map(|speed| crate::Style { nib: 0., speed }) {
             for flourishes in [
                 super::super::Flourishes::Off,
                 super::super::Flourishes::Grand,
             ] {
                 let context = face.context(&chars, 0).flourished(&chars, 0, flourishes);
-                assert_eq!(face.render('о', context, 1, 40., speed).len(), 1);
+                assert_eq!(face.render('о', context, 1, 40., style).len(), 1);
                 assert!(face
-                    .connection(&chars, 0, context, (1, speed), (2, speed), 40.)
+                    .connection(&chars, 0, context, (1, style), (2, style), 40.)
                     .is_some());
             }
         }
@@ -831,11 +829,14 @@ mod tests {
             accent acute  above\n  0.1,0.2 0,0\n  íÈ from iE\n\
             accent tail  through\n  0,0 0,-0.3\n  Ę from E";
         let source = Source {
-            face: ("face.toml", &format!("{FACE}{places}")),
+            face: (
+                "face.toml",
+                &format!("{FACE}{places}[joins]\nheights = true\n"),
+            ),
             rules: ("rules.toml", ""),
             letters: &[("letters.txt", letters)],
         };
-        let face = Face::parse(&source).unwrap();
+        let face = Face::read(&source).unwrap();
         let at = |s: &Stroke| s.iter().map(|n| [n.x, n.y]).collect::<Vec<_>>();
         let marks = |ch| face.letters[&ch].marks.iter().map(at).collect::<Vec<_>>();
         // The dot gives way.
@@ -848,10 +849,9 @@ mod tests {
         assert_eq!(at(&form('È').strokes[0]), [[0., 0.5], [0., -1.]]);
         assert_eq!(at(&form('È').lead), [[0., 1.]]);
         assert_eq!(at(&form('Ę').strokes[0]), at(&form('É').strokes[0]));
-        let Err(error) = Face::read(&source) else {
-            panic!("the engine took what it cannot write")
-        };
-        assert!(error.message.contains("only the plain hand"), "{error}");
+        let without = format!("{FACE}{places}");
+        let error = read(&without, "", letters).unwrap_err();
+        assert!(error.contains("needs joins with heights"), "{error}");
     }
     #[test]
     fn mistakes_name_their_place() {

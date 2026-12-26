@@ -3,9 +3,9 @@ use crate::{Face, Source};
 use std::sync::OnceLock;
 
 macro_rules! face {
-    ($(#[$doc:meta])* $view:vis $name:ident, $read:ident, [$($letters:literal),*]) => {
+    ($(#[$doc:meta])* $name:ident, [$($letters:literal),*]) => {
         $(#[$doc])*
-        $view fn $name() -> &'static Face {
+        pub fn $name() -> &'static Face {
             static FACE: OnceLock<Face> = OnceLock::new();
             macro_rules! file {
                 ($file:literal) => {
@@ -16,7 +16,7 @@ macro_rules! face {
                 };
             }
             FACE.get_or_init(|| {
-                Face::$read(&Source {
+                Face::read(&Source {
                     face: file!("face.toml"),
                     rules: file!("rules.toml"),
                     letters: &[$(file!($letters)),*],
@@ -28,7 +28,7 @@ macro_rules! face {
 }
 face!(
     /// «Канцелярський»: a joined, pressure-written hand after Lucas Materot's copybook.
-    pub chancery, read, [
+    chancery, [
         "letters/ukrainian.txt",
         "letters/ukrainian-capitals.txt",
         "letters/latin.txt",
@@ -38,7 +38,7 @@ face!(
 );
 face!(
     /// «Бастарда»: a lively joined hand after Materot, written with a broad nib.
-    pub bastarda, read, [
+    bastarda, [
         "letters/ukrainian.txt",
         "letters/ukrainian-capitals.txt",
         "letters/latin.txt",
@@ -47,8 +47,8 @@ face!(
     ]
 );
 face!(
-    /// «Почерк»: the plain school hand. [`crate::cursive`] writes it.
-    pub(crate) cursive, parse, [
+    /// «Почерк»: the plain school hand, which has more characters than the others.
+    cursive, [
         "letters/ukrainian.txt",
         "letters/latin.txt",
         "letters/cyrillic.txt",
@@ -61,15 +61,17 @@ face!(
 
 #[cfg(test)]
 mod tests {
+    use crate::Style;
     #[test]
     fn every_face_writes_the_same_characters() {
         let letters = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяabcdefghijklmnopqrstuvwxyz";
         let all = [letters, &letters.to_uppercase(), "0123456789.,!?:;-–—()«»"].concat();
-        for face in [super::chancery(), super::bastarda()] {
+        for face in [super::cursive(), super::chancery(), super::bastarda()] {
             for ch in all.chars() {
                 assert!(face.has(ch), "{} lacks {ch}", face.name);
                 for (seed, speed) in [(0, 0.), (1, 1.)] {
-                    let layers = face.render(ch, Default::default(), seed, 32., speed);
+                    let style = Style { nib: 0., speed };
+                    let layers = face.render(ch, Default::default(), seed, 32., style);
                     assert!(!layers.is_empty(), "{} {ch}", face.name);
                 }
             }

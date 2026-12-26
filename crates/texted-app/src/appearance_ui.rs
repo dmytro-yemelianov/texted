@@ -1097,8 +1097,11 @@ impl AppearanceUi {
             {
                 Some("Лише перо")
             }
-            // Faces made of data hold the pen their own way.
-            NIB_TILT if crate::hands::face(self.settings.vector_typography.family).is_some() => {
+            // The other faces hold the pen their own way.
+            NIB_TILT
+                if !crate::hands::face(self.settings.vector_typography.family)
+                    .is_some_and(|f| f.turns_the_nib()) =>
+            {
                 Some("Лише «Почерк»")
             }
             _ => None,

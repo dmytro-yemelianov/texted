@@ -3,8 +3,7 @@
 A face is a folder of text. It holds no code, so the engine (`suviy-hand`) can open one from a
 stranger. The built-in ones are
 [`chancery`](../crates/suviy-hand/hands/chancery), [`bastarda`](../crates/suviy-hand/hands/bastarda)
-and [`cursive`](../crates/suviy-hand/hands/cursive), the plain hand, which still has an engine of
-its own.
+and [`cursive`](../crates/suviy-hand/hands/cursive), the plain hand.
 
 The format is at version 1 and still **unstable**: it may change until more faces use it.
 Suviy does not load faces from disk yet.
@@ -52,9 +51,14 @@ width there, which is how dots keep their weight.
 
 Several characters may share a letter: `letter а a  width 1.22`.
 
-## What only the plain hand can write so far
+## Joins at shared heights
 
-Another face that uses these is refused until the engines become one.
+With `heights = true` under `[joins]` every letter hands the pen over at heights all of them
+share, and the next one starts there. Without it a join reaches for the ink of the next letter
+as it was written. Shared heights are what lets a face become a font file, and they come with
+words of their own; a face that mixes the two ways is refused. Such a face has a round nib the
+settings can turn, no sweeps and no `after`, and gets frames and shading for text pictures from
+the engine.
 
     letter б  width 1.1  entry middle  exit high
       form first  careful  smooth  leave 0.73,0.6  low 0.54,0.05

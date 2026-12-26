@@ -6,23 +6,72 @@ use crate::{
 };
 use std::sync::Arc;
 pub(crate) use suviy_hand::Context;
-use suviy_hand::{hands, Face, Flourishes};
+use suviy_hand::{hands, Face, Flourishes, Style};
 
-/// The face whose letters this family writes, if they are data.
+/// The face whose letters this family writes, if it is written by hand.
 pub(crate) fn face(family: VectorFontFamily) -> Option<&'static Face> {
     match family {
+        VectorFontFamily::Cursive => Some(hands::cursive()),
         VectorFontFamily::Chancery => Some(hands::chancery()),
         VectorFontFamily::Bastarda => Some(hands::bastarda()),
         _ => None,
     }
 }
-/// Characters a face lacks are written by the plain handwriting at this size.
-pub(crate) fn plain_size(face: &Face) -> f32 {
-    face.x_height() / suviy_hand::cursive::X_HEIGHT
+/// Who writes one character of a text.
+pub(crate) struct Writer<'a> {
+    pub face: &'static Face,
+    /// The characters it sees, and where among them this one is. Two hands never join.
+    pub chars: &'a [char],
+    pub at: usize,
+    pub context: Context,
+    /// Size against the text's own, and how far to lower the cell, in ems.
+    pub size: f32,
+    pub drop: f32,
 }
-/// How far to lower a plain character's cell, in ems, to share the baseline.
-pub(crate) fn plain_drop(face: &Face) -> f32 {
-    face.baseline() * (1. - plain_size(face))
+impl<'a> Writer<'a> {
+    /// Characters the family's face lacks are written by the plain hand, at a size that
+    /// matches.
+    pub fn new(
+        family: VectorFontFamily,
+        flourishes: appearance::Flourishes,
+        chars: &'a [char],
+        at: usize,
+    ) -> Option<Self> {
+        let own = face(family)?;
+        let mut writer = Self {
+            face: own,
+            chars,
+            at,
+            context: Context::default(),
+            size: 1.,
+            drop: 0.,
+        };
+        if !own.has(chars[at]) {
+            let plain = hands::cursive();
+            if !plain.has(chars[at]) {
+                return None;
+            }
+            let from = at - usize::from(at > 0 && !own.has(chars[at - 1]));
+            let to = at + 1 + usize::from(chars.get(at + 1).is_some_and(|&c| !own.has(c)));
+            let size = own.x_height() / plain.x_height();
+            writer = Self {
+                face: plain,
+                chars: &chars[from..to],
+                at: at - from,
+                size,
+                drop: own.baseline() * (1. - size),
+                ..writer
+            };
+        }
+        let context = writer.face.context(writer.chars, writer.at);
+        writer.context = context.flourished(writer.chars, writer.at, flourishes.into());
+        Some(writer)
+    }
+    /// What comes next, if this hand writes it too, and what that sees on its left.
+    pub fn next(&self) -> Option<(char, Context)> {
+        let next = *self.chars.get(self.at + 1)?;
+        Some((next, self.face.context(self.chars, self.at + 1)))
+    }
 }
 
 impl From<appearance::Flourishes> for Flourishes {
@@ -43,21 +92,25 @@ pub(crate) fn render(
     context: Context,
     seed: u32,
     em: f32,
-    speed: f32,
+    style: Style,
 ) -> Vec<Arc<CachedGlyph>> {
-    let layers = face.render(ch, context, seed, em, speed);
+    let layers = face.render(ch, context, seed, em, style);
     layers.into_iter().filter_map(paint).collect()
 }
-/// The stroke from `chars[at]` towards whatever follows it.
+/// The stroke towards whatever follows.
 pub(crate) fn connection(
-    face: &Face,
-    chars: &[char],
-    at: usize,
-    context: Context,
-    this: (u32, f32),
-    next: (u32, f32),
+    writer: &Writer,
+    this: (u32, Style),
+    next: (u32, Style),
     em: f32,
 ) -> Option<Arc<CachedGlyph>> {
+    let Writer {
+        face,
+        chars,
+        at,
+        context,
+        ..
+    } = *writer;
     paint(face.connection(chars, at, context, this, next, em)?)
 }
 
@@ -80,7 +133,8 @@ mod tests {
                 chars.push(ch);
                 let context = face.context(&chars, chars.len() - 1);
                 for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
-                    let layers = render(face, ch, context, seed, 32., speed);
+                    let style = Style { nib: 0., speed };
+                    let layers = render(face, ch, context, seed, 32., style);
                     assert!(!layers.is_empty(), "{before}{ch}");
                     for layer in layers {
                         assert!(

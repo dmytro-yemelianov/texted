@@ -1,5 +1,5 @@
 //! The handwriting for a font file: every writing of every letter in each joining state.
-use super::{letters, Entry, Exit, Hand, Join, Mood, Point, Style, NIB};
+use super::{Entry, Exit, Face, Hand, Join, Mood, Point, Style};
 use serde::Serialize;
 
 /// Font units per em.
@@ -51,15 +51,15 @@ fn cycle(forms: &[usize]) -> [usize; WRITINGS] {
     }
 }
 /// `space` is the width of a space in ems.
-pub fn font_source(space: f32) -> String {
-    let mut all: Vec<_> = letters::all().iter().collect();
+pub(crate) fn font_source(face: &Face, space: f32) -> String {
+    let mut all: Vec<_> = face.letters.iter().collect();
     all.sort_by_key(|(ch, _)| **ch);
     let letters = all
         .into_iter()
         .map(|(&ch, letter)| {
             let joins_low = letter.forms[0].low.is_some();
             let entries: &[_] = match letter.entry {
-                Entry::Fresh | Entry::Grid => &[None],
+                Entry::Fresh | Entry::Grid | Entry::At(..) => &[None],
                 Entry::Low => &[None, Some(Join::Low)],
                 Entry::Middle if letter.begins_low() => &[None, Some(Join::Loop), Some(Join::Drop)],
                 Entry::Middle => &[None, Some(Join::Middle), Some(Join::High)],
@@ -79,12 +79,13 @@ pub fn font_source(space: f32) -> String {
                 &[false]
             };
             for &among in beside {
-                let unwanted = if among { Mood::Calm } else { Mood::Hurried };
+                let unwanted = if among { Mood::Careful } else { Mood::Hurried };
                 let forms: Vec<_> = (0..letter.forms.len())
                     .filter(|&i| letter.forms[i].mood != unwanted)
                     .collect();
                 for (writing, form) in cycle(&forms).into_iter().enumerate() {
                     let hand = Hand {
+                        face,
                         letter,
                         form,
                         seed: ch as u32 * 8 + writing as u32 * 2 + u32::from(among),
@@ -105,7 +106,7 @@ pub fn font_source(space: f32) -> String {
                             let strokes = hand
                                 .ink(&paths)
                                 .iter()
-                                .map(|s| s.iter().map(|&(p, w)| point(p, w)).collect())
+                                .map(|s| s.iter().map(|&(p, w)| point(p, w * hand.nib())).collect())
                                 .collect();
                             drawings.push(Drawing {
                                 writing,
@@ -120,9 +121,9 @@ pub fn font_source(space: f32) -> String {
             }
             Glyphs {
                 ch,
-                width: letter.width * super::X_HEIGHT * EM,
+                width: letter.width * face.pen.x_height * EM,
                 entry: match letter.entry {
-                    Entry::Fresh | Entry::Grid => "fresh",
+                    Entry::Fresh | Entry::Grid | Entry::At(..) => "fresh",
                     Entry::Low => "low",
                     Entry::Middle if letter.begins_low() => "loop",
                     Entry::Middle => "middle",
@@ -143,18 +144,20 @@ pub fn font_source(space: f32) -> String {
     })
     .expect("plain numbers serialize")
 }
-fn point(at: Point, pressure: f32) -> [f32; 3] {
-    [at[0], at[1], pressure * NIB * EM].map(|v| (v * 100.).round() / 100.)
+/// `half` the width of the ink in ems.
+fn point(at: Point, half: f32) -> [f32; 3] {
+    [at[0], at[1], half * EM].map(|v| (v * 100.).round() / 100.)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cursive::join;
 
     #[test]
     fn every_join_the_editor_makes_has_a_drawing_on_both_sides() {
-        let source: serde_json::Value = serde_json::from_str(&font_source(0.25)).unwrap();
+        let face = crate::hands::cursive();
+        let join = |a, b| super::super::join(&face.letters[&a], &face.letters[&b]);
+        let source: serde_json::Value = serde_json::from_str(&font_source(face, 0.25)).unwrap();
         let has = |ch: char, side: &str, join: Join| {
             let letters = source["letters"].as_array().unwrap();
             let glyphs = letters.iter().find(|l| l["ch"] == ch.to_string()).unwrap();

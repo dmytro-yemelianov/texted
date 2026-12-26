@@ -25,24 +25,16 @@ struct Ink {
     mask: Arc<CachedGlyph>,
     rect: page::Rect,
 }
-/// A written letter: character, how it joins, seed, typing pace and whether a digit follows
-/// a digit.
-type WrittenKey = (char, Joining, u32, u8, bool);
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Joining {
-    Plain(Option<crate::cursive::Join>),
-    Face(hands::Context),
-    /// The stroke of a face towards the next character, with that character's own context,
-    /// seed and pace.
-    Towards(hands::Context, char, hands::Context, u32, u8),
-}
+/// A written letter: character, what it sees on the left, seed and typing pace.
+type WrittenKey = (char, hands::Context, u32, u8);
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
     pub(crate) source: Option<texted_buffer::BufferSnapshot>,
     shapes: RefCell<BoundedCache<String, Arc<ShapedText>>>,
     ink: BoundedCache<Vec<u32>, Option<Ink>>,
     cursive: BoundedCache<WrittenKey, Vec<Arc<CachedGlyph>>>,
-    connections: BoundedCache<WrittenKey, Arc<CachedGlyph>>,
+    /// By the letter a join leaves and the one it reaches.
+    connections: BoundedCache<(WrittenKey, WrittenKey), Arc<CachedGlyph>>,
 }
 /// A share of the fastest pace.
 fn hurry(pace: u8) -> f32 {
@@ -62,15 +54,14 @@ impl VectorFont {
     }
     /// The width in ems of a letter the pen writes, or `None` for one set from the font.
     fn written_advance(&self, chars: &[char], at: usize) -> Option<f32> {
-        if self.settings.family == crate::appearance::VectorFontFamily::Cursive {
-            return crate::cursive::advance(chars[at]);
+        match self.writer(chars, at) {
+            Some(w) => Some(w.face.advance(chars[at], w.context)? * w.size),
+            // A face may set its own space.
+            None => hands::face(self.settings.family)?.advance(chars[at], Default::default()),
         }
-        let face = hands::face(self.settings.family)?;
-        let context =
-            face.context(chars, at)
-                .flourished(chars, at, self.settings.flourishes.into());
-        face.advance(chars[at], context)
-            .or_else(|| crate::cursive::advance(chars[at]).map(|a| a * hands::plain_size(face)))
+    }
+    fn writer<'a>(&self, chars: &'a [char], at: usize) -> Option<hands::Writer<'a>> {
+        hands::Writer::new(self.settings.family, self.settings.flourishes, chars, at)
     }
     pub(crate) fn shape(&self, text: &str) -> Arc<ShapedText> {
         let key = text.to_owned();
@@ -206,39 +197,21 @@ impl VectorFont {
         for run in &shaped.runs {
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
                 let at = run.source.start;
-                let ch = chars[at];
-                let face = hands::face(self.settings.family);
-                // The face that writes this character, and what it sees on the left.
-                let own = face.filter(|f| f.has(ch)).map(|f| {
-                    let context = f.context(&chars, at);
-                    let style = self.settings.flourishes.into();
-                    (f, context.flourished(&chars, at, style))
-                });
-                // Two hands never join each other.
-                let plain = |c: &char| !face.is_some_and(|f| f.has(*c));
-                let previous = at.checked_sub(1).map(|i| chars[i]);
-                let (seed, pace) = self.writing(line, source_col, at, ch);
-                let mut style = plain_style.hurried(hurry(pace));
-                style.among = ch.is_ascii_digit() && previous.is_some_and(|p| p.is_ascii_digit());
-                let (size, drop) = match face {
-                    Some(f) if own.is_none() => {
-                        (em * hands::plain_size(f), em * hands::plain_drop(f))
-                    }
-                    _ => (em, 0.),
+                let Some(writer) = self.writer(&chars, at) else {
+                    continue;
                 };
-                let cell = [origin[0] + shaped.metrics.carets[at], origin[1] + drop];
-                let entry = previous
-                    .filter(plain)
-                    .and_then(|p| crate::cursive::join(p, ch));
-                let joining = own.map_or(Joining::Plain(entry), |(_, c)| Joining::Face(c));
-                let key = (ch, joining, seed, pace, style.among);
+                let ch = chars[at];
+                let (seed, pace) = self.writing(line, source_col, at, ch);
+                let style = |pace| plain_style.hurried(hurry(pace));
+                let size = em * writer.size;
+                let cell = [
+                    origin[0] + shaped.metrics.carets[at],
+                    origin[1] + em * writer.drop,
+                ];
+                let key = (ch, writer.context, seed, pace);
                 if self.cursive.get(&key).is_none() {
-                    let layers = match own {
-                        Some((face, context)) => {
-                            hands::render(face, ch, context, seed, em, style.speed)
-                        }
-                        None => crate::cursive::render(ch, entry, seed, size, style),
-                    };
+                    let layers =
+                        hands::render(writer.face, ch, writer.context, seed, size, style(pace));
                     let cost = layers
                         .iter()
                         .map(|g| {
@@ -247,46 +220,27 @@ impl VectorFont {
                         .sum();
                     self.cursive.insert(key, layers, cost);
                 }
-                // The sweep of a row's first capital may run out into the margin.
+                // The first letter of a row may run out into the margin.
                 let mut room = area;
-                if at == 0 && own.is_some() && cell[0] >= area[0] {
+                if at == 0 && cell[0] >= area[0] {
                     room[0] = (area[0] - em).max(0.);
                 }
                 for mask in self.cursive.get(&key).into_iter().flatten() {
                     let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
                     target.push_within(rect, room, color, Some(mask.clone()));
                 }
-                let next = chars.get(run.source.end);
-                let join = next
-                    .filter(|c| plain(c))
-                    .and_then(|&next| crate::cursive::join(ch, next));
-                let towards = match (next, own) {
-                    (Some(&next), Some((face, context))) => {
-                        let (seed, pace) = self.writing(line, source_col, at + 1, next);
-                        let after = face.context(&chars, at + 1);
-                        Some(Joining::Towards(context, next, after, seed, pace))
-                    }
-                    _ => join.map(|join| Joining::Plain(Some(join))),
-                };
-                if let Some(towards) = towards {
-                    let key = (ch, towards, seed, pace, style.among);
+                if let Some((next, after)) = writer.next() {
+                    // The next letter may have been written at another pace.
+                    let other = if writer.face.reaches_for_ink() {
+                        self.writing(line, source_col, at + 1, next)
+                    } else {
+                        (0, 0)
+                    };
+                    let key = (key, (next, after, other.0, other.1));
                     if self.connections.get(&key).is_none() {
-                        let mask = match (own, join) {
-                            (Some((face, context)), _) => {
-                                let Joining::Towards(_, _, _, other, pace) = towards else {
-                                    unreachable!("a face joins by its own rules")
-                                };
-                                // The next letter may have been written at another pace.
-                                let next = (other, plain_style.hurried(hurry(pace)).speed);
-                                let this = (seed, style.speed);
-                                hands::connection(face, &chars, at, context, this, next, em)
-                            }
-                            (None, Some(join)) => {
-                                crate::cursive::connection(ch, join, seed, size, style)
-                            }
-                            _ => None,
-                        };
-                        if let Some(mask) = mask {
+                        let this = (seed, style(pace));
+                        let next = (other.0, style(other.1));
+                        if let Some(mask) = hands::connection(&writer, this, next, size) {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
                             self.connections.insert(key, mask, cost);
@@ -588,7 +542,7 @@ mod tests {
                 .filter_map(|d| d.glyph.as_ref())
                 .filter(|g| g.pen.as_ref().is_some_and(|p| !p.mark && !p.connection));
             let ids = (0..snap.content.len_chars())
-                .filter(|&i| crate::cursive::advance(snap.content.char(i)).is_some())
+                .filter(|&i| suviy_hand::hands::cursive().has(snap.content.char(i)))
                 .map(|i| snap.character_ids.get(i).unwrap());
             ids.zip(bodies.map(|g| g.coverage.clone()))
                 .collect::<HashMap<_, _>>()

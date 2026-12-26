@@ -7,7 +7,7 @@
 //!
 //! A letter depends only on what stands before it. Whatever needs the next character is a
 //! separate connection, so typing never changes ink that is already on the page.
-pub mod cursive;
+mod cursive;
 mod face;
 pub mod hands;
 pub use face::{curve, Context, Error, Face, Flourishes, Source};
@@ -18,6 +18,25 @@ pub type Stroke = Vec<(Point, f32)>;
 
 /// The largest side of a writing, in pixels.
 const LARGEST: f32 = 2048.;
+
+/// How the pen is held and how hurried it is, each from 0 to 1.
+///
+/// Style belongs to one letter: joins meet between letters of any style, so the speed can
+/// come from the rhythm of typing.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Style {
+    /// How far the pen turns to its broad edge. Only faces with a round nib heed it.
+    pub nib: f32,
+    pub speed: f32,
+}
+impl Style {
+    /// The style of a letter typed in a hurry, from 0 to 1. Speed typing never becomes a
+    /// full scrawl.
+    pub fn hurried(self, hurry: f32) -> Self {
+        let speed = self.speed + (1. - self.speed) * hurry.powf(1.5) * 0.7;
+        Self { speed, ..self }
+    }
+}
 
 /// One layer of one written letter, in pixels from the corner of its own frame.
 #[derive(Clone, Debug)]

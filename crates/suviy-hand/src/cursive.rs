@@ -1,42 +1,22 @@
-//! Suviy's handwriting: letters authored as pen gestures, joined and varied by rule.
+//! Writing for faces whose letters hand the pen over at heights they all share.
+//!
+//! Neither side of a join has to know the other's form, so a font file can hold them apart.
 use crate::{hash, noise, Layer, Point, Stroke, Writing};
 mod export;
-pub use export::font_source;
-mod letters;
-use letters::{letter, signs, Entry, Exit, Letter, Mood, Node};
+pub(crate) mod signs;
+use crate::{
+    face::{Entry, Exit, Face, Letter, Mood, Node},
+    Style,
+};
+pub(crate) use export::font_source;
 
-/// Everything is authored in x-heights; these place it in the em.
-pub const X_HEIGHT: f32 = 0.37;
-const BASELINE: f32 = 0.76;
-const LINE: f32 = 1.12;
-const SLANT: f32 = 0.24;
-/// Half the nib, in ems.
-const NIB: f32 = 0.0155;
-
-/// How the pen is held and how hurried it is, each from 0 to 1.
-///
-/// Style belongs to one letter: joins meet between letters of any style, so a later
-/// version can take the speed from the rhythm of typing.
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Style {
-    pub nib: f32,
-    pub speed: f32,
-    /// A digit that follows another digit.
-    pub among: bool,
-}
-impl Style {
-    /// The style of a letter typed in a hurry, from 0 to 1. Speed typing never becomes a
-    /// full scrawl.
-    pub fn hurried(self, hurry: f32) -> Self {
-        let speed = self.speed + (1. - self.speed) * hurry.powf(1.5) * 0.7;
-        Self { speed, ..self }
-    }
-}
+/// The height of a line, in ems.
+pub(crate) const LINE: f32 = 1.12;
 
 /// The height and direction in which one letter hands the pen to the next. Both sides
 /// use the same values whatever their variants, so joins always meet.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Join {
+pub(crate) enum Join {
     /// Along the baseline into a hook.
     Low,
     /// From the baseline up to a stem or an oval.
@@ -70,17 +50,12 @@ impl Join {
     }
 }
 
-pub fn advance(ch: char) -> Option<f32> {
-    letter(ch).map(|l| l.width * X_HEIGHT)
-}
 /// How the pen travels from `previous` into `next`, if it stays on the paper.
-pub fn join(previous: char, next: char) -> Option<Join> {
-    let before = letter(previous)?;
+pub(crate) fn join(before: &Letter, next: &Letter) -> Option<Join> {
     let exit = before.exit;
-    let next = letter(next)?;
     let entry = next.entry;
     match (exit, entry) {
-        (Exit::Lift, _) | (_, Entry::Fresh | Entry::Grid) => None,
+        (Exit::Lift, _) | (_, Entry::Fresh | Entry::Grid | Entry::At(..)) => None,
         // «ол» joins from under the oval: a line from its top would read as «оч».
         (Exit::High, Entry::Low) => before.forms[0].low.map(|_| Join::Low),
         (Exit::Base, Entry::Low) => Some(Join::Low),
@@ -134,14 +109,17 @@ fn curve(points: &[Point], out: &mut Vec<Point>) {
         }
     }
 }
+fn at(node: &Node) -> Point {
+    [node.x, node.y]
+}
 fn trace(nodes: &[Node]) -> Vec<Point> {
     let mut out = Vec::new();
     let mut run = Vec::new();
     for node in nodes {
-        run.push(node.at);
+        run.push(at(node));
         if node.sharp {
             curve(&run, &mut out);
-            run = vec![node.at];
+            run = vec![at(node)];
         }
     }
     if run.len() > 1 || out.is_empty() {
@@ -175,35 +153,13 @@ fn direction_at_end(points: &[Point]) -> Point {
     minus(points[n - 1], points[n.saturating_sub(2)])
 }
 
-/// The letter's own ink and, separately, the marks written once the word is done.
-pub fn render(ch: char, entry: Option<Join>, seed: u32, em: f32, style: Style) -> Vec<Writing> {
-    let Some(letter) = letter(ch) else {
-        return Vec::new();
-    };
-    let hand = Hand::new(letter, seed, em, style);
-    let mut layers = Vec::new();
-    layers.extend(hand.paint(&hand.body(entry), false, false));
-    if !letter.marks.is_empty() {
-        let marks: Vec<_> = hand.marks();
-        layers.extend(hand.paint(&marks, true, false));
-    }
-    layers
-}
-/// The stroke that leaves `ch` for the next letter. It exists only once there is one, so
-/// appending never changes ink that is already on the page.
-pub fn connection(ch: char, join: Join, seed: u32, em: f32, style: Style) -> Option<Writing> {
-    let letter = letter(ch)?;
-    let hand = Hand::new(letter, seed, em, style);
-    hand.paint(&[hand.exit(join)], false, true)
-}
-
 /// Which form this writing takes. Only what is already on the page counts, so a digit
 /// never changes when the next one is typed.
-fn choose(letter: &Letter, seed: u32, style: Style) -> usize {
+fn choose(letter: &Letter, seed: u32, speed: f32, among: bool) -> usize {
     let weight = |mood: Mood| match mood {
         Mood::Any => 1.,
-        Mood::Calm => (1. - style.speed).powi(2) * if style.among { 0.4 } else { 1.8 },
-        Mood::Hurried => 0.15 + 2.5 * style.speed + if style.among { 0.6 } else { 0. },
+        Mood::Careful => (1. - speed).powi(2) * if among { 0.4 } else { 1.8 },
+        Mood::Hurried => 0.15 + 2.5 * speed + if among { 0.6 } else { 0. },
     };
     let total: f32 = letter.forms.iter().map(|f| weight(f.mood)).sum();
     let mut left = hash(seed ^ 101) as f32 / u32::MAX as f32 * total;
@@ -216,22 +172,50 @@ fn choose(letter: &Letter, seed: u32, style: Style) -> usize {
     letter.forms.len() - 1
 }
 /// One writing of one letter.
-struct Hand {
-    letter: &'static Letter,
+pub(crate) struct Hand<'a> {
+    face: &'a Face,
+    letter: &'a Letter,
     form: usize,
     seed: u32,
     em: f32,
     style: Style,
 }
-impl Hand {
-    fn new(letter: &'static Letter, seed: u32, em: f32, style: Style) -> Self {
+impl<'a> Hand<'a> {
+    /// `among` tells a digit that follows another digit.
+    pub fn new(
+        face: &'a Face,
+        letter: &'a Letter,
+        among: bool,
+        seed: u32,
+        em: f32,
+        style: Style,
+    ) -> Self {
         Self {
+            face,
             letter,
-            form: choose(letter, seed, style),
+            form: choose(letter, seed, style.speed, among),
             seed,
             em,
             style,
         }
+    }
+    /// The letter's own ink and, separately, the marks written once the word is done.
+    pub fn render(&self, entry: Option<Join>) -> Vec<Writing> {
+        let mut layers = Vec::new();
+        layers.extend(self.paint(&self.body(entry), false, false));
+        if !self.letter.marks.is_empty() {
+            layers.extend(self.paint(&self.marks(), true, false));
+        }
+        layers
+    }
+    /// The stroke that leaves for the next letter. It exists only once there is one, so
+    /// appending never changes ink that is already on the page.
+    pub fn connection(&self, join: Join) -> Option<Writing> {
+        self.paint(&[self.exit(join)], false, true)
+    }
+    /// Half the nib, in ems.
+    fn nib(&self) -> f32 {
+        self.face.pen.hair * self.face.pen.x_height / 2.
     }
     fn body(&self, entry: Option<Join>) -> Vec<Vec<Point>> {
         let form = &self.letter.forms[self.form];
@@ -242,8 +226,7 @@ impl Hand {
             let away = unit(direction_at_start(first));
             let mut joined;
             let climb = &form.strokes[0];
-            if form.smooth && climb[1].sharp && climb[0].at[1] < from[1] && climb[1].at[1] > from[1]
-            {
+            if form.smooth && climb[1].sharp && climb[0].y < from[1] && climb[1].y > from[1] {
                 // Already above the climb into the letter: go straight for its peak, or
                 // «os» would dip and rise again.
                 *first = trace(&climb[1..]);
@@ -253,7 +236,7 @@ impl Hand {
                 let mut nodes = vec![*hook];
                 nodes.extend(&form.strokes[0]);
                 *first = trace(&nodes);
-                joined = sweep(from, join.direction(), hook.at, [1., 0.]);
+                joined = sweep(from, join.direction(), at(hook), [1., 0.]);
             } else if !form.smooth && away[0] < -0.2 {
                 // An oval begins at its upper right. Meet its left shoulder and follow
                 // the same line back to the start, so its top is never drawn twice.
@@ -398,7 +381,8 @@ impl Hand {
         };
         if letter.entry == Entry::Grid {
             let across = p[0].min(letter.width - p[0]) / 0.3;
-            let along = (signs::TOP - p[1]).min(p[1] - signs::BOTTOM) / 0.3;
+            let along =
+                (signs::top(&self.face.pen) - p[1]).min(p[1] - signs::bottom(&self.face.pen)) / 0.3;
             let free = ease(across) * ease(along);
             return [
                 p[0] + free * wave(83, 1.9, 2.6),
@@ -439,14 +423,15 @@ impl Hand {
     /// Ems from the cell's top left corner to pixels.
     fn place(&self, p: Point) -> Point {
         let [x, y] = self.vary(p);
+        let pen = &self.face.pen;
         let slant = if self.letter.entry == Entry::Grid {
             0.
         } else {
-            SLANT
+            pen.slant
         };
         [
-            (x + slant * y) * X_HEIGHT * self.em,
-            (BASELINE - y * X_HEIGHT) * self.em,
+            (x + slant * y) * pen.x_height * self.em,
+            (pen.baseline - y * pen.x_height) * self.em,
         ]
     }
     /// The path of the pen in pixels, with its pressure as a share of the nib.
@@ -485,7 +470,7 @@ impl Hand {
             .collect()
     }
     fn paint(&self, strokes: &[Vec<Point>], mark: bool, connection: bool) -> Option<Writing> {
-        let radius = self.em * NIB;
+        let radius = self.em * self.nib();
         let edge = radius * (1.6 + self.style.nib) + 1.;
         Writing::frame(
             self.ink(strokes),
@@ -493,7 +478,7 @@ impl Hand {
             |_| edge,
             Some(LINE * self.em),
             Layer {
-                advance: self.letter.width * X_HEIGHT * self.em,
+                advance: self.letter.width * self.face.pen.x_height * self.em,
                 seconds: if mark || connection { 0.18 } else { 0.65 },
                 mark,
                 connection,
@@ -505,31 +490,40 @@ impl Hand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn face() -> &'static Face {
+        crate::hands::cursive()
+    }
+    fn letter(ch: char) -> Option<&'static Letter> {
+        face().letters.get(&ch)
+    }
+    fn join(a: char, b: char) -> Option<Join> {
+        super::join(letter(a)?, letter(b)?)
+    }
+    fn hand(ch: char, seed: u32, em: f32, style: Style) -> Hand<'static> {
+        Hand::new(face(), letter(ch).unwrap(), false, seed, em, style)
+    }
+    fn render(ch: char, entry: Option<Join>, seed: u32, em: f32, style: Style) -> Vec<Writing> {
+        hand(ch, seed, em, style).render(entry)
+    }
+    fn connection(ch: char, join: Join, seed: u32, em: f32, style: Style) -> Option<Writing> {
+        hand(ch, seed, em, style).connection(join)
+    }
+    fn advance(ch: char) -> Option<f32> {
+        face().advance(ch, Default::default())
+    }
     const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяabcdefghijklmnopqrstuvwxyz";
 
     const MORE: &str = "ёъыэßáàâäãåąéèêëęėěíìîïįóòôöõøúùûüůýÿńñňćčçśšşźžżłĺŕřġўǫ";
     const SIGNS: &str = "§±@#№$₴€£^&*{}[]<>~`%|\\_°×÷·•≈≠≤≥√∞πµ©®™¡¿‹›‚→←↔↑↓⇒✓✗♥♦♠♣☺☹★○●□☑■△▽";
     const STYLES: [Style; 4] = [
-        Style {
-            nib: 0.,
-            speed: 0.,
-            among: false,
-        },
-        Style {
-            nib: 1.,
-            speed: 0.,
-            among: false,
-        },
+        Style { nib: 0., speed: 0. },
+        Style { nib: 1., speed: 0. },
         Style {
             nib: 0.,
             speed: 0.5,
-            among: false,
         },
-        Style {
-            nib: 1.,
-            speed: 1.,
-            among: true,
-        },
+        Style { nib: 1., speed: 1. },
     ];
     /// The pen's position in cell pixels after a share `time` of its way along a layer.
     fn nib(layer: &Writing, time: f32) -> Point {
@@ -548,13 +542,6 @@ mod tests {
         minus(passed[next.unwrap_or(passed.len() - 1)].1, layer.origin)
     }
     #[test]
-    fn the_engine_and_its_data_agree_on_the_line() {
-        // The engine still keeps these as constants.
-        let face = crate::hands::cursive();
-        assert_eq!((face.x_height(), face.baseline()), (X_HEIGHT, BASELINE));
-        assert_eq!(face.slant(), SLANT);
-    }
-    #[test]
     fn marks_are_a_layer_of_their_own() {
         for ch in SMALL.chars().chain(SMALL.to_uppercase().chars()) {
             for seed in 0..12 {
@@ -568,7 +555,7 @@ mod tests {
     fn frames_meet_across_cells_and_lines() {
         let touches = |ch: char, at: Point| {
             (0..20).all(|seed| {
-                let hand = Hand::new(letter(ch).unwrap(), seed, 1., STYLES[seed as usize % 4]);
+                let hand = hand(ch, seed, 1., STYLES[seed as usize % 4]);
                 hand.body(None).iter().any(|s| {
                     [s[0], *s.last().unwrap()].iter().any(|&p| {
                         let p = hand.vary(p);
@@ -577,7 +564,7 @@ mod tests {
                 })
             })
         };
-        let middle = (signs::TOP + signs::BOTTOM) / 2.;
+        let middle = (signs::top(&face().pen) + signs::bottom(&face().pen)) / 2.;
         for ch in "─┌└├┬┴┼╭╰".chars() {
             assert!(touches(ch, [1., middle]), "{ch} right");
         }
@@ -585,7 +572,7 @@ mod tests {
             assert!(touches(ch, [0., middle]), "{ch} left");
         }
         for ch in "│┌┐├┤┬┼╭╮".chars() {
-            assert!(touches(ch, [0.5, signs::BOTTOM]), "{ch} down");
+            assert!(touches(ch, [0.5, signs::bottom(&face().pen)]), "{ch} down");
         }
         for (ch, x) in [('═', 1.), ('╔', 1.), ('╩', 1.), ('╬', 0.), ('╗', 0.)] {
             assert!(
@@ -598,21 +585,16 @@ mod tests {
     fn digits_take_plainer_forms_in_a_hurry_and_inside_numbers() {
         let share = |ch: char, mood: Mood, speed: f32, among: bool| {
             let letter = letter(ch).unwrap();
-            let style = Style {
-                speed,
-                among,
-                ..Default::default()
-            };
             (0..2000)
-                .filter(|&seed| letter.forms[choose(letter, seed, style)].mood == mood)
+                .filter(|&seed| letter.forms[choose(letter, seed, speed, among)].mood == mood)
                 .count()
         };
         assert!(
-            share('1', Mood::Calm, 0., false) > 1000,
+            share('1', Mood::Careful, 0., false) > 1000,
             "a lone 1 has a foot"
         );
-        assert!(share('1', Mood::Calm, 0., true) < 700);
-        assert_eq!(share('1', Mood::Calm, 1., false), 0);
+        assert!(share('1', Mood::Careful, 0., true) < 700);
+        assert_eq!(share('1', Mood::Careful, 1., false), 0);
         for ch in ['1', '2', '3', '5', '7', '8', '9'] {
             let (calm, fast) = (
                 share(ch, Mood::Hurried, 0., false),
@@ -654,8 +636,8 @@ mod tests {
     #[test]
     fn speed_melts_detail() {
         let length = |speed: f32| -> f32 {
-            let hand = Hand::new(
-                letter('ш').unwrap(),
+            let hand = hand(
+                'ш',
                 5,
                 1.,
                 Style {
@@ -683,11 +665,11 @@ mod tests {
         {
             for seed in 0..400 {
                 let style = STYLES[seed as usize % STYLES.len()];
-                let hand = Hand::new(letter(ch).unwrap(), seed, 1., style);
+                let hand = hand(ch, seed, 1., style);
                 for p in hand.body(None).into_iter().chain(hand.marks()).flatten() {
                     let y = hand.place(p)[1];
                     assert!(
-                        y > NIB * 1.2 && y < LINE - NIB * 1.2,
+                        y > hand.nib() * 1.2 && y < LINE - hand.nib() * 1.2,
                         "{ch} is cut at {y} with seed {seed}"
                     );
                 }

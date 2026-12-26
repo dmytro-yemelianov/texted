@@ -2,19 +2,23 @@
 //!
 //! Every point of a letter may have a pressure of its own. `docs/handwriting-format.md` describes
 //! the files; a face carries no code, so one from a stranger is safe to open.
-use crate::{noise, Layer, Writing};
+use crate::{
+    cursive::{self, Join},
+    noise, Layer, Style, Writing,
+};
 use std::collections::HashMap;
 mod read;
 mod sweeps;
+pub(crate) use read::Pen;
 pub use read::{Error, Source};
-use read::{Hurry, Joins, Marks, Nib, Pen, Sweeps, Variation};
+use read::{Hurry, Joins, Marks, Nib, Sweeps, Variation};
 
 /// A face, read and checked.
 #[derive(Debug)]
 pub struct Face {
     pub id: String,
     pub name: String,
-    pen: Pen,
+    pub(crate) pen: Pen,
     variation: Variation,
     hurry: Hurry,
     marks: Marks,
@@ -40,6 +44,8 @@ pub(crate) enum Entry {
     Fresh,
     /// Joins arrive at a height the engine knows. Only the plain hand has them so far.
     Middle,
+    /// Frames and shading: upright, and still at the edges of the cell.
+    Grid,
     /// Begins with a hook on the baseline: «л», «м», «я».
     Low,
     At(f32, f32),
@@ -100,11 +106,53 @@ pub(crate) struct Letter {
     sweeps: [bool; 2],
 }
 
+impl Letter {
+    /// A letter of one form that joins nothing.
+    pub fn plain(width: f32, entry: Entry, strokes: Vec<Stroke>) -> Self {
+        Self {
+            entry,
+            width,
+            exit: Exit::Lift,
+            forms: vec![Form::new("plain", Exit::Lift, strokes)],
+            marks: Vec::new(),
+            dot: None,
+            sweeps: [false; 2],
+        }
+    }
+    /// Whether the first stroke starts well under the x-height, as in «е» and «s».
+    pub fn begins_low(&self) -> bool {
+        self.forms[0].strokes[0][0].y < 0.7
+    }
+}
+impl Form {
+    fn new(name: &str, exit: Exit, strokes: Vec<Stroke>) -> Self {
+        Self {
+            name: name.into(),
+            // FNV-1a.
+            salt: name.bytes().fold(0x811c_9dc5, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            }),
+            weight: 1.,
+            exit,
+            strokes,
+            mood: Mood::Any,
+            lead: Stroke::new(),
+            smooth: false,
+            leave: None,
+            low: None,
+        }
+    }
+}
+
 /// What stands before a letter, as far as its shape cares.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Context {
     /// The previous letter joins into this one.
     joined: bool,
+    /// Where the pen comes in, for a face whose joins keep to set heights.
+    join: Option<Join>,
+    /// A digit that follows another digit.
+    among: bool,
     /// The two characters on the left, the nearest first.
     before: [Option<char>; 2],
     swirl: Swirl,
@@ -163,6 +211,18 @@ impl Face {
     pub fn context(&self, chars: &[char], at: usize) -> Context {
         let before = [1, 2].map(|back| at.checked_sub(back).map(|i| chars[i]));
         let previous = before[0].and_then(|c| self.letters.get(&c));
+        if self.joins.heights {
+            let join = previous
+                .zip(self.letters.get(&chars[at]))
+                .and_then(|(p, l)| cursive::join(p, l));
+            let digit = |c: char| c.is_ascii_digit();
+            return Context {
+                joined: join.is_some(),
+                join,
+                among: digit(chars[at]) && before[0].is_some_and(digit),
+                ..Context::default()
+            };
+        }
         let joined = match (previous, self.letters.get(&chars[at])) {
             (Some(p), Some(l)) => {
                 p.exit != Exit::Lift
@@ -175,7 +235,7 @@ impl Face {
         Context {
             joined,
             before,
-            swirl: Swirl::None,
+            ..Context::default()
         }
     }
     fn letter(&self, ch: char, context: Context) -> Option<&Letter> {
@@ -192,10 +252,6 @@ impl Face {
     /// The height of small letters in ems.
     pub fn x_height(&self) -> f32 {
         self.pen.x_height
-    }
-    #[cfg(test)]
-    pub(crate) fn slant(&self) -> f32 {
-        self.pen.slant
     }
     /// From the top of the line to the foot of the letters, in ems.
     pub fn baseline(&self) -> f32 {
@@ -260,6 +316,33 @@ impl Face {
                 .collect(),
         )
     }
+    fn by_heights(
+        &self,
+        ch: char,
+        context: Context,
+        seed: u32,
+        em: f32,
+        style: Style,
+    ) -> Option<cursive::Hand<'_>> {
+        let letter = self.letters.get(&ch).filter(|_| self.joins.heights)?;
+        let among = context.among;
+        Some(cursive::Hand::new(self, letter, among, seed, em, style))
+    }
+    /// Whether a join depends on how the next letter was written.
+    pub fn reaches_for_ink(&self) -> bool {
+        !self.joins.heights
+    }
+    /// Whether the settings can turn the pen to its broad edge.
+    pub fn turns_the_nib(&self) -> bool {
+        self.joins.heights
+    }
+    /// Every writing of every letter in each joining state, for a font file with a space of
+    /// `space` ems. A font can hold only faces whose joins keep to set heights.
+    pub fn font_source(&self, space: f32) -> Option<String> {
+        self.joins
+            .heights
+            .then(|| cursive::font_source(self, space))
+    }
     /// The letter's ink and, apart, the dots and breves written once the word is done.
     pub fn render(
         &self,
@@ -267,9 +350,12 @@ impl Face {
         context: Context,
         seed: u32,
         em: f32,
-        speed: f32,
+        style: Style,
     ) -> Vec<Writing> {
-        let Some(hand) = Hand::new(self, ch, context, seed, em, speed) else {
+        if let Some(hand) = self.by_heights(ch, context, seed, em, style) {
+            return hand.render(context.join);
+        }
+        let Some(hand) = Hand::new(self, ch, context, seed, em, style.speed) else {
             return Vec::new();
         };
         let above = if ch.is_lowercase() {
@@ -297,13 +383,17 @@ impl Face {
         chars: &[char],
         at: usize,
         context: Context,
-        this: (u32, f32),
-        next: (u32, f32),
+        this: (u32, Style),
+        next: (u32, Style),
         em: f32,
     ) -> Option<Writing> {
         let ch = *chars.get(at + 1)?;
-        let hand = Hand::new(self, chars[at], context, this.0, em, this.1)?;
-        let next = Hand::new(self, ch, self.context(chars, at + 1), next.0, em, next.1);
+        let after = self.context(chars, at + 1);
+        if let Some(hand) = self.by_heights(chars[at], context, this.0, em, this.1) {
+            return hand.connection(after.join?);
+        }
+        let hand = Hand::new(self, chars[at], context, this.0, em, this.1.speed)?;
+        let next = Hand::new(self, ch, after, next.0, em, next.1.speed);
         let path = hand.connection(next.as_ref())?;
         hand.paint(vec![path], false, true)
     }
@@ -646,7 +736,8 @@ mod tests {
                 chars.push(ch);
                 let context = face().context(&chars, chars.len() - 1);
                 for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
-                    let layers = face().render(ch, context, seed, 32., speed);
+                    let style = Style { nib: 0., speed };
+                    let layers = face().render(ch, context, seed, 32., style);
                     assert!(!layers.is_empty(), "{before}{ch}");
                     assert!(layers.iter().all(|l| !l.strokes.is_empty()));
                 }
@@ -694,8 +785,9 @@ mod tests {
                 for (a, b) in set.chars().flat_map(|a| set.chars().map(move |b| (a, b))) {
                     let chars = [a, b];
                     let [from, to] = [0, 1].map(|at| face.context(&chars, at));
-                    for (i, speeds) in [(1, (0., 0.)), (2, (0., 1.)), (3, (1., 0.))] {
-                        let (this, next) = ((i * 97, speeds.0), (i * 89 + 5, speeds.1));
+                    for (i, speeds) in [(1, [0., 0.]), (2, [0., 1.]), (3, [1., 0.])] {
+                        let styles = speeds.map(|speed| Style { nib: 0., speed });
+                        let (this, next) = ((i * 97, styles[0]), (i * 89 + 5, styles[1]));
                         let em = 48.;
                         let join = face.connection(&chars, 0, from, this, next, em);
                         let Some(join) = join.filter(|_| to.joined) else {
@@ -741,7 +833,7 @@ mod tests {
                             assert_eq!([a.x, a.y, a.w], [b.x, b.y, b.w], "{ch} form {i}");
                         }
                     }
-                    Entry::Fresh | Entry::Middle => {}
+                    Entry::Fresh | Entry::Middle | Entry::Grid => {}
                 }
             }
         }

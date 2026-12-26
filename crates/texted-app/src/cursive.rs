@@ -7,15 +7,13 @@ use crate::{
     ink_path::Plan,
 };
 use std::sync::Arc;
-pub(crate) use suviy_hand::cursive::{advance, join, Join, Style};
-use suviy_hand::{cursive, Point, Stroke, Writing};
+use suviy_hand::{Point, Stroke, Style, Writing};
 
 /// How the settings hold the pen.
 pub(crate) fn style(settings: &crate::appearance::VectorTypography) -> Style {
     Style {
         nib: f32::from(settings.nib_tilt) / 100.,
         speed: f32::from(settings.writing_speed) / 100.,
-        among: false,
     }
 }
 
@@ -97,28 +95,6 @@ pub(crate) fn paint(writing: Writing) -> Option<Arc<CachedGlyph>> {
         })),
     }))
 }
-/// The letter's own ink and, separately, the marks written once the word is done.
-pub(crate) fn render(
-    ch: char,
-    entry: Option<Join>,
-    seed: u32,
-    em: f32,
-    style: Style,
-) -> Vec<Arc<CachedGlyph>> {
-    let layers = cursive::render(ch, entry, seed, em, style);
-    layers.into_iter().filter_map(paint).collect()
-}
-/// The stroke that leaves `ch` for the next letter.
-pub(crate) fn connection(
-    ch: char,
-    join: Join,
-    seed: u32,
-    em: f32,
-    style: Style,
-) -> Option<Arc<CachedGlyph>> {
-    paint(cursive::connection(ch, join, seed, em, style)?)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -131,6 +107,14 @@ pub(crate) mod tests {
     };
     const SMALL: &str = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяabcdefghijklmnopqrstuvwxyz";
 
+    fn advance(ch: char) -> Option<f32> {
+        suviy_hand::hands::cursive().advance(ch, Default::default())
+    }
+    fn render(ch: char, seed: u32, em: f32, style: Style) -> Vec<Arc<CachedGlyph>> {
+        let face = suviy_hand::hands::cursive();
+        crate::hands::render(face, ch, Default::default(), seed, em, style)
+    }
+
     #[test]
     fn every_letter_digit_and_common_sign_is_authored() {
         let upper = SMALL.to_uppercase();
@@ -141,7 +125,7 @@ pub(crate) mod tests {
         {
             assert!(advance(ch).is_some(), "missing {ch}");
             for seed in 0..12 {
-                let layers = render(ch, None, seed, 32., Style::default());
+                let layers = render(ch, seed, 32., Style::default());
                 assert!(!layers.is_empty(), "nothing written for {ch}");
                 for layer in &layers {
                     assert!(layer.coverage.iter().any(|&a| a > 128), "empty {ch}");
@@ -171,7 +155,7 @@ pub(crate) mod tests {
             assert!(advance(ch).is_some(), "missing {ch}");
             for seed in 0..2 {
                 for style in STYLES {
-                    let layers = render(ch, None, seed, 40., style);
+                    let layers = render(ch, seed, 40., style);
                     assert!(!layers.is_empty(), "nothing written for {ch}");
                     assert!(layers.iter().all(|l| l.coverage.iter().any(|&a| a > 100)));
                 }
@@ -239,26 +223,13 @@ pub(crate) mod tests {
         save_review(&dir, "grid", &draws);
     }
     const STYLES: [Style; 4] = [
-        Style {
-            nib: 0.,
-            speed: 0.,
-            among: false,
-        },
-        Style {
-            nib: 1.,
-            speed: 0.,
-            among: false,
-        },
+        Style { nib: 0., speed: 0. },
+        Style { nib: 1., speed: 0. },
         Style {
             nib: 0.,
             speed: 0.5,
-            among: false,
         },
-        Style {
-            nib: 1.,
-            speed: 1.,
-            among: true,
-        },
+        Style { nib: 1., speed: 1. },
     ];
     #[test]
     fn a_turned_nib_thickens_downstrokes_and_dots_keep_their_weight() {
@@ -269,8 +240,15 @@ pub(crate) mod tests {
                 nib,
                 ..Default::default()
             };
-            let join = connection('и', Join::Middle, 3, 96., style).unwrap();
-            (amount(&render('/', None, 3, 96., style)[0]), amount(&join))
+            let writer = crate::hands::Writer::new(
+                VectorFontFamily::Cursive,
+                Default::default(),
+                &['и', 'н'],
+                0,
+            );
+            let writer = writer.unwrap();
+            let join = crate::hands::connection(&writer, (3, style), (0, style), 96.).unwrap();
+            (amount(&render('/', 3, 96., style)[0]), amount(&join))
         };
         let (round, broad) = (ink(0.), ink(1.));
         assert!(
@@ -281,7 +259,6 @@ pub(crate) mod tests {
         let dot = |speed: f32| {
             let g = &render(
                 '.',
-                None,
                 3,
                 96.,
                 Style {

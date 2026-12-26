@@ -11,7 +11,10 @@ source = "Drawn for Suviy after Ukrainian school handwriting"
 x_height = 0.37 # of an em
 baseline = 0.76 # of an em, from the top of the line
 slant = 0.24
-hair = 0.084 # the stroke of the round nib
+hair = 0.08378378 # the stroke of the round nib
+
+[joins]
+heights = true # letters hand the pen over at heights they all share
 
 [accents] # where the accents of accents.txt sit
 at = 0.44 # of the letter's width
