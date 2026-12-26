@@ -165,7 +165,7 @@ final class WritingTests: XCTestCase {
         paper.typeKey(left, modifierFlags: .command)
         paper.typeText("О, ")
         wait { self.text == "О, Мамо, пишу ще вам" }
-        paper.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        paper.typeText("\n")
         wait { self.text == "О, \nМамо, пишу ще вам" }
         paper.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
         paper.typeText("!")
@@ -174,5 +174,24 @@ final class WritingTests: XCTestCase {
         paper.typeText("так")
         wait { self.text == "!О, так\nМамо, пишу ще вам" }
         keep("hardware-keyboard")
+    }
+
+    /// Return on a hardware keyboard does here what it does in the system's own text view.
+    func testWithTheReturnOfAHardwareKeyboard() {
+        let results = [false, true].map { system -> String in
+            app.launchEnvironment["SUVIY_WRITE"] = system ? "system" : nil
+            app.launchEnvironment["SUVIY_TEXT"] = "Так"
+            app.launch()
+            let field = system ? app.textViews["system"] : paper
+            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            field.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: Double(field.frame.width) - 60, dy: 20)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+            field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+            field.typeText("і")
+            Thread.sleep(forTimeInterval: 1)
+            return field.value as? String ?? ""
+        }
+        print("CORRECTED return ours: \(results[0].debugDescription) | system: \(results[1].debugDescription)")
+        XCTAssertEqual(results[0], results[1])
     }
 }
