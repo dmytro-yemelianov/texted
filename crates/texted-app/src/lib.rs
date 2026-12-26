@@ -1,4 +1,6 @@
 //! Window-independent editor controllers and services.
+// The iOS shell only reads so far, so much of the editor waits unused there.
+#![cfg_attr(target_os = "ios", allow(dead_code))]
 extern crate self as texted_app;
 pub mod appearance;
 pub mod bitmap_fonts;
@@ -45,6 +47,7 @@ pub(crate) mod dropdown;
 pub(crate) mod editor_initials;
 pub(crate) mod editor_typography;
 pub(crate) mod editor_view;
+pub mod embedded;
 pub(crate) mod events;
 pub(crate) mod file_flow;
 mod flourish;

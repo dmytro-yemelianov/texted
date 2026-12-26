@@ -503,15 +503,36 @@ pub(crate) struct Renderer {
     pub description: String,
 }
 impl Renderer {
-    /// Draws on a system surface of the given size in pixels.
+    /// Draws in a window of the given size in pixels.
+    #[cfg(target_os = "macos")]
     pub async fn new(
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         size: crate::surface::PhysicalSize,
     ) -> Result<Self, String> {
         let instance = instance();
-        let surface = instance
-            .create_surface(target)
-            .map_err(|e| format!("Could not create GPU surface: {e}"))?;
+        let surface = instance.create_surface(target);
+        Self::on(instance, surface, size).await
+    }
+    /// Draws on a layer the system's own shell keeps.
+    ///
+    /// # Safety
+    /// `layer` must be a `CAMetalLayer`; the renderer retains it.
+    pub async unsafe fn on_layer(
+        layer: *mut std::ffi::c_void,
+        size: crate::surface::PhysicalSize,
+    ) -> Result<Self, String> {
+        let instance = instance();
+        let target = wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer);
+        // Safety: the caller promises a live layer.
+        let surface = unsafe { instance.create_surface_unsafe(target) };
+        Self::on(instance, surface, size).await
+    }
+    async fn on(
+        instance: wgpu::Instance,
+        surface: Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>,
+        size: crate::surface::PhysicalSize,
+    ) -> Result<Self, String> {
+        let surface = surface.map_err(|e| format!("Could not create GPU surface: {e}"))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::LowPower,

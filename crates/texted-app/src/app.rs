@@ -58,6 +58,8 @@ pub(crate) struct App {
     next_tab_id: u64,
     tab_first: usize,
     commands: bool,
+    /// The system draws the controls and the text is only read; see `embedded.rs`.
+    reading: bool,
     pending_open: std::collections::VecDeque<Action>,
     closing: bool,
     quitting: bool,
@@ -228,6 +230,7 @@ impl App {
             next_tab_id: 2,
             tab_first: 0,
             commands: true,
+            reading: false,
             pending_open,
             closing: false,
             quitting: false,
@@ -665,6 +668,7 @@ impl App {
             self.display.pixelated,
             self.commands,
         )
+        .bare(self.reading)
         .with_inset(self.chrome_insets().1)
         .with_diary(self.diary_day().is_some())
     }
@@ -944,6 +948,76 @@ impl App {
             || self.diary_browser.open
             || self.dialogs.open()
             || self.session.page.open
+    }
+    /// Gives the whole window to the text and leaves the controls to the system.
+    pub fn read_only(&mut self) {
+        self.reading = true;
+        self.session.viewport.reading = true;
+    }
+    /// Moves the page up by `dy` pixels; false when it is already at that end.
+    pub fn read_on(&mut self, dy: f64) -> bool {
+        let latest = self.session.buffer.client.latest();
+        let moved = self
+            .session
+            .viewport
+            .read_on(dy, &latest.snapshot, &self.font);
+        if moved {
+            self.window.request_redraw();
+        }
+        moved
+    }
+    pub fn progress(&self) -> f32 {
+        let latest = self.session.buffer.client.latest();
+        self.session.viewport.progress(&latest.snapshot)
+    }
+    /// Changes the look while the same text stays at the top of the page.
+    pub fn restyle(&mut self, change: impl FnOnce(&mut Appearance)) {
+        let before = self.appearance.settings.clone();
+        change(&mut self.appearance.settings);
+        self.appearance.settings.vector_typography.normalize();
+        if let Ok(palette) = self.appearance.settings.palette() {
+            self.appearance.palette = palette;
+        }
+        self.session.viewport.hold();
+        self.appearance_changed(before);
+    }
+    #[cfg(test)]
+    pub fn at_rest(&self) -> bool {
+        self.session.settled() || self.dialogs.open()
+    }
+    #[cfg(test)]
+    pub fn page_shift(&self) -> f32 {
+        self.session.viewport.shift()
+    }
+    /// The top row's line and its characters.
+    #[cfg(test)]
+    pub fn top_row(&self) -> (usize, usize, usize) {
+        let frame = self.session.viewport.current.as_ref().unwrap();
+        let row = &frame.layout.visible_lines[0];
+        (row.line_index, row.start_col, row.end_col)
+    }
+    #[cfg(test)]
+    pub fn last_row_bottom(&self) -> f32 {
+        let frame = self.session.viewport.current.as_ref().unwrap();
+        let row = frame.layout.visible_lines.last().unwrap();
+        row.y_px + frame.config.line_height_px - self.session.viewport.shift()
+    }
+    pub fn settings(&self) -> &Appearance {
+        &self.appearance.settings
+    }
+    /// The window has another size; the same text stays at the top.
+    pub fn reflow(&mut self) {
+        self.session.viewport.hold();
+        self.resized();
+    }
+    /// An error that would otherwise wait in a drawn dialog, which is closed.
+    pub fn take_error(&mut self) -> Option<String> {
+        if self.failed {
+            return self.render_failure.take();
+        }
+        let error = self.dialogs.error()?;
+        self.dialogs.cancel();
+        Some(error)
     }
     /// When the system should call again even if nothing happens.
     pub fn next_call(&self) -> Instant {
@@ -2683,7 +2757,10 @@ impl App {
             return false;
         }
         if (!self.session.page.open
+            && !self.reading
             && self.session.viewport.blink.elapsed() >= Duration::from_millis(500))
+            // An editor's caret draws a newly opened text; a page without one asks itself.
+            || (self.reading && self.session.viewport.current.is_none())
             || self.session.search.state.pending
             || published.busy.is_some()
         {
@@ -2753,6 +2830,7 @@ impl App {
             display.pixelated,
             self.commands,
         )
+        .bare(self.reading)
         .with_inset(document_inset)
         .with_diary(self.diary_day().is_some());
         if !self.window.is_terminal()
@@ -2779,6 +2857,7 @@ impl App {
                 r[3] / scene_height as f32,
             ];
         }
+        self.session.viewport.reading = self.reading;
         self.session.viewport.text_inset = text_inset;
         self.session.viewport.typewriter = self.appearance.settings.typewriter;
         self.session.viewport.writing_columns = self.appearance.settings.writing_columns;
@@ -3010,6 +3089,7 @@ impl App {
                 text_height: frame.text_height,
                 line_digits: frame.line_digits,
                 caret_visible: self.session.viewport.caret
+                    && !self.reading
                     && !self.dialogs.open()
                     && !self.appearance.open
                     && !self.diary_browser.open
@@ -3130,7 +3210,9 @@ impl App {
                 self.appearance.palette.bg,
             );
         }
-        self.draws.translate(0.0, geometry.document_top() as f32);
+        let shift = self.session.viewport.shift();
+        self.draws
+            .translate(0.0, geometry.document_top() as f32 - shift);
         let labels: Vec<_> = self
             .tabs
             .iter()
@@ -3143,24 +3225,26 @@ impl App {
                 }
             })
             .collect();
-        let commands = self.panel_commands();
-        crate::chrome::paint(
-            &mut self.draws,
-            &mut self.ui_font,
-            geometry,
-            &self.appearance.palette,
-            &labels,
-            self.active,
-            self.tab_first,
-            &commands,
-            crate::chrome::Feedback {
-                hover: self.command_hover,
-                pressed: self
-                    .key_function
-                    .or(self.mouse_function)
-                    .or(self.command_flash.map(|(key, _)| key)),
-            },
-        );
+        if !self.reading {
+            let commands = self.panel_commands();
+            crate::chrome::paint(
+                &mut self.draws,
+                &mut self.ui_font,
+                geometry,
+                &self.appearance.palette,
+                &labels,
+                self.active,
+                self.tab_first,
+                &commands,
+                crate::chrome::Feedback {
+                    hover: self.command_hover,
+                    pressed: self
+                        .key_function
+                        .or(self.mouse_function)
+                        .or(self.command_flash.map(|(key, _)| key)),
+                },
+            );
+        }
         self.panel_help.paint(
             &mut self.draws,
             &mut self.ui_font,

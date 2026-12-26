@@ -350,6 +350,13 @@ impl Geometry {
         self.inset = inset;
         self
     }
+    /// The system shows tabs and commands itself, so the document takes the whole window.
+    pub fn bare(mut self, bare: bool) -> Self {
+        if bare {
+            (self.top, self.bottom) = (0, 0);
+        }
+        self
+    }
     pub fn with_diary(mut self, enabled: bool) -> Self {
         self.toolbar = if enabled {
             crate::diary_ui::bar_height(self.compact)
