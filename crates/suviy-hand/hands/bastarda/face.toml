@@ -17,12 +17,15 @@ space = 0.95 # between words
 nib = { angle = 32, width = 0.165 } # a broad edge: strokes across it are wide
 
 [variation]
-stray = 0.020 # how far every point wanders
-weight = 0.08 # how much heavier or lighter a letter may be
+stray = 0.028 # how far every point wanders
+weight = 0.14 # how much heavier or lighter a letter may be
 
 [hurry] # what writing at full speed adds
 slant = 0.18
 lower = 0.10
+
+[joins]
+sag = 0.38 # room for the line from the top of «о» down into the hook of «л»
 
 [marks] # strokes that float above this height are written once the word is done
 small = 1.2

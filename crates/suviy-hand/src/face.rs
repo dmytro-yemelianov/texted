@@ -7,7 +7,7 @@ use std::collections::HashMap;
 mod read;
 mod sweeps;
 pub use read::{Error, Source};
-use read::{Hurry, Marks, Nib, Pen, Sweeps, Variation};
+use read::{Hurry, Joins, Marks, Nib, Pen, Sweeps, Variation};
 
 /// A face, read and checked.
 #[derive(Debug)]
@@ -18,6 +18,7 @@ pub struct Face {
     variation: Variation,
     hurry: Hurry,
     marks: Marks,
+    joins: Joins,
     letters: HashMap<char, Letter>,
     /// Letters with a shape of their own after a certain other.
     after: HashMap<(char, char), Letter>,
@@ -143,7 +144,7 @@ impl Face {
                 p.exit != Exit::Lift
                     && l.entry != Entry::Fresh
                     // A line from the top of «о» down to the hook of «л» would make it an «а».
-                    && !(p.exit == Exit::High && l.entry == Entry::Low)
+                    && (self.joins.sag.is_some() || !(p.exit == Exit::High && l.entry == Entry::Low))
             }
             _ => false,
         };
@@ -172,8 +173,16 @@ impl Face {
     pub fn baseline(&self) -> f32 {
         self.pen.baseline
     }
-    /// Room on the left, in x-heights, so that a sweep never closes the gap between words.
-    fn bearing(&self, swirl: Swirl, letter: &Letter) -> f32 {
+    /// Room on the left, in x-heights: for a sweep, so that it never closes the gap between
+    /// words, and for a line that comes down from the top of a round letter.
+    fn bearing(&self, context: Context, letter: &Letter) -> f32 {
+        let swirl = context.swirl;
+        if context.joined && letter.entry == Entry::Low {
+            let before = context.before[0].and_then(|c| self.letters.get(&c));
+            if before.is_some_and(|l| l.exit == Exit::High) {
+                return self.joins.sag.unwrap_or(0.);
+            }
+        }
         let Some(level) = self.sweeps.level(swirl) else {
             return 0.;
         };
@@ -190,7 +199,7 @@ impl Face {
             return self.pen.space.map(|space| space * self.pen.x_height);
         }
         let letter = self.letter(ch, context)?;
-        Some((letter.width + self.bearing(context.swirl, letter)) * self.pen.x_height)
+        Some((letter.width + self.bearing(context, letter)) * self.pen.x_height)
     }
     /// Which form this writing takes: the one a rule asks for, or one by weight.
     fn choose(&self, ch: char, letter: &Letter, context: Context, seed: u32) -> usize {
@@ -253,19 +262,21 @@ impl Face {
         layers
     }
     /// The stroke from `chars[at]` towards whatever follows it. It exists only once
-    /// something does.
+    /// something does. `this` and `next` are the seed and the speed of the two writings: the
+    /// line has to land on the letter as it was written, not on its model.
     pub fn connection(
         &self,
         chars: &[char],
         at: usize,
         context: Context,
-        seed: u32,
+        this: (u32, f32),
+        next: (u32, f32),
         em: f32,
-        speed: f32,
     ) -> Option<Writing> {
-        let next = *chars.get(at + 1)?;
-        let hand = Hand::new(self, chars[at], context, seed, em, speed)?;
-        let path = hand.connection(next, self.context(chars, at + 1))?;
+        let ch = *chars.get(at + 1)?;
+        let hand = Hand::new(self, chars[at], context, this.0, em, this.1)?;
+        let next = Hand::new(self, ch, self.context(chars, at + 1), next.0, em, next.1);
+        let path = hand.connection(next.as_ref())?;
         hand.paint(vec![path], false, true)
     }
 }
@@ -310,14 +321,14 @@ impl<'a> Hand<'a> {
         })
     }
     fn width(&self) -> f32 {
-        self.letter.width + self.face.bearing(self.context.swirl, self.letter)
+        self.letter.width + self.face.bearing(self.context, self.letter)
     }
     fn exit(&self) -> Exit {
         self.letter.forms[self.form].exit
     }
     /// The form as this hand wrote it: every point strays a little.
     fn strokes(&self) -> Vec<Stroke> {
-        let bearing = self.face.bearing(self.context.swirl, self.letter);
+        let bearing = self.face.bearing(self.context, self.letter);
         let mut salt = 0;
         let mut stray = |v: f32| {
             salt += 1;
@@ -371,8 +382,34 @@ impl<'a> Hand<'a> {
         }
         strokes
     }
+    /// How this writing leans: a point's shift for its height, and how low the hand lies.
+    fn lean(&self) -> (f32, f32) {
+        let Face { pen, hurry, .. } = self.face;
+        (
+            pen.slant + self.speed * hurry.slant,
+            1. - self.speed * hurry.lower,
+        )
+    }
+    /// The point of the `next` letter's own ink nearest to `x, y` of its model, as this
+    /// hand's coordinates have it.
+    fn landing(&self, next: &Hand, x: f32, y: f32) -> [f32; 2] {
+        let body = next.body();
+        let [x, y] = if next.letter.entry == Entry::Low {
+            [body[0][0].x, body[0][0].y]
+        } else {
+            let far = |p: &[f32; 2]| (p[0] - x).hypot(p[1] - y);
+            body.iter()
+                .flat_map(|s| trace(s, 0))
+                .map(|p| [p[0], p[1]])
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .unwrap_or([x, y])
+        };
+        let ((slant, low), (own, own_low)) = (next.lean(), self.lean());
+        let height = y * low;
+        [self.width() + x + (slant - own) * height, height / own_low]
+    }
     /// From where the body stops into `next`, or into the hairline that ends a word.
-    fn connection(&self, next: char, context: Context) -> Option<Vec<[f32; 3]>> {
+    fn connection(&self, next: Option<&Hand>) -> Option<Vec<[f32; 3]>> {
         let exit = self.exit();
         if exit == Exit::Lift {
             return None;
@@ -389,13 +426,13 @@ impl<'a> Hand<'a> {
         let width = self.width();
         let high = exit == Exit::High;
         let hair = self.face.pen.hair;
-        match self.face.letter(next, context).map(|l| (l, l.entry)) {
-            Some((_, Entry::At(x, y))) => {
+        match next.map(|n| (n, n.letter.entry)) {
+            Some((n, Entry::At(x, y))) => {
                 // Over the top into the crown of an oval rather than into its side.
                 let to = if high && y == 0.5 {
-                    [width + 0.24, 0.97]
+                    self.landing(n, 0.24, 0.97)
                 } else {
-                    [width + x, y]
+                    self.landing(n, x, y)
                 };
                 if !high {
                     let lift = if y > 0.8 { 0.04 } else { -0.04 };
@@ -407,11 +444,16 @@ impl<'a> Hand<'a> {
                 }
                 path.push(node(to[0], to[1], hair));
             }
-            Some((l, Entry::Low)) if !high => {
-                path.push(node(width - 0.10, 0.10, hair));
-                path.push(node(width - 0.01, 0.02, 0.05));
-                let first = l.forms[0].strokes[0][3];
-                path.push(node(width + first.x, first.y, first.w));
+            Some((n, Entry::Low)) if !high || self.face.joins.sag.is_some() => {
+                let foot = width + n.face.bearing(n.context, n.letter);
+                if high {
+                    // Clear of the round letter, or the two would close into an «а».
+                    path.push(node(last.x + (foot - last.x) * 0.45, 0.55, hair));
+                }
+                path.push(node(foot - 0.10, 0.10, hair));
+                path.push(node(foot - 0.01, 0.02, 0.05));
+                let [x, y] = self.landing(n, 0., 0.);
+                path.push(node(x, y, n.body()[0][0].w));
             }
             _ if high => path.push(node(last.x + 0.16, last.y + 0.08, hair)),
             _ => path.push(last),
@@ -422,12 +464,12 @@ impl<'a> Hand<'a> {
         let Face {
             pen,
             variation,
-            hurry,
             sweeps,
             ..
         } = self.face;
         let unit = pen.x_height * self.em;
-        let slant = pen.slant + self.speed * hurry.slant;
+        // A hurried hand leans further and lies lower.
+        let (slant, low) = self.lean();
         let weight = 1. + noise(self.seed ^ 71) * variation.weight;
         // A hairline thinner than a pixel would fade away on small text.
         let thick = |w: f32| (w * weight * unit).max(1.05);
@@ -435,8 +477,6 @@ impl<'a> Hand<'a> {
         let inked = strokes
             .iter()
             .map(|s| {
-                // A hurried hand lies lower.
-                let low = 1. - self.speed * hurry.lower;
                 let leaning: Vec<[f32; 3]> = s
                     .iter()
                     .map(|&[x, y, w]| [x + slant * (y * low), y * low, w])
@@ -593,7 +633,8 @@ mod tests {
                 let mut hand = Hand::new(face(), a, face().context(&chars, 0), 7, 48., 0.).unwrap();
                 for form in 0..hand.letter.forms.len() {
                     hand.form = form;
-                    let Some(path) = hand.connection(b, face().context(&chars, 1)) else {
+                    let next = Hand::new(face(), b, face().context(&chars, 1), 8, 48., 0.);
+                    let Some(path) = hand.connection(next.as_ref()) else {
                         continue;
                     };
                     let start = path[0];
@@ -605,6 +646,49 @@ mod tests {
                         .fold(f32::MAX, f32::min);
                     assert!(near < 0.02, "{a}{b} form {form} starts {near} away");
                     assert!(path.iter().all(|p| p.iter().all(|v| v.is_finite())));
+                }
+            }
+        }
+    }
+    /// Ink of a layer from the corner of its letter's cell.
+    fn ink(writing: &Writing) -> impl Iterator<Item = ([f32; 2], f32)> + '_ {
+        let [x, y] = writing.origin;
+        writing
+            .strokes
+            .iter()
+            .flatten()
+            .map(move |&(p, w)| ([p[0] - x, p[1] - y], w * writing.radius))
+    }
+    #[test]
+    fn joins_reach_the_next_letter_as_it_was_written() {
+        for (face, always) in [(face(), false), (crate::hands::bastarda(), true)] {
+            for set in [SMALL, LATIN] {
+                for (a, b) in set.chars().flat_map(|a| set.chars().map(move |b| (a, b))) {
+                    let chars = [a, b];
+                    let [from, to] = [0, 1].map(|at| face.context(&chars, at));
+                    for (i, speeds) in [(1, (0., 0.)), (2, (0., 1.)), (3, (1., 0.))] {
+                        let (this, next) = ((i * 97, speeds.0), (i * 89 + 5, speeds.1));
+                        let em = 48.;
+                        let join = face.connection(&chars, 0, from, this, next, em);
+                        let Some(join) = join.filter(|_| to.joined) else {
+                            assert!(!always, "{} «{a}{b}» never joins", face.name);
+                            continue;
+                        };
+                        let &(end, w) = join.strokes[0].last().unwrap();
+                        let end = [
+                            end[0] - join.origin[0] - join.advance,
+                            end[1] - join.origin[1],
+                        ];
+                        let gap = face
+                            .render(b, to, next.0, em, next.1)
+                            .iter()
+                            .flat_map(|l| ink(l).collect::<Vec<_>>())
+                            .map(|(p, r)| {
+                                (p[0] - end[0]).hypot(p[1] - end[1]) - r - w * join.radius
+                            })
+                            .fold(f32::MAX, f32::min);
+                        assert!(gap < 0.5, "{} «{a}{b}» {i}: {gap} px short", face.name);
+                    }
                 }
             }
         }
@@ -653,11 +737,8 @@ mod tests {
             let chars: Vec<char> = word.chars().collect();
             assert_eq!(face().context(&chars, 1).joined, joined, "{word}");
             let hand = Hand::new(face(), chars[0], face().context(&chars, 0), 5, 48., 0.).unwrap();
-            let end = *hand
-                .connection(chars[1], face().context(&chars, 1))
-                .unwrap()
-                .last()
-                .unwrap();
+            let next = Hand::new(face(), chars[1], face().context(&chars, 1), 6, 48., 0.);
+            let end = *hand.connection(next.as_ref()).unwrap().last().unwrap();
             assert!(joined || end[1] > 0.7, "{word} runs down to {}", end[1]);
         }
     }
@@ -696,7 +777,7 @@ mod tests {
                 let count = |s: &[Stroke]| s.iter().map(Vec::len).sum::<usize>();
                 grown += usize::from(count(&strokes) != count(&plain.strokes()));
                 for [x, y, _] in strokes.iter().flat_map(|s| trace(s, 0)) {
-                    let x = x - face().bearing(swirl, hand.letter);
+                    let x = x - face().bearing(hand.context, hand.letter);
                     // Between the tails of the line above and the capitals of the one below.
                     assert!((-3.0..3.8).contains(&y), "{ch} {seed} {swirl:?} y {y}");
                     assert!((-4.5..4.5).contains(&x), "{ch} {seed} {swirl:?} x {x}");

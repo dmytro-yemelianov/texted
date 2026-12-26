@@ -53,6 +53,8 @@ struct Passport {
     #[serde(default)]
     hurry: Hurry,
     marks: Marks,
+    #[serde(default)]
+    joins: Joins,
 }
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +89,13 @@ pub(super) struct Variation {
 pub(super) struct Hurry {
     pub slant: f32,
     pub lower: f32,
+}
+#[derive(Deserialize, Debug, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct Joins {
+    /// Room for the line from the top of a round letter down into a hook. Without it the pen
+    /// lifts there.
+    pub sag: Option<f32>,
 }
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +223,7 @@ impl Face {
             variation: passport.variation,
             hurry: passport.hurry,
             marks: passport.marks,
+            joins: passport.joins,
             letters: HashMap::new(),
             after: HashMap::new(),
             choices: Vec::new(),
@@ -474,6 +484,9 @@ fn check_passport(p: &Passport) -> Result<(), String> {
     within(p.variation.weight, 0. ..=0.5, "weight")?;
     within(p.hurry.slant, -1. ..=1., "hurry.slant")?;
     within(p.hurry.lower, 0. ..=0.6, "hurry.lower")?;
+    if let Some(sag) = p.joins.sag {
+        within(sag, 0. ..=1., "joins.sag")?;
+    }
     within(p.marks.small, 0. ..=FARTHEST, "marks.small")?;
     within(p.marks.capital, 0. ..=FARTHEST, "marks.capital")
 }
@@ -554,7 +567,9 @@ mod tests {
             ] {
                 let context = face.context(&chars, 0).flourished(&chars, 0, flourishes);
                 assert_eq!(face.render('о', context, 1, 40., speed).len(), 1);
-                assert!(face.connection(&chars, 0, context, 1, 40., speed).is_some());
+                assert!(face
+                    .connection(&chars, 0, context, (1, speed), (2, speed), 40.)
+                    .is_some());
             }
         }
     }
