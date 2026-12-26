@@ -33,6 +33,11 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Lint
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: The editor still builds for iOS
+        if: matrix.runner == 'macos-15'
+        run: |
+          rustup target add --toolchain 1.88.0 aarch64-apple-ios
+          cargo check --locked -p texted-app --lib --target aarch64-apple-ios
       - name: Rust regression tests
         run: cargo test --locked --workspace
       - name: Font asset and packaging regression tests

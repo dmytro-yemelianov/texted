@@ -45,7 +45,7 @@ pub(crate) struct Context {
 pub(crate) fn command(
     index: usize,
     context: &Context,
-    modifiers: winit::keyboard::ModifiersState,
+    modifiers: crate::keys::ModifiersState,
 ) -> Option<texted_app::input::Intent> {
     use texted_app::input::Intent as I;
     if context.dialog {
@@ -105,7 +105,7 @@ impl Commands {
             text,
         })
     }
-    pub fn new(context: &Context, modifiers: winit::keyboard::ModifiersState) -> Self {
+    pub fn new(context: &Context, modifiers: crate::keys::ModifiersState) -> Self {
         use texted_app::{
             commands::EditorCommand as E,
             input::{FileIntent as F, Intent as I},
@@ -569,8 +569,8 @@ mod tests {
     }
     #[test]
     fn search_offers_case_and_whole_word_switches_that_show_their_state() {
+        use crate::keys::ModifiersState as M;
         use texted_app::input::Intent as I;
-        use winit::keyboard::ModifiersState as M;
         let mut c = context();
         c.search.open = true;
         assert!(matches!(
@@ -607,8 +607,8 @@ mod tests {
     }
     #[test]
     fn command_labels_follow_search_appearance_and_modifier_layers() {
+        use crate::keys::ModifiersState as M;
         use texted_app::input::Intent as I;
-        use winit::keyboard::ModifiersState as M;
         let mut c = context();
         let editor = Commands::new(&c, M::empty());
         assert!(editor.items.contains(&(2, "Пошук".into())));
@@ -662,7 +662,7 @@ mod tests {
     }
     #[test]
     fn ctrl_data_uses_existing_slots_and_keeps_scale_and_counts_visible_when_narrow() {
-        use winit::keyboard::ModifiersState as M;
+        use crate::keys::ModifiersState as M;
         let mut c = context();
         c.has_query = false;
         let commands = Commands::new(&c, M::CONTROL);
@@ -698,7 +698,7 @@ mod tests {
     #[test]
     fn hover_and_pressed_feedback_color_only_the_invoked_button() {
         let c = context();
-        let commands = Commands::new(&c, winit::keyboard::ModifiersState::empty());
+        let commands = Commands::new(&c, crate::keys::ModifiersState::empty());
         let g = Geometry::new(980, 700, false, true);
         let palette = texted_app::appearance::Appearance::default()
             .palette()

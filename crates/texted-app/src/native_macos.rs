@@ -1,10 +1,8 @@
 //! Adds the two document lifecycle callbacks absent from winit 0.29's application delegate.
 //! Existing delegate methods are never replaced; all editor work is queued into the Rust event loop.
-use crate::{documents::Action, AppEvent};
-use winit::event_loop::EventLoopProxy;
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::*;
+    use crate::{documents::Action, AppEvent};
     use objc2::{
         class, msg_send,
         runtime::{AnyClass, AnyObject, Bool, Sel},
@@ -15,6 +13,7 @@ mod mac {
         ffi::{c_char, c_void, CStr},
         path::PathBuf,
     };
+    use winit::event_loop::EventLoopProxy;
     thread_local! {
         static PROXY: OnceCell<EventLoopProxy<AppEvent>> = const { OnceCell::new() };
         // AppKit waits for one reply per NSTerminateLater; the close sequence decides it.
@@ -153,14 +152,4 @@ mod mac {
 #[cfg(target_os = "macos")]
 pub use mac::{accept_terminate, cancel_terminate, install, terminate_pending};
 #[cfg(not(target_os = "macos"))]
-pub fn install(_proxy: EventLoopProxy<AppEvent>) -> Result<(), String> {
-    Ok(())
-}
-#[cfg(not(target_os = "macos"))]
 pub fn cancel_terminate() {}
-#[cfg(not(target_os = "macos"))]
-pub fn accept_terminate() {}
-#[cfg(not(target_os = "macos"))]
-pub fn terminate_pending() -> bool {
-    false
-}

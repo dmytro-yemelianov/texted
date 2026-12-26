@@ -1,5 +1,5 @@
 //! Presentation adapters; the application controller never owns a second terminal UI.
-use crate::{gpu, graphics::DrawList};
+use crate::{cursor_ui::Shape, gpu, graphics::DrawList};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -8,21 +8,38 @@ use texted_app::{
     cell_grid::{AnsiWriter, CellGrid},
     framebuffer::ScreenMapping,
 };
-use winit::{
-    dpi::PhysicalSize,
-    window::{CursorIcon, Window},
-};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
+}
+impl PhysicalSize {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+}
+/// The system window the editor draws in, whichever system it is.
+pub(crate) trait SystemWindow: Send + Sync {
+    fn inner_size(&self) -> PhysicalSize;
+    fn request_redraw(&self);
+    fn set_title(&self, title: &str);
+    fn set_visible(&self, value: bool);
+    fn set_minimized(&self, value: bool);
+    fn focus_window(&self);
+    fn set_cursor_visible(&self, value: bool);
+    fn set_cursor_shape(&self, value: Shape);
+}
 pub(crate) enum Host {
-    Native(Arc<Window>),
+    Native(Arc<dyn SystemWindow>),
     Cells {
-        size: Mutex<PhysicalSize<u32>>,
+        size: Mutex<PhysicalSize>,
         graphics: bool,
         redraw: Arc<AtomicBool>,
         title: Mutex<String>,
     },
 }
 impl Host {
-    pub fn native(window: Arc<Window>) -> Arc<Self> {
+    pub fn native(window: Arc<dyn SystemWindow>) -> Arc<Self> {
         Arc::new(Self::Native(window))
     }
     pub fn cells(columns: u16, rows: u16, redraw: Arc<AtomicBool>) -> Arc<Self> {
@@ -68,13 +85,7 @@ impl Host {
         }
         Ok(())
     }
-    pub fn native_window(&self) -> Option<&Window> {
-        match self {
-            Self::Native(w) => Some(w),
-            _ => None,
-        }
-    }
-    pub fn inner_size(&self) -> PhysicalSize<u32> {
+    pub fn inner_size(&self) -> PhysicalSize {
         match self {
             Self::Native(w) => w.inner_size(),
             Self::Cells { size, .. } => *size.lock().unwrap(),
@@ -136,9 +147,9 @@ impl Host {
             w.set_cursor_visible(value);
         }
     }
-    pub fn set_cursor_icon(&self, value: CursorIcon) {
+    pub fn set_cursor_shape(&self, value: Shape) {
         if let Self::Native(w) = self {
-            w.set_cursor_icon(value);
+            w.set_cursor_shape(value);
         }
     }
 }

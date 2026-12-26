@@ -1,4 +1,5 @@
 //! Appearance panel interaction and drawing, sharing native and compact framebuffer geometry.
+use crate::keys::{Key, NamedKey};
 use crate::{
     appearance_edit::{AppearanceEdit, Reset, Value},
     dropdown::{Dropdown, Popup},
@@ -11,7 +12,6 @@ use texted_app::{
     input::KeyInput,
     visuals::{Effect, LaceColour, LaceStyle, Look, Machine, Preset},
 };
-use winit::keyboard::{Key, NamedKey};
 #[path = "archive_ui.rs"]
 mod archive_ui;
 #[path = "design_ui.rs"]
@@ -1054,12 +1054,10 @@ impl AppearanceUi {
             NamedKey::ArrowUp
         });
         let input = KeyInput {
-            physical: winit::keyboard::PhysicalKey::Unidentified(
-                winit::keyboard::NativeKeyCode::Unidentified,
-            ),
+            physical: crate::keys::PhysicalKey::Unidentified,
             logical: &key,
             text: None,
-            modifiers: winit::keyboard::ModifiersState::empty(),
+            modifiers: crate::keys::ModifiersState::empty(),
         };
         self.key(&input, width, height, compact);
     }
@@ -4004,8 +4002,8 @@ fn label(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::{KeyCode, ModifiersState, PhysicalKey};
     use texted_app::{appearance::Theme, visuals::Visuals};
-    use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
     #[test]
     fn cursive_font_picker_roundtrips_the_prototype() {
         let mut ui = AppearanceUi::new(Appearance::default());
@@ -4738,15 +4736,13 @@ mod tests {
     fn key_input(key: NamedKey, shift: bool) -> KeyInput<'static> {
         let logical: &'static Key = Box::leak(Box::new(Key::Named(key)));
         KeyInput {
-            physical: winit::keyboard::PhysicalKey::Unidentified(
-                winit::keyboard::NativeKeyCode::Unidentified,
-            ),
+            physical: crate::keys::PhysicalKey::Unidentified,
             logical,
             text: None,
             modifiers: if shift {
-                winit::keyboard::ModifiersState::SHIFT
+                crate::keys::ModifiersState::SHIFT
             } else {
-                winit::keyboard::ModifiersState::empty()
+                crate::keys::ModifiersState::empty()
             },
         }
     }
@@ -5121,10 +5117,10 @@ mod tests {
         ui.key(&key_input(NamedKey::PageUp, false), 980, 700, false);
         assert_eq!((ui.tab(), ui.focus), (DESIGN_TAB, DESIGN_EDIT));
         let mut ctrl = key_input(NamedKey::Tab, false);
-        ctrl.modifiers = winit::keyboard::ModifiersState::CONTROL;
+        ctrl.modifiers = crate::keys::ModifiersState::CONTROL;
         ui.key(&ctrl, 980, 700, false);
         assert_eq!((ui.tab(), ui.focus), (2, 1));
-        ctrl.modifiers |= winit::keyboard::ModifiersState::SHIFT;
+        ctrl.modifiers |= crate::keys::ModifiersState::SHIFT;
         ui.key(&ctrl, 980, 700, false);
         assert_eq!(ui.tab(), DESIGN_TAB);
     }

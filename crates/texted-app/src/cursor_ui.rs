@@ -10,18 +10,6 @@ pub(crate) enum Shape {
     Grab,
     Grabbing,
 }
-impl Shape {
-    pub fn system(self) -> winit::window::CursorIcon {
-        use winit::window::CursorIcon;
-        match self {
-            Self::Arrow => CursorIcon::Default,
-            Self::Text => CursorIcon::Text,
-            Self::Pointer => CursorIcon::Pointer,
-            Self::Grab => CursorIcon::Grab,
-            Self::Grabbing => CursorIcon::Grabbing,
-        }
-    }
-}
 const ARROW: &[&str] = &[
     "#",
     "##",

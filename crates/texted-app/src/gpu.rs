@@ -5,7 +5,6 @@ use std::{
     ops::Range,
     sync::{Arc, Mutex},
 };
-use winit::window::Window;
 
 const ATLAS_SIZE: u32 = 1024;
 const MAX_ATLAS_PAGES: usize = 8; // Normally at most 8 MiB of GPU glyph coverage.
@@ -504,10 +503,14 @@ pub(crate) struct Renderer {
     pub description: String,
 }
 impl Renderer {
-    pub async fn new(window: Arc<Window>) -> Result<Self, String> {
+    /// Draws on a system surface of the given size in pixels.
+    pub async fn new(
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        size: crate::surface::PhysicalSize,
+    ) -> Result<Self, String> {
         let instance = instance();
         let surface = instance
-            .create_surface(window.clone())
+            .create_surface(target)
             .map_err(|e| format!("Could not create GPU surface: {e}"))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -533,7 +536,6 @@ impl Renderer {
                 *failure = Some(error.to_string());
             }
         }));
-        let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("No compatible GPU surface configuration")?;
