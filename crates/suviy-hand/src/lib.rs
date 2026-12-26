@@ -9,6 +9,8 @@
 //! separate connection, so typing never changes ink that is already on the page.
 pub mod chancery;
 pub mod cursive;
+mod face;
+pub use face::{curve, Context, Error, Face, Flourishes, Source};
 
 pub type Point = [f32; 2];
 /// Points of a pen's path, each with its pressure as a share of the pen's radius.

@@ -6,7 +6,7 @@ mod letters;
 use letters::{letter, signs, Entry, Exit, Letter, Mood, Node};
 
 /// Everything is authored in x-heights; these place it in the em.
-const X_HEIGHT: f32 = 0.37;
+pub const X_HEIGHT: f32 = 0.37;
 const BASELINE: f32 = 0.76;
 const LINE: f32 = 1.12;
 const SLANT: f32 = 0.24;

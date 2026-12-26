@@ -1,0 +1,27 @@
+# Lengths are in x-heights unless a line says otherwise. docs/handwriting-format.md explains
+# every key.
+format = 1
+id = "chancery"
+name = "Канцелярський"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+source = "Drawn for Suviy after Lucas Materot's copybook, Avignon, 1608"
+
+[pen]
+x_height = 0.28 # of an em
+baseline = 0.76 # of an em, from the top of the line
+slant = 0.36
+hair = 0.030 # the width of a stroke whose point names none
+spacing = 0.05 # added to every letter
+
+[variation]
+stray = 0.014 # how far every point wanders
+weight = 0.06 # how much heavier or lighter a letter may be
+
+[hurry] # what writing at full speed adds
+slant = 0.22
+lower = 0.12
+
+[marks] # strokes that float above this height are written once the word is done
+small = 1.25
+capital = 2.8

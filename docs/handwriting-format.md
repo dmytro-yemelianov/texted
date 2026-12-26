@@ -1,0 +1,65 @@
+# Handwriting faces as data
+
+A face is a folder of text. It holds no code, so the engine (`suviy-hand`) can open one from a
+stranger. The built-in example is [`hands/chancery`](../crates/suviy-hand/hands/chancery).
+
+The format is at version 1 and still **unstable**: it may change until more faces use it.
+Suviy does not load faces from disk yet.
+
+    face.toml       who the face is and how the pen is held
+    rules.toml      which form a letter takes, and how capitals sweep out
+    letters/*.txt   the letters
+
+Lengths are in x-heights: the baseline is 0, small letters reach 1, `y` grows upwards.
+Letters stand upright; the slant is added later.
+
+## Letters
+
+    letter д  width 0.88  entry 0.03,0.5  exit base
+      form down  weight 60
+        0.52,0.9,0.05 0.3,1,0.05 0.08,0.72,0.055 …
+      form up  weight 40  exit lift
+        0.44,0.8 0.3,1,0.05 …
+
+- A point is `x,y` or `x,y,width`. Without a width it is a hairline. The pen runs smoothly
+  through the points in order.
+- `!` after a point is a sharp turn. `;` between points lifts the pen.
+- `entry` is where a join arrives: a point, or `low` for letters that begin with a hook on
+  the baseline («л», «м», «я»). Their first three points are that hook, which a join
+  replaces. Without `entry` nothing joins from the left.
+- `exit` is `base`, `high` (from the top, as «о») or `lift` (the default). A form may have
+  its own.
+- `letter т after с` is a shape for «т» straight after «с».
+- A line that begins with `#` is a comment.
+
+A form's **name** is its identity. Each written letter picks a form by its own seed and the
+names, so adding a form takes only its own share of the letters already written and leaves the
+rest as they were. Renaming a form reshuffles that letter. `weight` is a form's share against
+the others, 1 by default.
+
+## Rules
+
+    [class]
+    tails = "рфдзу"
+
+    [[choose]]
+    letters = "зру"
+    near = "@tails"
+    form = "short"
+
+The first rule that fits decides; without one, the weights do. `near` looks at the two
+characters on the left. There is no way to look right: ink on the page must not change when
+the next letter is typed.
+
+`[sweeps.modest]`, `[sweeps.rich]` and `[sweeps.grand]` shape the flourishes of a capital that
+begins a word. The engine finds the free ends of its strokes; the numbers say how far the pen
+runs (`lead`, `rise`), how wide it turns (`radius`) and how often (`turns`). `room` is the space
+kept on the left. A level left out grows nothing.
+
+## Mistakes
+
+Reading stops at the first mistake and names the file and, where there is one, the line:
+
+    letters/ukrainian.txt:42: «0.5» is not x,y or x,y,width
+
+Unknown keys, missing forms, points far outside the letter and oversized files are refused.

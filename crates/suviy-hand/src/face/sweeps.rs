@@ -1,8 +1,8 @@
-//! Spirals that grow from a capital's own strokes, as on Materot's plates.
+//! Sweeps that grow from a capital's own strokes, as on Materot's plates.
 //!
 //! A free end that turns left over the top or along the baseline runs on into a spiral, so
 //! one rule serves every capital.
-use super::{node, noise, trace, Exit, Letter, Stroke, Swirl, HAIR};
+use super::{node, noise, read::Level, trace, Exit, Letter, Stroke};
 use std::f32::consts::{PI, TAU};
 
 /// A stroke's end that can run on: `cut` nodes give way to the spiral.
@@ -70,7 +70,7 @@ fn ends(letter: &Letter, strokes: &[Stroke]) -> Vec<End> {
 
 /// Whether spirals lie on the letter's left, over the top and along the baseline.
 pub(super) fn reach_left(letter: &Letter) -> [bool; 2] {
-    let ends = ends(letter, &letter.forms[0].1);
+    let ends = ends(letter, &letter.forms[0].strokes);
     [true, false].map(|top| ends.iter().any(|e| e.left && e.top == top))
 }
 /// What the pen does at the far end of a sweep.
@@ -83,43 +83,35 @@ enum Figure {
     Loop,
 }
 /// Lets the free ends of a capital sweep out into open spirals.
-pub(super) fn grow(letter: &Letter, strokes: &mut [Stroke], size: Swirl, seed: u32) {
+pub(super) fn grow(
+    letter: &Letter,
+    strokes: &mut [Stroke],
+    level: &Level,
+    opens: bool,
+    hair: f32,
+    seed: u32,
+) {
     let ends = ends(letter, strokes);
     let both = ends.iter().any(|e| e.top) && ends.iter().any(|e| !e.top);
-    let rich = size != Swirl::Modest;
-    let grand = matches!(size, Swirl::Grand | Swirl::GrandOpening);
     let mut looped = false;
     for (i, end) in ends.iter().enumerate() {
         let salt = seed ^ (i as u32 + 1).wrapping_mul(0x51ed);
-        // A sweep below the line has room only where nothing stands before it.
-        let large = if end.top {
-            rich
-        } else {
-            matches!(size, Swirl::Opening | Swirl::GrandOpening)
+        // A sweep that hangs passes under the word before and unrolls below it.
+        let hangs = level.hangs && !end.top && !opens;
+        let opening = level.opening.as_ref().filter(|_| opens);
+        let shape = match (end.top, end.left) {
+            (_, false) => &level.right,
+            (true, true) => &level.top,
+            _ if both => opening.map_or(&level.paired, |o| &o.paired),
+            _ => opening.map_or(&level.below, |o| &o.below),
         };
-        // A grand sweep inside a line passes under the word before and unrolls below it.
-        let hangs = size == Swirl::Grand && !end.top;
-        let [radius, lead, rise, turns] = match (end.top, end.left, large) {
-            (_, false, _) if grand => [0.62, 0.1, 0.1, 1.25],
-            (true, ..) if grand => [1.08, 2.2, 0.78, 1.3],
-            _ if hangs => [0.80, 1.7, 0.55, 1.15],
-            _ if grand && both => [0.85, 1.4, 0.35, 1.15],
-            _ if grand => [1.25, 1.9, 0.45, 1.3],
-            (_, false, false) => [0.34, 0., 0., 0.95],
-            (_, false, true) => [0.46, 0.05, 0.05, 1.1],
-            (true, _, false) => [0.62, 0.42, 0.10, 1.05],
-            (true, _, true) => [0.95, 1.15, 0.34, 1.2],
-            (false, _, false) if both => [0.46, 0.25, 0.05, 0.95],
-            (false, _, true) if both => [0.60, 0.75, 0.16, 1.05],
-            (false, _, false) => [0.60, 0.45, 0.08, 1.05],
-            (false, _, true) => [0.98, 1.25, 0.24, 1.25],
-        };
+        let (radius, lead, rise, turns) = (shape.radius, shape.lead, shape.rise, shape.turns);
         // Every sweep is a new gesture: its own figure, length, roundness and pressure.
         let vary = |k: u32| noise(salt ^ k.wrapping_mul(0x9e37));
         let figure = match vary(1) {
             _ if !end.left => Figure::Spiral,
             v if v < -0.35 => Figure::Hook,
-            v if v > 0.55 && size != Swirl::Modest && !looped => Figure::Loop,
+            v if v > 0.55 && level.loops && !looped => Figure::Loop,
             _ => Figure::Spiral,
         };
         looped |= figure == Figure::Loop;
@@ -166,11 +158,11 @@ pub(super) fn grow(letter: &Letter, strokes: &mut [Stroke], size: Swirl, seed: u
                 stroke.push(node(
                     middle[0] + way * (q * 1.7 * sin + q * 0.9 * step as f32 / 8.),
                     middle[1] - fold * q * (1. - cos),
-                    HAIR + 0.02 * sin.max(0.),
+                    hair + 0.02 * sin.max(0.),
                 ));
             }
         }
-        stroke.push(node(crest[0], crest[1], HAIR));
+        stroke.push(node(crest[0], crest[1], hair));
         let steps = (turns * 9.).ceil() as usize;
         for step in 1..=steps {
             let share = step as f32 / steps as f32;
@@ -191,29 +183,28 @@ pub(super) fn grow(letter: &Letter, strokes: &mut [Stroke], size: Swirl, seed: u
             stroke.push(node(
                 crest[0] + way * r * oval * sin + tilt * drop,
                 crest[1] - drop,
-                HAIR + press * sin.max(0.).powf(1.6),
+                hair + press * sin.max(0.).powf(1.6),
             ));
         }
         // It ends in a drop, or the pen simply leaves the paper.
         stroke.last_mut().unwrap().w = match figure {
             Figure::Hook => 0.09 + vary(15) * 0.04,
             _ if vary(15) > 0.2 => 0.075,
-            _ => HAIR,
+            _ => hair,
         };
         if end.start {
             stroke.reverse();
         }
     }
-    if rich && letter.exit == Exit::Lift {
+    if let Some(far) = level.bar.filter(|_| letter.exit == Exit::Lift) {
         // The bar of «Г» and «Т» waves on over the next letters.
         for stroke in strokes.iter_mut() {
             let last = stroke.last_mut().unwrap();
             let bar = (2.6..2.7).contains(&last.y) && last.x > 1.3;
             if bar {
-                last.w = HAIR;
+                last.w = hair;
                 let (x, y) = (last.x, last.y);
-                let far = if grand { 1.9 } else { 1. };
-                stroke.push(node(x + 0.5 * far, y + 0.14 * far, HAIR));
+                stroke.push(node(x + 0.5 * far, y + 0.14 * far, hair));
                 stroke.push(node(x + far, y - 0.02, 0.09));
             }
         }
