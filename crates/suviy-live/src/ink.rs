@@ -206,14 +206,11 @@ impl Route {
     fn step(&mut self, letter: char, to: [f32; 2]) {
         self.out.push(letter);
         let unit = 10f32.powi(self.digits as i32);
-        for i in 0..2 {
-            let step = ((to[i] - self.at[i]) * unit).round() / unit;
-            self.at[i] += step;
-            if i > 0 {
-                self.out.push(' ');
-            }
-            number(&mut self.out, step, self.digits);
-        }
+        let [x, y] = [0, 1].map(|i| ((to[i] - self.at[i]) * unit).round() / unit);
+        self.at = [self.at[0] + x, self.at[1] + y];
+        number(&mut self.out, x, self.digits);
+        self.out.push(' ');
+        number(&mut self.out, y, self.digits);
     }
     fn dot(&mut self, [x, y]: [f32; 2], r: f32) {
         self.step('m', [x - r, y]);
