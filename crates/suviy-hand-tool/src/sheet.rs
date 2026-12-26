@@ -2,7 +2,9 @@
 //! forms are numbered, so a remark can name one: «12, form 3».
 use suviy_hand::{
     check::{LATIN, UKRAINIAN},
-    hands, Face, Style, Writing,
+    hands,
+    proof::Suspect,
+    Face, Style, Writing,
 };
 use tiny_skia::{Color, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
@@ -43,11 +45,23 @@ impl Page {
     /// Writes text with its joins and returns its width.
     fn write(&mut self, face: &Face, text: &str, [x, y]: [f32; 2], em: f32, color: [u8; 3]) -> f32 {
         let chars: Vec<char> = text.chars().collect();
-        let style = Style::default();
         let seed = |at: usize| (y as u32 * 31 + x as u32 + at as u32).wrapping_mul(0x9e37_79b9);
+        self.write_as(face, &chars, seed, [x, y], em, color)
+    }
+    /// Writes characters with the given seeds.
+    fn write_as(
+        &mut self,
+        face: &Face,
+        chars: &[char],
+        seed: impl Fn(usize) -> u32,
+        [x, y]: [f32; 2],
+        em: f32,
+        color: [u8; 3],
+    ) -> f32 {
+        let style = Style::default();
         let mut pen = 0.;
         for (at, &ch) in chars.iter().enumerate() {
-            let context = face.context(&chars, at);
+            let context = face.context(chars, at);
             self.put(
                 face.render(ch, context, seed(at), em, style),
                 x + pen,
@@ -55,7 +69,7 @@ impl Page {
                 color,
             );
             let (this, next) = ((seed(at), style), (seed(at + 1), style));
-            let join = face.connection(&chars, at, context, this, next, em);
+            let join = face.connection(chars, at, context, this, next, em);
             self.put(join, x + pen, y, color);
             // A character the face lacks leaves a gap.
             pen += face.advance(ch, context).unwrap_or(0.3) * em;
@@ -139,9 +153,37 @@ fn lay_out(face: &Face) -> Page {
     }
     page
 }
+/// The numbered suspects of a proof, each in a few of its pairs.
+pub fn draw_suspects(face: &Face, suspects: &[Suspect]) -> Result<Vec<u8>, String> {
+    const SHOWN: usize = 48;
+    const PAIRS: usize = 4;
+    const PAIR: f32 = 96.;
+    let mut page = Page {
+        at: [MARGIN, MARGIN],
+        ..Page::default()
+    };
+    let block = 34. + PAIR * PAIRS as f32;
+    for (number, suspect) in suspects.iter().take(SHOWN).enumerate() {
+        page.fit(block);
+        let [x, y] = page.at;
+        page.label(number + 1, x, y);
+        // Spread over the pairs: neighbours in the alphabet look alike.
+        let shown = suspect.pairs.len().min(PAIRS);
+        for i in 0..shown {
+            let pair = &suspect.pairs[i * suspect.pairs.len() / shown];
+            let at = [x + 34. + PAIR * i as f32, y];
+            page.write_as(face, &pair.letters, |at| pair.seeds[at % 2], at, EM, INK);
+        }
+        page.at[0] += block + 14.;
+    }
+    page.next_row();
+    paint(page)
+}
 /// The sheet as a PNG.
 pub fn draw(face: &Face) -> Result<Vec<u8>, String> {
-    let page = lay_out(face);
+    paint(lay_out(face))
+}
+fn paint(page: Page) -> Result<Vec<u8>, String> {
     let height = page.at[1] + MARGIN;
     if height > TALLEST {
         return Err("the face has too many forms for one sheet".into());

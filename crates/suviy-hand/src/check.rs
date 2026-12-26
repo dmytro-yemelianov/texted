@@ -20,7 +20,7 @@ pub struct Report {
 }
 
 /// Ink of a layer from the corner of its letter's cell, with half its width.
-fn ink(writing: &Writing) -> impl Iterator<Item = ([f32; 2], f32)> + '_ {
+pub(crate) fn ink(writing: &Writing) -> impl Iterator<Item = ([f32; 2], f32)> + '_ {
     let [x, y] = writing.origin;
     let ink = writing.strokes.iter().flatten();
     ink.map(move |&(p, w)| ([p[0] - x, p[1] - y], w * writing.radius))
