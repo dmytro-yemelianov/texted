@@ -1,5 +1,5 @@
 //! Reads a face from its files and refuses anything the engine could not write.
-use super::{Choice, Entry, Exit, Face, Form, Letter, Node, Stroke, Swirl};
+use super::{Choice, Entry, Exit, Face, Form, Letter, Mood, Node, Stroke, Swirl};
 use serde::Deserialize;
 use std::{collections::HashMap, fmt, ops::RangeInclusive};
 
@@ -52,9 +52,22 @@ struct Passport {
     variation: Variation,
     #[serde(default)]
     hurry: Hurry,
+    #[serde(default)]
     marks: Marks,
     #[serde(default)]
     joins: Joins,
+    accents: Option<Accents>,
+}
+/// Where accents sit on the letters they are put on.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct Accents {
+    /// As a share of the letter's width.
+    at: f32,
+    small: f32,
+    capital: f32,
+    /// How much of its height a capital keeps under an accent.
+    crouch: f32,
 }
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +115,15 @@ pub(super) struct Joins {
 pub(super) struct Marks {
     pub small: f32,
     pub capital: f32,
+}
+impl Default for Marks {
+    /// Nothing floats unless the face says from where.
+    fn default() -> Self {
+        Self {
+            small: FARTHEST,
+            capital: FARTHEST,
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -207,6 +229,31 @@ fn within(value: f32, range: RangeInclusive<f32>, what: &str) -> Result<(), Stri
 
 impl Face {
     pub fn read(source: &Source) -> Result<Self, Error> {
+        let face = Self::parse(source)?;
+        // What only the plain hand's own engine writes so far.
+        let foreign = |l: &Letter| {
+            let of_form = |f: &Form| {
+                f.mood != Mood::Any
+                    || !f.lead.is_empty()
+                    || f.smooth
+                    || f.leave.is_some()
+                    || f.low.is_some()
+            };
+            l.entry == Entry::Middle || !l.marks.is_empty() || l.forms.iter().any(of_form)
+        };
+        let mut letters: Vec<_> = face.letters.iter().collect();
+        letters.sort_by_key(|(ch, _)| **ch);
+        match letters.into_iter().find(|(_, l)| foreign(l)) {
+            Some((ch, _)) => Err(Error {
+                file: source.face.0.into(),
+                line: None,
+                message: format!("«{ch}» needs what only the plain hand can write so far"),
+            }),
+            None => Ok(face),
+        }
+    }
+    /// Reads all the format holds, whether or not this engine can write it.
+    pub(crate) fn parse(source: &Source) -> Result<Self, Error> {
         let passport: Passport = toml(source.face)?;
         let rules: Rules = toml(source.rules)?;
         let whole = |file: &str, message: String| Error {
@@ -230,11 +277,12 @@ impl Face {
             sweeps: rules.sweeps,
         };
         for &(file, text) in source.letters {
-            face.read_letters(text).map_err(|(line, message)| Error {
-                file: file.into(),
-                line: Some(line),
-                message,
-            })?;
+            face.read_letters(text, passport.accents)
+                .map_err(|(line, message)| Error {
+                    file: file.into(),
+                    line: Some(line),
+                    message,
+                })?;
         }
         if face.letters.is_empty() {
             return Err(whole(source.face.0, "the face has no letters".into()));
@@ -269,11 +317,16 @@ impl Face {
             form: rule.form,
         })
     }
-    fn read_letters(&mut self, text: &str) -> Result<(), (usize, String)> {
+    fn read_letters(
+        &mut self,
+        text: &str,
+        accents: Option<Accents>,
+    ) -> Result<(), (usize, String)> {
         if text.len() > LARGEST_FILE {
             return Err((1, "the file is too large".into()));
         }
         let mut open: Option<Draft> = None;
+        let mut accent: Option<Accent> = None;
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             let at = i + 1;
@@ -284,7 +337,24 @@ impl Face {
                 if let Some(draft) = open.take() {
                     self.close(draft)?;
                 }
+                accent = None;
                 open = Some(Draft::new(rest, at, self.pen.spacing).map_err(|m| (at, m))?);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("accent ") {
+                if let Some(draft) = open.take() {
+                    self.close(draft)?;
+                }
+                let places = accents.ok_or((at, "face.toml has no [accents]".into()))?;
+                accent = Some(Accent::new(rest, places).map_err(|m| (at, m))?);
+                continue;
+            }
+            if let Some(accent) = &mut accent {
+                match line.split_once(" from ") {
+                    Some((made, bases)) => self.accented(accent, made.trim(), bases.trim()),
+                    None => points(&mut accent.strokes, line, self.pen.hair),
+                }
+                .map_err(|m| (at, m))?;
                 continue;
             }
             let Some(draft) = &mut open else {
@@ -292,6 +362,7 @@ impl Face {
             };
             match line.strip_prefix("form ") {
                 Some(rest) => draft.form(rest),
+                None if line == "marks" => draft.marks(),
                 None => draft.points(line, self.pen.hair),
             }
             .map_err(|m| (at, m))?;
@@ -303,12 +374,19 @@ impl Face {
     }
     fn close(&mut self, draft: Draft) -> Result<(), (usize, String)> {
         let Draft {
-            ch,
+            names,
             after,
             line,
-            mut letter,
+            letter,
+            ..
         } = draft;
-        check_letter(&letter).map_err(|m| (line, format!("«{ch}»: {m}")))?;
+        for ch in names {
+            self.put(ch, after, letter.clone()).map_err(|m| (line, m))?;
+        }
+        Ok(())
+    }
+    fn put(&mut self, ch: char, after: Option<char>, mut letter: Letter) -> Result<(), String> {
+        check_letter(&letter).map_err(|m| format!("«{ch}»: {m}"))?;
         if ch.is_uppercase() {
             letter.sweeps = super::sweeps::reach_left(&letter);
         }
@@ -317,18 +395,94 @@ impl Face {
             None => self.letters.insert(ch, letter).is_some(),
         };
         if taken {
-            return Err((line, format!("«{ch}» is here twice")));
+            return Err(format!("«{ch}» is here twice"));
         }
         if self.letters.len() + self.after.len() > MOST_LETTERS {
-            return Err((line, "too many letters".into()));
+            return Err("too many letters".into());
+        }
+        Ok(())
+    }
+    /// `áéí from aei`
+    fn accented(&mut self, accent: &Accent, made: &str, bases: &str) -> Result<(), String> {
+        if made.chars().count() != bases.chars().count() {
+            return Err("each accented letter needs one to be made from".into());
+        }
+        for (ch, base) in made.chars().zip(bases.chars()) {
+            let letter = self.letters.get(&base);
+            let letter = letter.ok_or_else(|| format!("«{base}» is not here yet"))?;
+            self.put(ch, None, accent.on(letter, base.is_uppercase()))?;
         }
         Ok(())
     }
 }
 
+/// A mark that makes one letter into another.
+struct Accent {
+    /// Over the letter, not through it or under it.
+    above: bool,
+    places: Accents,
+    strokes: Vec<Stroke>,
+}
+impl Accent {
+    /// `acute  above`
+    fn new(text: &str, places: Accents) -> Result<Self, String> {
+        let words: Vec<_> = text.split_whitespace().collect();
+        let above = match words[..] {
+            [_, "above"] => true,
+            [_, "through"] => false,
+            _ => return Err("an accent has a name and lies above or through".into()),
+        };
+        Ok(Self {
+            above,
+            places,
+            strokes: vec![Stroke::new()],
+        })
+    }
+    fn on(&self, base: &Letter, tall: bool) -> Letter {
+        let mut letter = base.clone();
+        let Accents {
+            at,
+            small,
+            capital,
+            crouch,
+        } = self.places;
+        if tall && self.above {
+            let forms = letter.forms.iter_mut();
+            let nodes = forms
+                .flat_map(|f| f.strokes.iter_mut().chain([&mut f.lead]).flatten())
+                .chain(letter.marks.iter_mut().flatten());
+            for node in nodes.filter(|n| n.y > 0.) {
+                node.y *= crouch;
+            }
+            for form in &mut letter.forms {
+                for at in [&mut form.leave, &mut form.low].into_iter().flatten() {
+                    at[1] *= crouch;
+                }
+            }
+        }
+        if letter.dot.is_some() {
+            letter.marks.clear();
+        }
+        let x = base.width * letter.dot.unwrap_or(at);
+        let y = if tall { capital } else { small };
+        letter.marks.extend(self.strokes.iter().map(|stroke| {
+            let moved = stroke.iter().map(|n| Node {
+                x: x + n.x,
+                y: if self.above { y + n.y } else { n.y },
+                ..*n
+            });
+            moved.collect()
+        }));
+        letter
+    }
+}
+
 /// A letter while its lines are being read.
 struct Draft {
-    ch: char,
+    /// Characters written alike, such as «а» and `a`.
+    names: Vec<char>,
+    /// Whether the points now belong to the marks.
+    marking: bool,
     after: Option<char>,
     line: usize,
     letter: Letter,
@@ -348,6 +502,17 @@ fn single(text: Option<&str>) -> Result<char, String> {
         _ => Err("expected one character".into()),
     }
 }
+/// `0.5,0.66`
+fn place(text: Option<&str>) -> Result<[f32; 2], String> {
+    let (x, y) = text
+        .and_then(|t| t.split_once(','))
+        .ok_or("expected a place x,y")?;
+    let at = [number(x)?, number(y)?];
+    for value in at {
+        within(value, -FARTHEST..=FARTHEST, "a place")?;
+    }
+    Ok(at)
+}
 fn exit(text: Option<&str>) -> Result<Exit, String> {
     match text {
         Some("lift") => Ok(Exit::Lift),
@@ -359,8 +524,12 @@ fn exit(text: Option<&str>) -> Result<Exit, String> {
 impl Draft {
     /// `а  width 0.88  entry 0.03,0.5  exit base`
     fn new(text: &str, line: usize, spacing: f32) -> Result<Self, String> {
-        let mut words = text.split_whitespace();
-        let ch = single(words.next())?;
+        let mut words = text.split_whitespace().peekable();
+        let mut names = vec![single(words.next())?];
+        while let Some(ch) = words.peek().and_then(|w| single(Some(w)).ok()) {
+            names.push(ch);
+            words.next();
+        }
         let mut after = None;
         let mut width = None;
         let mut letter = Letter {
@@ -368,6 +537,8 @@ impl Draft {
             width: 0.,
             exit: Exit::Lift,
             forms: Vec::new(),
+            marks: Vec::new(),
+            dot: None,
             sweeps: [false; 2],
         };
         while let Some(word) = words.next() {
@@ -375,14 +546,17 @@ impl Draft {
                 "after" => after = Some(single(words.next())?),
                 "width" => width = Some(number(words.next().unwrap_or_default())?),
                 "exit" => letter.exit = exit(words.next())?,
+                "dot" => letter.dot = Some(number(words.next().unwrap_or_default())?),
                 "entry" => {
                     letter.entry = match words.next() {
                         Some("low") => Entry::Low,
+                        Some("middle") => Entry::Middle,
                         Some(at) => {
-                            let (x, y) = at.split_once(',').ok_or("an entry is x,y or low")?;
+                            let (x, y) =
+                                at.split_once(',').ok_or("an entry is x,y, middle or low")?;
                             Entry::At(number(x)?, number(y)?)
                         }
-                        None => return Err("an entry is x,y or low".into()),
+                        None => return Err("an entry is x,y, middle or low".into()),
                     }
                 }
                 _ => return Err(format!("unknown word «{word}»")),
@@ -390,7 +564,8 @@ impl Draft {
         }
         letter.width = width.ok_or("the letter has no width")? + spacing;
         Ok(Self {
-            ch,
+            names,
+            marking: false,
             after,
             line,
             letter,
@@ -409,11 +584,21 @@ impl Draft {
             weight: 1.,
             exit: self.letter.exit,
             strokes: vec![Stroke::new()],
+            mood: Mood::Any,
+            lead: Stroke::new(),
+            smooth: false,
+            leave: None,
+            low: None,
         };
         while let Some(word) = words.next() {
             match word {
                 "weight" => form.weight = number(words.next().unwrap_or_default())?,
                 "exit" => form.exit = exit(words.next())?,
+                "careful" => form.mood = Mood::Careful,
+                "hurried" => form.mood = Mood::Hurried,
+                "smooth" => form.smooth = true,
+                "leave" => form.leave = Some(place(words.next())?),
+                "low" => form.low = Some(place(words.next())?),
                 _ => return Err(format!("unknown word «{word}»")),
             }
         }
@@ -425,38 +610,65 @@ impl Draft {
             return Err(format!("more than {MOST_FORMS} forms"));
         }
         self.letter.forms.push(form);
+        self.marking = false;
         Ok(())
     }
-    /// `0.5,0.66 0.56,1! 0.55,0.98,0.15 ; 0.1,1.6,0.1`
+    fn marks(&mut self) -> Result<(), String> {
+        if !self.letter.marks.is_empty() {
+            return Err("the marks are here twice".into());
+        }
+        self.letter.marks.push(Stroke::new());
+        self.marking = true;
+        Ok(())
+    }
+    /// Points of the form or of the marks. `[…]` holds a lead-in.
     fn points(&mut self, text: &str, hair: f32) -> Result<(), String> {
+        if self.marking {
+            return points(&mut self.letter.marks, text, hair);
+        }
         let form = self.letter.forms.last_mut().ok_or("expected «form»")?;
-        for word in text.split_whitespace() {
-            if word == ";" {
-                form.strokes.push(Stroke::new());
-                continue;
-            }
-            let plain = word.strip_suffix('!');
-            let mut values = plain.unwrap_or(word).split(',').map(number);
-            let mut next = || values.next().transpose();
-            let (Some(x), Some(y), w, None) = (next()?, next()?, next()?, next()?) else {
-                return Err(format!("«{word}» is not x,y or x,y,width"));
-            };
-            for value in [x, y] {
-                within(value, -FARTHEST..=FARTHEST, "a point")?;
-            }
-            let w = w.unwrap_or(hair);
-            within(w, 0.001..=2., "a stroke's width")?;
-            let sharp = plain.is_some();
-            form.strokes
-                .last_mut()
-                .expect("a form has a stroke")
-                .push(Node { x, y, w, sharp });
+        let Some(rest) = text.strip_prefix('[') else {
+            return points(&mut form.strokes, text, hair);
+        };
+        let (lead, rest) = rest.split_once(']').ok_or("a lead-in ends with ]")?;
+        if !form.lead.is_empty() || !form.strokes[0].is_empty() {
+            return Err("a lead-in comes first".into());
         }
-        if form.strokes.iter().map(Vec::len).sum::<usize>() > MOST_POINTS {
-            return Err(format!("more than {MOST_POINTS} points"));
+        let mut strokes = vec![Stroke::new()];
+        points(&mut strokes, lead, hair)?;
+        if strokes.len() > 1 {
+            return Err("a lead-in is one stroke".into());
         }
-        Ok(())
+        form.lead = strokes.remove(0);
+        points(&mut form.strokes, rest, hair)
     }
+}
+/// Adds `0.5,0.66 0.56,1! 0.55,0.98,0.15 ; 0.1,1.6,0.1` to the last of `strokes`.
+fn points(strokes: &mut Vec<Stroke>, text: &str, hair: f32) -> Result<(), String> {
+    for word in text.split_whitespace() {
+        if word == ";" {
+            strokes.push(Stroke::new());
+            continue;
+        }
+        let plain = word.strip_suffix('!');
+        let mut values = plain.unwrap_or(word).split(',').map(number);
+        let mut next = || values.next().transpose();
+        let (Some(x), Some(y), w, None) = (next()?, next()?, next()?, next()?) else {
+            return Err(format!("«{word}» is not x,y or x,y,width"));
+        };
+        for value in [x, y] {
+            within(value, -FARTHEST..=FARTHEST, "a point")?;
+        }
+        let w = w.unwrap_or(hair);
+        within(w, 0.001..=2., "a stroke's width")?;
+        let sharp = plain.is_some();
+        let stroke = strokes.last_mut().ok_or("expected a stroke")?;
+        stroke.push(Node { x, y, w, sharp });
+    }
+    if strokes.iter().map(Vec::len).sum::<usize>() > MOST_POINTS {
+        return Err(format!("more than {MOST_POINTS} points"));
+    }
+    Ok(())
 }
 
 fn check_passport(p: &Passport) -> Result<(), String> {
@@ -484,6 +696,12 @@ fn check_passport(p: &Passport) -> Result<(), String> {
     within(p.variation.weight, 0. ..=0.5, "weight")?;
     within(p.hurry.slant, -1. ..=1., "hurry.slant")?;
     within(p.hurry.lower, 0. ..=0.6, "hurry.lower")?;
+    if let Some(a) = p.accents {
+        within(a.at, 0. ..=1., "accents.at")?;
+        within(a.small, 0. ..=FARTHEST, "accents.small")?;
+        within(a.capital, 0. ..=FARTHEST, "accents.capital")?;
+        within(a.crouch, 0.2..=1., "accents.crouch")?;
+    }
     if let Some(sag) = p.joins.sag {
         within(sag, 0. ..=1., "joins.sag")?;
     }
@@ -523,6 +741,10 @@ fn check_letter(letter: &Letter) -> Result<(), String> {
     if letter.forms.is_empty() {
         return Err("the letter has no form".into());
     }
+    if letter.marks.iter().any(Vec::is_empty) {
+        return Err("the marks have an empty stroke".into());
+    }
+    within(letter.dot.unwrap_or(0.5), 0. ..=1., "the dot's place")?;
     for form in &letter.forms {
         let name = &form.name;
         if form.strokes.iter().any(Vec::is_empty) {
@@ -533,7 +755,8 @@ fn check_letter(letter: &Letter) -> Result<(), String> {
             return Err(format!("form «{name}» leaves from a single point"));
         }
         // The join replaces the first three points of a hook and lands on the fourth.
-        if letter.entry == Entry::Low && form.strokes[0].len() < 5 {
+        // A form with a lead-in keeps its hook there.
+        if letter.entry == Entry::Low && form.lead.is_empty() && form.strokes[0].len() < 5 {
             return Err(format!("form «{name}» is too short for a low entry"));
         }
     }
@@ -601,9 +824,59 @@ mod tests {
         }
     }
     #[test]
+    fn accents_sit_on_the_letters_they_are_put_on() {
+        let places = "[accents]\nat = 0.5\nsmall = 1.3\ncapital = 1.6\ncrouch = 0.5\n";
+        let letters = "letter i  width 1  dot 0.4\n  form a\n    0,1 0,0\n  marks\n    0.4,1.5\n\
+            letter E É  width 2\n  form a\n    [0,2] 0,1 0,-1\n\
+            accent acute  above\n  0.1,0.2 0,0\n  íÈ from iE\n\
+            accent tail  through\n  0,0 0,-0.3\n  Ę from E";
+        let source = Source {
+            face: ("face.toml", &format!("{FACE}{places}")),
+            rules: ("rules.toml", ""),
+            letters: &[("letters.txt", letters)],
+        };
+        let face = Face::parse(&source).unwrap();
+        let at = |s: &Stroke| s.iter().map(|n| [n.x, n.y]).collect::<Vec<_>>();
+        let marks = |ch| face.letters[&ch].marks.iter().map(at).collect::<Vec<_>>();
+        // The dot gives way.
+        assert_eq!(marks('í'), [[[0.5, 1.5], [0.4, 1.3]]]);
+        assert_eq!(marks('i'), [[[0.4, 1.5]]]);
+        assert_eq!(marks('È'), [[[1.1, 1.8000001], [1., 1.6]]]);
+        assert_eq!(marks('Ę'), [[[1., 0.], [1., -0.3]]]);
+        // A capital crouches under an accent, but not over a tail.
+        let form = |ch| &face.letters[&ch].forms[0];
+        assert_eq!(at(&form('È').strokes[0]), [[0., 0.5], [0., -1.]]);
+        assert_eq!(at(&form('È').lead), [[0., 1.]]);
+        assert_eq!(at(&form('Ę').strokes[0]), at(&form('É').strokes[0]));
+        let Err(error) = Face::read(&source) else {
+            panic!("the engine took what it cannot write")
+        };
+        assert!(error.message.contains("only the plain hand"), "{error}");
+    }
+    #[test]
     fn mistakes_name_their_place() {
         for (rules, letters, message) in [
             ("", "letter о  width x", "letters.txt:1: «x» is no number"),
+            (
+                "",
+                "letter о  width 1\n  form a  leave 1",
+                "letters.txt:2: expected a place x,y",
+            ),
+            (
+                "",
+                "letter о  width 1\n  form a\n    [0,0 1,1",
+                "letters.txt:3: a lead-in ends with ]",
+            ),
+            (
+                "",
+                "letter о  width 1\n  form a\n    0,0\n  marks",
+                "letters.txt:1: «о»: the marks have an empty stroke",
+            ),
+            (
+                "",
+                "accent acute  above",
+                "letters.txt:1: face.toml has no [accents]",
+            ),
             ("", "letter о", "letters.txt:1: the letter has no width"),
             (
                 "",

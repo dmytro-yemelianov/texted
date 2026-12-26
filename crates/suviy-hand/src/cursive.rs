@@ -548,6 +548,13 @@ mod tests {
         minus(passed[next.unwrap_or(passed.len() - 1)].1, layer.origin)
     }
     #[test]
+    fn the_engine_and_its_data_agree_on_the_line() {
+        // The engine still keeps these as constants.
+        let face = crate::hands::cursive();
+        assert_eq!((face.x_height(), face.baseline()), (X_HEIGHT, BASELINE));
+        assert_eq!(face.slant(), SLANT);
+    }
+    #[test]
     fn marks_are_a_layer_of_their_own() {
         for ch in SMALL.chars().chain(SMALL.to_uppercase().chars()) {
             for seed in 0..12 {
