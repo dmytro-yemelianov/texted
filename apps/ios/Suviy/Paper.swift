@@ -29,7 +29,7 @@ final class Paper: UIView {
     var writes = false
     weak var inputDelegate: UITextInputDelegate?
     var marked: Range<Int>?
-    lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
+    lazy var tokenizer: UITextInputTokenizer = Words(paper: self)
     lazy var history = History(paper: self)
     var markedTextStyle: [NSAttributedString.Key: Any]?
     var autocapitalizationType: UITextAutocapitalizationType = .sentences

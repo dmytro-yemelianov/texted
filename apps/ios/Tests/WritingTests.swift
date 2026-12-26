@@ -37,10 +37,12 @@ final class WritingTests: XCTestCase {
 
     /// Presses the keys of the keyboard on the screen, one by one.
     private func press(_ letters: String) {
+        // This keyboard also has a Latin side and may open on it.
+        let turn = app.keyboards.keys["Перемкнути з латиниці"]
+        if turn.waitForExistence(timeout: 2) { turn.tap() }
         for letter in letters {
-            let key = letter == " " ? app.keyboards.keys.matching(
-                NSPredicate(format: "identifier == 'space' OR label IN {'space', 'пробіл', 'Пробіл'}")).firstMatch
-                : app.keyboards.keys[String(letter)]
+            let name = letter == " " ? "пробіл" : String(letter)
+            let key = app.keyboards.keys.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch
             XCTAssertTrue(key.waitForExistence(timeout: 5), "\(letter): \(app.keyboards.debugDescription)")
             key.tap()
         }
@@ -79,7 +81,7 @@ final class WritingTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         press("ще")
-        wait { self.text.contains("ще") }
+        wait { self.text.contains(".ще\n") }
         keep("above-keyboard")
     }
 

@@ -28,6 +28,26 @@ private final class Row: UITextSelectionRect {
     override var isVertical: Bool { false }
 }
 
+/// A tap puts the caret at the nearest edge of a word. An end of a line is such an edge too;
+/// without it a tap beside "Лист." would jump over the full stop to the next line.
+final class Words: UITextInputStringTokenizer {
+    private weak var paper: Paper?
+    init(paper: Paper) {
+        self.paper = paper
+        super.init(textInput: paper)
+    }
+    override func isPosition(
+        _ position: UITextPosition, atBoundary granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> Bool {
+        if granularity == .word, let paper, let at = (position as? Place)?.at {
+            let before = at == 0 ? "\n" : paper.text(in: Span(at - 1..<at))
+            let after = paper.text(in: Span(at..<at + 1)) ?? ""
+            if before == "\n" || after.isEmpty || after == "\n" { return true }
+        }
+        return super.isPosition(position, atBoundary: granularity, inDirection: direction)
+    }
+}
+
 /// The editor keeps its own history; the system's gestures and keys only ask for it.
 final class History: UndoManager {
     private weak var paper: Paper?
