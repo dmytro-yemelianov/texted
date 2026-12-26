@@ -1,0 +1,259 @@
+//! Living handwriting for any program: a form filled in a browser, a letter, an animation.
+//!
+//! [`Live`] holds a text and how it is written. It gives a [`Page`]: the pen's strokes with
+//! their pressure, place and time. The page turns into an SVG path, whole or as far as the
+//! pen has come. Letters keep their shape while others are typed or erased around them, and
+//! the same seed always gives the same page.
+//!
+//! Lengths are in the caller's own unit: millimetres of a form, points or pixels. The page
+//! begins at the top left corner, with `y` down. Places in a text count characters.
+mod abi;
+mod ink;
+mod layout;
+mod time;
+pub use ink::{Page, Part, Row, Shape, Stroke};
+use serde::Deserialize;
+use std::{ops::Range, sync::Arc};
+pub use suviy_hand::{Face, Source};
+
+/// The hands that come with the engine, as `Options::hand` names them.
+pub const HANDS: [&str; 3] = ["cursive", "chancery", "bastarda"];
+/// Longer texts belong to an editor.
+pub const LONGEST: usize = 20_000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Align {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Flourishes {
+    #[default]
+    Off,
+    Modest,
+    Rich,
+    Grand,
+}
+/// How the text is written.
+#[derive(Clone, PartialEq, Debug, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Options {
+    /// One of [`HANDS`], or "own" for the face given to [`Live::set_face`].
+    pub hand: String,
+    /// The size of the letters: the height of their line without a gap.
+    pub size: f32,
+    /// From one line to the next, such as between the rules of a form.
+    pub line: Option<f32>,
+    /// Where lines wrap.
+    pub width: Option<f32>,
+    /// Lines below this are left out; see [`Page::rest`].
+    pub height: Option<f32>,
+    pub align: Align,
+    /// The width of a box, for forms with one letter in each.
+    pub cell: Option<f32>,
+    /// Writes smaller, down to 60 %, until the text fits `width` and `height`.
+    pub fit: bool,
+    /// From a careful hand, 0, to a hurried one, 1.
+    pub speed: f32,
+    /// How far the pen turns to its broad edge, from 0 to 1.
+    pub nib: f32,
+    pub flourishes: Flourishes,
+    /// How far lines, words and gaps stray from a ruler, from 0 to 1.
+    pub life: f32,
+    pub seed: u32,
+    /// `#rrggbb`, for [`Live::svg`].
+    pub color: String,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            hand: HANDS[0].into(),
+            size: 24.,
+            line: None,
+            width: None,
+            height: None,
+            align: Align::Start,
+            cell: None,
+            fit: false,
+            speed: 0.2,
+            nib: 0.,
+            flourishes: Flourishes::Off,
+            life: 0.5,
+            seed: 1,
+            color: "#1f2a5a".into(),
+        }
+    }
+}
+impl Options {
+    fn check(&self, own: bool) -> Result<(), String> {
+        let length = |name: &str, value: Option<f32>| match value {
+            Some(v) if !(v.is_finite() && v > 0. && v <= 1e5) => {
+                Err(format!("{name} must be above 0"))
+            }
+            _ => Ok(()),
+        };
+        length("size", Some(self.size))?;
+        length("line", self.line)?;
+        length("width", self.width)?;
+        length("height", self.height)?;
+        length("cell", self.cell)?;
+        for (name, share) in [
+            ("speed", self.speed),
+            ("nib", self.nib),
+            ("life", self.life),
+        ] {
+            if !(0. ..=1.).contains(&share) {
+                return Err(format!("{name} must be from 0 to 1"));
+            }
+        }
+        let color = self.color.strip_prefix('#').unwrap_or("");
+        if color.len() != 6 || !color.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("color must look like #1f2a5a".into());
+        }
+        let known = HANDS.contains(&self.hand.as_str()) || (own && self.hand == "own");
+        if !known {
+            return Err(format!("there is no hand \"{}\"", self.hand));
+        }
+        Ok(())
+    }
+}
+
+/// A character and the number that decides how it is written, for as long as it lives.
+#[derive(Clone, Copy, Debug)]
+struct Letter {
+    ch: char,
+    id: u32,
+}
+/// A text that is being written.
+#[derive(Default)]
+pub struct Live {
+    options: Options,
+    own: Option<Arc<Face>>,
+    letters: Vec<Letter>,
+    next: u32,
+    page: Option<Page>,
+    pen: time::Pen,
+}
+impl Live {
+    pub fn new(options: Options) -> Result<Self, String> {
+        let mut live = Self::default();
+        live.set(options)?;
+        Ok(live)
+    }
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+    pub fn set(&mut self, options: Options) -> Result<(), String> {
+        options.check(self.own.is_some())?;
+        self.options = options;
+        self.page = None;
+        Ok(())
+    }
+    /// Gives a face of the caller's own and writes with it.
+    pub fn set_face(&mut self, face: Face) {
+        self.own = Some(Arc::new(face));
+        self.options.hand = "own".into();
+        self.page = None;
+    }
+    pub fn text(&self) -> String {
+        self.letters.iter().map(|l| l.ch).collect()
+    }
+    pub fn len(&self) -> usize {
+        self.letters.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.letters.is_empty()
+    }
+    /// Puts `text` in place of `range`. Letters outside it stay as they are written.
+    pub fn replace(&mut self, range: Range<usize>, text: &str) {
+        let end = range.end.min(self.len());
+        let start = range.start.min(end);
+        let room = LONGEST - (self.len() - (end - start));
+        let next = &mut self.next;
+        let new: Vec<_> = composed(text)
+            .take(room)
+            .map(|ch| {
+                *next = next.wrapping_add(1);
+                Letter { ch, id: *next }
+            })
+            .collect();
+        self.letters.splice(start..end, new);
+        self.page = None;
+    }
+    pub fn write(&mut self, text: &str) {
+        self.replace(self.len()..self.len(), text);
+    }
+    /// Makes the text `text`, touching only what differs. For an input field that gives its
+    /// whole value after each key.
+    pub fn set_text(&mut self, text: &str) {
+        let new: Vec<char> = composed(text).take(LONGEST).collect();
+        let same = |a: &mut dyn Iterator<Item = char>, b: &mut dyn Iterator<Item = char>| {
+            a.zip(b).take_while(|(a, b)| a == b).count()
+        };
+        let old = self.letters.iter().map(|l| l.ch);
+        let head = same(&mut old.clone(), &mut new.iter().copied());
+        let left = old.len().min(new.len()) - head;
+        let tail = same(&mut old.clone().rev(), &mut new.iter().rev().copied()).min(left);
+        if head + tail == old.len() && old.len() == new.len() {
+            return;
+        }
+        let middle: String = new[head..new.len() - tail].iter().collect();
+        self.replace(head..old.len() - tail, &middle);
+    }
+    fn face(&self) -> &Face {
+        match (self.options.hand.as_str(), &self.own) {
+            ("own", Some(face)) => face,
+            ("chancery", _) => suviy_hand::hands::chancery(),
+            ("bastarda", _) => suviy_hand::hands::bastarda(),
+            _ => suviy_hand::hands::cursive(),
+        }
+    }
+    /// The written page.
+    pub fn page(&mut self) -> &Page {
+        if self.page.is_none() {
+            let page = layout::write(self.face(), &self.options, &self.letters);
+            self.pen.see(&page);
+            self.page = Some(page);
+        }
+        self.page.as_ref().expect("just written")
+    }
+    /// The ink as an SVG path to be filled, as far as the pen comes in `seconds` when it
+    /// writes the whole page from the start.
+    pub fn path(&mut self, seconds: f64) -> String {
+        self.page().path(seconds)
+    }
+    /// The whole page as an SVG file.
+    pub fn svg(&mut self) -> String {
+        let color = self.options.color.clone();
+        self.page().svg(&color)
+    }
+    /// The ink at the moment `now`, in seconds of the caller's own clock, while the text is
+    /// being typed: the pen writes only what is new. True while it is still moving.
+    pub fn frame(&mut self, now: f64) -> (String, bool) {
+        self.page();
+        let page = self.page.as_ref().expect("just written");
+        self.pen.frame(page, now)
+    }
+}
+/// Some systems give «й» as «и» and a breve apart; a hand knows only the whole letter.
+fn composed(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut chars = text.chars().filter(|&c| c != '\r').peekable();
+    std::iter::from_fn(move || {
+        let ch = chars.next()?;
+        let whole = match (ch, chars.peek()) {
+            ('и', Some('\u{306}')) => 'й',
+            ('И', Some('\u{306}')) => 'Й',
+            ('і', Some('\u{308}')) => 'ї',
+            ('І', Some('\u{308}')) => 'Ї',
+            _ => return Some(if ch == '\t' { ' ' } else { ch }),
+        };
+        chars.next();
+        Some(whole)
+    })
+}
+#[cfg(test)]
+mod tests;

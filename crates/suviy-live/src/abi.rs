@@ -1,0 +1,138 @@
+//! The C interface, which is also what a browser calls: see `web/live.js` and `live.h`.
+//!
+//! Every text is UTF-8 with a zero at its end. A text that a function returns belongs to the
+//! caller, who gives it back to `live_drop`.
+// Safety, for all functions: a `Live` comes from `live_new` and is used by one thread at a
+// time until `live_free`; texts are valid and end with a zero, or are null.
+#![allow(clippy::missing_safety_doc)]
+use crate::{Live, HANDS};
+use serde::Deserialize;
+use std::ffi::{c_char, CStr, CString};
+use suviy_hand::{Face, Source};
+
+/// A face as texts, for a caller that has no folders.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Files {
+    face: String,
+    #[serde(default)]
+    rules: String,
+    letters: Vec<String>,
+}
+fn give(text: String) -> *mut c_char {
+    // Only a text with a zero inside fails, and then the part before it would mislead.
+    CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+unsafe fn take<'a>(text: *const c_char) -> Result<&'a str, String> {
+    if text.is_null() {
+        return Ok("");
+    }
+    let text = unsafe { CStr::from_ptr(text) };
+    text.to_str().map_err(|_| "the text is not UTF-8".into())
+}
+/// Null when all is well, or what is wrong.
+fn answer(result: Result<(), String>) -> *mut c_char {
+    result.err().map_or(std::ptr::null_mut(), give)
+}
+#[no_mangle]
+pub extern "C" fn live_new() -> *mut Live {
+    Box::into_raw(Box::default())
+}
+#[no_mangle]
+pub unsafe extern "C" fn live_free(live: *mut Live) {
+    if !live.is_null() {
+        drop(unsafe { Box::from_raw(live) });
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn live_drop(text: *mut c_char) {
+    if !text.is_null() {
+        drop(unsafe { CString::from_raw(text) });
+    }
+}
+/// Room for a text the caller writes itself, `length` bytes with the zero; for a browser,
+/// which has no memory of its own to point to. `live_take_back` frees it.
+#[no_mangle]
+pub extern "C" fn live_room(length: usize) -> *mut u8 {
+    Box::into_raw(vec![0u8; length].into_boxed_slice()).cast()
+}
+#[no_mangle]
+pub unsafe extern "C" fn live_take_back(room: *mut u8, length: usize) {
+    drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(room, length)) });
+}
+/// The names of the hands, as a JSON list.
+#[no_mangle]
+pub extern "C" fn live_hands() -> *mut c_char {
+    give(serde_json::to_string(&HANDS).unwrap_or_default())
+}
+/// Sets how to write, as the JSON of `Options`; what is left out returns to its default.
+#[no_mangle]
+pub unsafe extern "C" fn live_set(live: *mut Live, options: *const c_char) -> *mut c_char {
+    answer(unsafe { take(options) }.and_then(|text| {
+        let options = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        unsafe { &mut *live }.set(options)
+    }))
+}
+/// Writes with a face of the caller's own: `{"face": "…", "rules": "…", "letters": ["…"]}`,
+/// the texts of the files in its folder.
+#[no_mangle]
+pub unsafe extern "C" fn live_set_face(live: *mut Live, files: *const c_char) -> *mut c_char {
+    answer(unsafe { take(files) }.and_then(|text| {
+        let files: Files = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let letters: Vec<_> = files
+            .letters
+            .iter()
+            .map(|text| ("letters", text.as_str()))
+            .collect();
+        let face = Face::read(&Source {
+            face: ("face.toml", &files.face),
+            rules: ("rules.toml", &files.rules),
+            letters: &letters,
+        });
+        unsafe { &mut *live }.set_face(face.map_err(|e| e.to_string())?);
+        Ok(())
+    }))
+}
+/// Makes the text `text`; letters it shares with the old one stay as they are written.
+#[no_mangle]
+pub unsafe extern "C" fn live_set_text(live: *mut Live, text: *const c_char) -> *mut c_char {
+    answer(unsafe { take(text) }.map(|text| unsafe { &mut *live }.set_text(text)))
+}
+/// Puts `text` in place of the characters from `from` to `to`.
+#[no_mangle]
+pub unsafe extern "C" fn live_replace(
+    live: *mut Live,
+    from: usize,
+    to: usize,
+    text: *const c_char,
+) -> *mut c_char {
+    answer(unsafe { take(text) }.map(|text| unsafe { &mut *live }.replace(from..to, text)))
+}
+#[no_mangle]
+pub unsafe extern "C" fn live_text(live: *const Live) -> *mut c_char {
+    give(unsafe { &*live }.text())
+}
+/// The page as JSON: its size, rows, strokes with their time, and what is missing.
+#[no_mangle]
+pub unsafe extern "C" fn live_page(live: *mut Live) -> *mut c_char {
+    give(serde_json::to_string(unsafe { &mut *live }.page()).unwrap_or_default())
+}
+/// The ink as an SVG path to be filled, as far as the pen comes in `seconds`.
+#[no_mangle]
+pub unsafe extern "C" fn live_path(live: *mut Live, seconds: f64) -> *mut c_char {
+    give(unsafe { &mut *live }.path(seconds))
+}
+#[no_mangle]
+pub unsafe extern "C" fn live_svg(live: *mut Live) -> *mut c_char {
+    give(unsafe { &mut *live }.svg())
+}
+/// The ink at the moment `now` while the text is typed. `moving`, if not null, tells whether
+/// to ask again for the next frame.
+#[no_mangle]
+pub unsafe extern "C" fn live_frame(live: *mut Live, now: f64, moving: *mut bool) -> *mut c_char {
+    let (path, still) = unsafe { &mut *live }.frame(now);
+    if !moving.is_null() {
+        unsafe { *moving = still };
+    }
+    give(path)
+}

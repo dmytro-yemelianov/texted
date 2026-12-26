@@ -1,0 +1,70 @@
+# Suviy Live
+
+Turns text into living handwriting, for any program: a form filled in a browser, a letter, an animation. No two writings of a letter are the same, letters join, and the pen's pressure and order of strokes are kept. The result is vector ink, so it prints sharply at any size.
+
+It runs where it is called. No text is sent anywhere.
+
+## Try it
+
+```sh
+rustup target add wasm32-unknown-unknown
+crates/suviy-live/build-web.sh
+python3 -m http.server --directory crates/suviy-live/web
+```
+
+Open <http://localhost:8000>: a form that is written while you type.
+
+## In a browser
+
+`web/` holds all that is needed: `live.js`, its types and, once built, `suviy_live.wasm`.
+
+```js
+import { load } from './live.js';
+
+const engine = await load(fetch('suviy_live.wasm'));
+const live = engine.begin({ hand: 'chancery', size: 8, width: 114 }, 'Люба Маріє!');
+
+live.play(document.querySelector('path'));  // the pen writes it
+live.text = 'Люба Маріє! Пишу з дороги';    // old letters stay as they are
+live.play(document.querySelector('path'));  // and it writes only the new ones
+live.path();                                // the ink as the `d` of an SVG path
+live.svg;                                   // a whole SVG file
+```
+
+## In Rust, C and a terminal
+
+```rust
+let mut live = suviy_live::Live::new(suviy_live::Options::default())?;
+live.write("Люба Маріє!");
+std::fs::write("letter.svg", live.svg())?;
+```
+
+C and everything that can call it use `live.h` with the static or dynamic library from `cargo build --release -p suviy-live`.
+
+```sh
+cargo run -p suviy-hand-tool -- write chancery "Люба Маріє!" letter.svg
+```
+
+## Options
+
+Lengths are in your own unit, such as millimetres of a form. The field begins at its top left corner, and `y` goes down.
+
+| Option | Meaning | Default |
+|---|---|---|
+| `hand` | `cursive`, `chancery`, `bastarda`, or `own` after `setFace` | `cursive` |
+| `size` | the height of a line of letters without a gap | 24 |
+| `line` | from one line to the next, such as between the rules of a form | 1.35 × size |
+| `width`, `height` | the field; text wraps, and `page.rest` tells where it no longer fits | none |
+| `align` | `start`, `center`, `end` | `start` |
+| `cell` | the width of a box, for one letter in each | none |
+| `fit` | writes smaller, down to 60 %, until the text fits | off |
+| `life` | how far lines, words and gaps stray from a ruler, 0 to 1 | 0.5 |
+| `speed` | from a careful hand to a hurried one, 0 to 1 | 0.2 |
+| `nib` | how far the pen turns to its broad edge, 0 to 1; only for `cursive` | 0 |
+| `flourishes` | `off`, `modest`, `rich`, `grand`; for hands that have them | `off` |
+| `seed` | another number, another writing; the same number, the same one | 1 |
+| `color` | `#rrggbb`, for the SVG file | `#1f2a5a` |
+
+`page` also gives the rows, every stroke with its points, width and time, and `missing`: the characters that no hand has.
+
+A face of your own is a folder described in [the handwriting format](../../docs/handwriting-format.md). Uneven ink of such a face is not drawn here yet.

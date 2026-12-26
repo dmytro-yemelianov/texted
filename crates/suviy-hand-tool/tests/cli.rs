@@ -103,3 +103,25 @@ fn tracing_keeps_the_index() {
     );
     assert!(said.contains("1 forms, 1 lost\n"), "{said}");
 }
+#[test]
+fn a_text_becomes_a_picture_of_handwriting() {
+    let out = std::env::temp_dir().join(format!("suviy-write-{}.svg", std::process::id()));
+    let write = |hand: &str, out: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_hand"))
+            .args(["write", hand, "Люба Маріє!"])
+            .arg(out)
+            .output()
+            .unwrap()
+    };
+    assert!(write("chancery", &out).status.success());
+    let built_in = std::fs::read_to_string(&out).unwrap();
+    assert!(built_in.starts_with("<svg ") && built_in.ends_with("</svg>\n"));
+    // The same face from its folder writes the same.
+    assert!(write("../suviy-hand/hands/chancery", &out).status.success());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), built_in);
+    std::fs::remove_file(&out).unwrap();
+    assert!(!write("nobody", &out).status.success());
+    assert!(!write("chancery", &out.with_extension("png"))
+        .status
+        .success());
+}

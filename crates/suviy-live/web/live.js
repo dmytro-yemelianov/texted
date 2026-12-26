@@ -1,0 +1,105 @@
+// Living handwriting in a browser or Node. No text leaves the page.
+
+/** Loads the engine: `await load(fetch('suviy_live.wasm'))`, or its bytes. */
+export async function load(source) {
+  const from = await source;
+  const bytes = from instanceof Response ? await from.arrayBuffer() : from;
+  const { instance } = await WebAssembly.instantiate(bytes);
+  return new Engine(instance.exports);
+}
+
+class Engine {
+  constructor(wasm) { this.wasm = wasm; }
+
+  /** The names of the hands. */
+  get hands() { return JSON.parse(this.read(this.wasm.live_hands())); }
+
+  /** Begins a text. See README.md for the options. */
+  begin(options = {}, text = '') {
+    const live = new Live(this);
+    try {
+      live.set(options);
+      live.text = text;
+    } catch (error) {
+      live.free();
+      throw error;
+    }
+    return live;
+  }
+
+  read(at) {
+    if (!at) return null;
+    const memory = new Uint8Array(this.wasm.memory.buffer);
+    const text = new TextDecoder().decode(memory.subarray(at, memory.indexOf(0, at)));
+    this.wasm.live_drop(at);
+    return text;
+  }
+
+  /** Calls `act` with the place of a text in the engine's memory. */
+  lend(text, act) {
+    const bytes = new TextEncoder().encode(text.replaceAll('\0', '') + '\0');
+    const at = this.wasm.live_room(bytes.length);
+    new Uint8Array(this.wasm.memory.buffer).set(bytes, at);
+    try {
+      const error = this.read(act(at));
+      if (error !== null) throw new Error(error);
+    } finally {
+      this.wasm.live_take_back(at, bytes.length);
+    }
+  }
+}
+
+class Live {
+  #engine; #at; #options = {}; #playing = 0;
+
+  constructor(engine) {
+    this.#engine = engine;
+    this.#at = engine.wasm.live_new();
+  }
+
+  /** Changes some options and keeps the others. */
+  set(options) {
+    const all = { ...this.#options, ...options };
+    this.#engine.lend(JSON.stringify(all), (at) => this.#engine.wasm.live_set(this.#at, at));
+    this.#options = all;
+  }
+
+  /** Writes with a face of your own: `{ face, rules, letters: [] }`, the texts of its files. */
+  setFace(files) {
+    this.#engine.lend(JSON.stringify(files), (at) => this.#engine.wasm.live_set_face(this.#at, at));
+    this.#options = { ...this.#options, hand: 'own' };
+  }
+
+  get text() { return this.#engine.read(this.#engine.wasm.live_text(this.#at)); }
+  set text(text) { this.#engine.lend(text, (at) => this.#engine.wasm.live_set_text(this.#at, at)); }
+
+  /** Rows, strokes with their time, characters no hand has, and what did not fit. */
+  get page() { return JSON.parse(this.#engine.read(this.#engine.wasm.live_page(this.#at))); }
+
+  /** The ink as the `d` of an SVG path to be filled, as far as the pen comes in `seconds`. */
+  path(seconds = Infinity) { return this.#engine.read(this.#engine.wasm.live_path(this.#at, seconds)); }
+
+  /** The page as an SVG file. */
+  get svg() { return this.#engine.read(this.#engine.wasm.live_svg(this.#at)); }
+
+  /** Lets the pen write in an SVG `<path>` whatever is new. Call it after each change. */
+  play(element) {
+    cancelAnimationFrame(this.#playing);
+    const { wasm } = this.#engine;
+    const step = () => {
+      if (!this.#at) return;
+      const flag = wasm.live_room(1);
+      element.setAttribute('d', this.#engine.read(wasm.live_frame(this.#at, performance.now() / 1000, flag)));
+      const moving = new Uint8Array(wasm.memory.buffer)[flag];
+      wasm.live_take_back(flag, 1);
+      if (moving) this.#playing = requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  free() {
+    if (this.#playing) cancelAnimationFrame(this.#playing);
+    this.#engine.wasm.live_free(this.#at);
+    this.#at = 0;
+  }
+}
