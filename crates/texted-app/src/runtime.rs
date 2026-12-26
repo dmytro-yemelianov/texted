@@ -106,6 +106,9 @@ pub fn main_entry(force_terminal: bool) {
         }
     };
     let menus = menus::NativeMenus::new(event_loop.create_proxy()).expect("Could not create menus");
+    if let Some(path) = crate::hands::library::default_path() {
+        crate::hands::library::watch(path);
+    }
     let app = App::new(
         window,
         renderer,

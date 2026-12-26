@@ -241,7 +241,7 @@ pub(crate) mod tests {
                 ..Default::default()
             };
             let writer = crate::hands::Writer::new(
-                VectorFontFamily::Cursive,
+                suviy_hand::hands::cursive(),
                 Default::default(),
                 &['и', 'н'],
                 0,

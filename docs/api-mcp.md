@@ -450,7 +450,8 @@ Pointer gestures keep the paper still until keyboard editing/navigation resumes.
 
 The editor's independent `Appearance.editor_render` accepts `pixel` (legacy/default)
 or `vector`. `vector_typography.family` accepts `cursive` (authored joined-handwriting prototype with Caveat fallback), `cormorant_garamond` (legacy/default)
-or `caveat` (handwriting with Ukrainian coverage). `vector_typography` also contains `size_px` (12–96, default 32),
+or `caveat` (handwriting with Ukrainian coverage). `hand:<id>` names a face from
+the user's own `hands` folder; see [handwriting-format.md](handwriting-format.md). `vector_typography` also contains `size_px` (12–96, default 32),
 `zoom_percent` (10–800, default 100), `line_spacing` (100–180, default 150),
 `kerning` and `ligatures` (both default true). Pixel typography remains stored
 separately. **Shift+F7** or **Appearance → Text → Editor rendering** switches modes.

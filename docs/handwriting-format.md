@@ -6,7 +6,25 @@ stranger. The built-in ones are
 and [`cursive`](../crates/suviy-hand/hands/cursive), the plain hand.
 
 The format is at version 1 and still **unstable**: it may change until more faces use it.
-Suviy does not load faces from disk yet.
+
+## Trying a face in Suviy
+
+Put the folder into `hands` beside Suviy's settings:
+
+    ~/Library/Application Support/Texted/hands/my-hand/face.toml
+
+The folder may be a link to where you keep the face. It appears under its `name` in
+**F9 → Редактор → Текст → Шрифт** with Vector rendering, or as `hand:<id>` in
+`vector_typography.family`. Give a copy of a built-in face an `id` and a `name` of its own.
+
+Suviy reads a face again within about a second of a file being saved, and the text on screen
+changes at once. If a file has a mistake, the last good face stays and the status line names
+the file and line. Characters the face lacks are written by the plain hand. When the folder is
+gone, the text falls back to Caveat and the setting stays.
+
+A letter keeps its form when others are added, except where a new form takes its share.
+
+## The files
 
     face.toml       who the face is and how the pen is held
     rules.toml      which form a letter takes, and how capitals sweep out

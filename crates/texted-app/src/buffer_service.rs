@@ -76,8 +76,8 @@ pub struct Completion {
     pub result: Result<(), String>,
 }
 pub enum SubmitError {
-    Busy(Command),
-    Closed(Command),
+    Busy(Box<Command>),
+    Closed(Box<Command>),
 }
 struct Admission {
     next: u64,
@@ -110,7 +110,7 @@ impl BufferClient {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         if admission.pending >= PENDING_LIMIT {
-            return Err(SubmitError::Busy(command));
+            return Err(SubmitError::Busy(command.into()));
         }
         let document = admission.document
             + u64::from(matches!(
@@ -129,9 +129,11 @@ impl BufferClient {
                 admission.document = document;
                 Ok(sequence)
             }
-            Err(crossbeam_channel::TrySendError::Full(e)) => Err(SubmitError::Busy(e.command)),
+            Err(crossbeam_channel::TrySendError::Full(e)) => {
+                Err(SubmitError::Busy(e.command.into()))
+            }
             Err(crossbeam_channel::TrySendError::Disconnected(e)) => {
-                Err(SubmitError::Closed(e.command))
+                Err(SubmitError::Closed(e.command.into()))
             }
         }
     }

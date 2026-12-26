@@ -1071,6 +1071,11 @@ impl AppearanceUi {
     pub fn sliding(&self) -> bool {
         self.slide.is_some()
     }
+    /// Forgets the samples and the list of faces, which may have changed on disk.
+    pub(crate) fn forget_hands(&mut self) {
+        self.outline_previews.clear();
+        *self.font_choices.borrow_mut() = None;
+    }
     /// Why a text row has no effect with the chosen rendering or face.
     fn idle_row(&self, row: usize) -> Option<&'static str> {
         match row {
@@ -2023,7 +2028,7 @@ impl AppearanceUi {
                 .collect(),
             2 if self.settings.vector_editor() => {
                 let query = self.font_query.to_lowercase();
-                let mut choices: Vec<_> = crate::appearance::VectorFontFamily::ALL
+                let mut choices: Vec<_> = crate::appearance::VectorFontFamily::available()
                     .into_iter()
                     .filter(|v| v.name().to_lowercase().contains(&query))
                     .map(|v| Choice::new(v.name().into(), Value::VectorFont(v)))

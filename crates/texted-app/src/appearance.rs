@@ -629,8 +629,8 @@ impl Flourishes {
         *self == Self::default()
     }
 }
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(into = "String")]
 pub enum VectorFontFamily {
     #[default]
     CormorantGaramond,
@@ -638,6 +638,39 @@ pub enum VectorFontFamily {
     Cursive,
     Chancery,
     Bastarda,
+    /// A handwriting face from the user's own folder, by its id. It may be missing.
+    Own(crate::hands::library::HandId),
+}
+impl From<VectorFontFamily> for String {
+    fn from(family: VectorFontFamily) -> Self {
+        match family {
+            VectorFontFamily::CormorantGaramond => "cormorant_garamond".into(),
+            VectorFontFamily::Caveat => "caveat".into(),
+            VectorFontFamily::Cursive => "cursive".into(),
+            VectorFontFamily::Chancery => "chancery".into(),
+            VectorFontFamily::Bastarda => "bastarda".into(),
+            VectorFontFamily::Own(id) => format!("hand:{}", id.as_str()),
+        }
+    }
+}
+impl<'de> Deserialize<'de> for VectorFontFamily {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(from)?;
+        name.try_into().map_err(serde::de::Error::custom)
+    }
+}
+impl TryFrom<String> for VectorFontFamily {
+    type Error = String;
+    fn try_from(name: String) -> Result<Self, String> {
+        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if let Some(id) = name.strip_prefix("hand:") {
+            if (1..=64).contains(&id.len()) && id.chars().all(plain) {
+                return Ok(Self::Own(crate::hands::library::HandId::new(id)));
+            }
+        }
+        let known = Self::ALL.into_iter().find(|f| String::from(*f) == name);
+        known.ok_or_else(|| format!("unknown vector font family «{name}»"))
+    }
 }
 impl VectorFontFamily {
     pub const ALL: [Self; 5] = [
@@ -647,9 +680,14 @@ impl VectorFontFamily {
         Self::Chancery,
         Self::Bastarda,
     ];
+    /// The built-in families and the user's own faces.
+    pub fn available() -> Vec<Self> {
+        let own = crate::hands::library::ids().into_iter().map(Self::Own);
+        Self::ALL.into_iter().chain(own).collect()
+    }
     /// Whether letters are written by a pen here rather than taken from a font file.
     pub fn handwritten(self) -> bool {
-        matches!(self, Self::Cursive | Self::Chancery | Self::Bastarda)
+        !matches!(self, Self::CormorantGaramond | Self::Caveat)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -658,6 +696,7 @@ impl VectorFontFamily {
             Self::Cursive => "Почерк — прототип",
             Self::Chancery => "Канцелярський — прототип",
             Self::Bastarda => "Бастарда — прототип",
+            Self::Own(id) => crate::hands::library::name(id).unwrap_or_else(|| id.as_str()),
         }
     }
 }
@@ -1021,6 +1060,30 @@ mod tests {
 #[cfg(test)]
 mod editor_vector_compatibility {
     use super::*;
+    #[test]
+    fn families_keep_their_names_in_files() {
+        for (family, name) in VectorFontFamily::ALL.into_iter().zip([
+            "cormorant_garamond",
+            "caveat",
+            "cursive",
+            "chancery",
+            "bastarda",
+        ]) {
+            assert_eq!(serde_json::to_value(family).unwrap(), name);
+            let read: VectorFontFamily = serde_json::from_value(name.into()).unwrap();
+            assert_eq!(read, family);
+        }
+        let own: VectorFontFamily = serde_json::from_value("hand:my-hand-2".into()).unwrap();
+        assert_eq!(
+            own,
+            VectorFontFamily::Own(crate::hands::library::HandId::new("my-hand-2"))
+        );
+        assert!(own.handwritten());
+        assert_eq!(serde_json::to_value(own).unwrap(), "hand:my-hand-2");
+        for bad in ["hand:", "hand:../x", "hand:Я", "mine"] {
+            assert!(serde_json::from_value::<VectorFontFamily>(bad.into()).is_err());
+        }
+    }
     #[test]
     fn old_files_remain_pixel_and_vector_settings_round_trip_with_bounds() {
         let mut value: Appearance =
