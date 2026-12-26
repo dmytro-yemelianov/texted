@@ -13,7 +13,7 @@ mod face;
 mod folder;
 pub mod hands;
 pub mod proof;
-pub use face::{curve, Context, Error, Face, Flourishes, Source};
+pub use face::{curve, Context, Error, Face, Flourishes, Source, Tone};
 
 pub type Point = [f32; 2];
 /// Points of a pen's path, each with its pressure as a share of the pen's radius.
@@ -61,6 +61,8 @@ pub struct Writing {
     pub mark: bool,
     /// The stroke towards the next letter.
     pub connection: bool,
+    /// How the ink lies, if it is not even.
+    pub tone: Option<Tone>,
 }
 /// What a layer is, apart from its ink.
 struct Layer {
@@ -110,6 +112,7 @@ impl Writing {
             seconds: layer.seconds,
             mark: layer.mark,
             connection: layer.connection,
+            tone: None,
         })
     }
 }

@@ -79,12 +79,20 @@ pub(crate) fn paint(writing: Writing) -> Option<Arc<CachedGlyph>> {
         height,
         ..
     } = writing;
+    let mut mask = coverage(width, height, &strokes, radius)?;
+    if let Some(tone) = writing.tone {
+        for (i, ink) in mask.iter_mut().enumerate().filter(|(_, ink)| **ink > 0) {
+            let i = i as u32;
+            let share = tone.at((i % width) as f32, (i / width) as f32);
+            *ink = (f32::from(*ink) * share).round() as u8;
+        }
+    }
     Some(Arc::new(CachedGlyph {
         key: GlyphKey(crate::graphics::next_font_id(), 0),
         smooth: true,
         width,
         height,
-        coverage: coverage(width, height, &strokes, radius)?,
+        coverage: mask,
         pen: Some(Arc::new(WrittenStroke {
             plan: Arc::new(Plan::traced(width, height, &strokes, radius)),
             mark: writing.mark,

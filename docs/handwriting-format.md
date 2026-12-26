@@ -93,6 +93,16 @@ Its edge lies `angle` degrees from the line of writing, so a stroke is wide acro
 thin along it, and the letters need no widths. A width given to a point still holds as the least
 width there, which is how dots keep their weight.
 
+An optional `[ink]` makes the line less perfect. Everything is 0 unless given:
+
+| Property | Meaning |
+| --- | --- |
+| `contrast` | how much wider the way down is than the way up, as a share of the width |
+| `taper` | how far a free end thins out, in x-heights |
+| `tremor` | how far the hand shakes, in x-heights |
+| `rough` | how uneven the edge is, as a share of the width |
+| `pale` | how much paler the ink may get where it runs dry, from 0 to 1 |
+
 ## Letters
 
     letter д  width 0.88  entry 0.03,0.5  exit base
@@ -173,6 +183,62 @@ the others, 1 by default.
 The first rule that fits decides; without one, the weights do. `near` looks at the two
 characters on the left. There is no way to look right: ink on the page must not change when
 the next letter is typed.
+
+A `[[tail]]` is a way to end a word. Once a space follows, the letter's last stroke runs on:
+
+    [[tail]]
+    name = "scroll"
+    letters = "@round"
+    weight = 2
+    length = [0.9, 1.4]
+    rise = 0.6
+    curl = [0.8, 1.3]
+
+Every property but the name, letters and weight is a number or a range, and each writing takes
+its own value from the range. Lengths are in x-heights.
+
+| Property | Meaning |
+| --- | --- |
+| `length` | how far it runs to the right; required |
+| `rise` | how much higher it ends; below zero, lower |
+| `bend` | 0 rises evenly; the more, the later and the steeper |
+| `dip` | how far it sags on the way |
+| `waves`, `swell` | how many waves, and how high they are |
+| `loop`, `loop_at` | the radius of a loop on the way, below the line when negative, and its place from 0 to 1 |
+| `back`, `depth` | turns under and runs back this far, this deep |
+| `curl`, `radius` | the turns of a spiral at the end, to the right when negative, and its size |
+| `press`, `tip` | the width in the middle and at the end; a hairline unless given |
+
+Of several tails that suit a letter each writing takes one by `weight`. A tail needs a letter
+the pen leaves without lifting, and a face with joins at set heights has none.
+
+A `[[divider]]` is an ornament between the parts of a text or at its end. A line that holds
+nothing but its `mark` is written as the ornament:
+
+    [[divider]]
+    name = "fir"
+    mark = "***"
+    width = [6, 8]
+    rows = [6, 9]
+    narrow = 0.1
+    joined = true
+
+| Property | Meaning |
+| --- | --- |
+| `mark` | 3 to 8 signs |
+| `width` | the width of the first row; required |
+| `rows`, `gap` | strokes under each other, and how far apart |
+| `narrow` | how wide the last row is against the first |
+| `fade` | 1 narrows evenly; the less, the sooner |
+| `joined` | the pen zigzags from one row into the next |
+| `pieces` | dashes each row is broken into |
+| `dip`, `waves`, `swell` | how far a row sags, its waves and their height |
+| `loops`, `size` | loops along a row and their radius |
+| `curl`, `radius` | the turns of a spiral at each end, down when negative, and its size |
+| `press`, `tip` | the width in the middle and at the end |
+
+These too are numbers or ranges, except `mark` and `joined`. Of several dividers with one mark
+each writing takes one by `weight`. The text keeps its signs: the ornament is only how they look.
 
 `[sweeps.modest]`, `[sweeps.rich]` and `[sweeps.grand]` shape the flourishes of a capital that
 begins a word. The engine finds the free ends of its strokes; the numbers say how far the pen

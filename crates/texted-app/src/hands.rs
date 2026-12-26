@@ -61,7 +61,7 @@ impl<'a> Writer<'a> {
             size: 1.,
             drop: 0.,
         };
-        if !own.has(chars[at]) {
+        if !own.has(chars[at]) && !own.divides(chars) {
             let plain = hands::cursive();
             if !plain.has(chars[at]) {
                 return None;
@@ -134,6 +134,30 @@ mod tests {
     use super::*;
     use crate::{appearance::VectorTypography, editor_typography::VectorFont, graphics::DrawList};
 
+    #[test]
+    fn a_face_writes_its_own_ornament_for_signs_it_lacks() {
+        let own = Face::read(&suviy_hand::Source {
+            face: ("face.toml", "format = 1\nid = \"a\"\nname = \"A\"\nversion = \"1\"\nlicense = \"MIT\"\n[pen]\nx_height = 0.3\nbaseline = 0.76\nslant = 0.2\nhair = 0.03\n"),
+            rules: ("rules.toml", "[[divider]]\nname = \"fir\"\nmark = \"***\"\nwidth = 7\n"),
+            letters: &[("letters.txt", "letter о  width 1\n  form a\n    0,0 1,1\n")],
+        })
+        .unwrap();
+        let ink = |text: &str| -> Vec<usize> {
+            let chars: Vec<char> = text.chars().collect();
+            let layers = (0..chars.len()).map(|at| {
+                let Some(w) = Writer::new(&own, Default::default(), &chars, at) else {
+                    return 0;
+                };
+                assert!(w.face.advance(chars[at], w.context).unwrap() > 0.);
+                render(w.face, chars[at], w.context, 3, 40., Style::default()).len()
+            });
+            layers.collect()
+        };
+        assert_eq!(ink("***"), [0, 0, 1]);
+        // Among words the signs stay what they are.
+        assert!(!own.divides(&"***о".chars().collect::<Vec<_>>()));
+        assert_eq!(ink("***о")[3], 1);
+    }
     #[test]
     fn no_character_is_faint_on_small_text() {
         let letters = "абвгґдеєжзиіїйклмнопрстуфхцчшщьюяabcdefghijklmnopqrstuvwxyz";
