@@ -87,8 +87,9 @@ final class WritingTests: XCTestCase {
     }
 
     func testEnglishIsCorrectedAsInOtherApps() {
-        let ours = correct("teh freind ", latin: true, system: false)
-        let theirs = correct("teh freind ", latin: true, system: true)
+        // Words with one way to be right: the system makes now "the", now "ten" of "teh".
+        let ours = correct("freind becuase ", latin: true, system: false)
+        let theirs = correct("freind becuase ", latin: true, system: true)
         print("CORRECTED ours: \(ours)| system: \(theirs)|")
         XCTAssertEqual(ours, theirs)
     }
