@@ -12,6 +12,7 @@ mod cursive;
 mod face;
 mod folder;
 pub mod hands;
+pub mod own;
 pub mod proof;
 pub mod signs;
 mod tool;

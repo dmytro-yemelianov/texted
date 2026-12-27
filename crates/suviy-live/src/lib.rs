@@ -156,8 +156,8 @@ impl Live {
         Ok(())
     }
     /// Gives a face of the caller's own and writes with it.
-    pub fn set_face(&mut self, face: Face) {
-        self.own = Some(Arc::new(face));
+    pub fn set_face(&mut self, face: impl Into<Arc<Face>>) {
+        self.own = Some(face.into());
         self.options.hand = "own".into();
         self.page = None;
     }

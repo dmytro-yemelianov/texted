@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 use suviy_live::{Live, Options, Shape};
-use texted_app::embedded::{self, Reader};
+use texted_app::embedded::{self, own::Own, Reader};
 #[repr(C)]
 pub struct SuviyNext {
     pub again: bool,
@@ -278,8 +278,24 @@ fn sample(hand: usize, size: f32) -> Vec<Vec<[f32; 2]>> {
     let Some((id, name)) = embedded::hand(hand) else {
         return Vec::new();
     };
+    let Some(own) = embedded::own_hand(hand) else {
+        return outlines(id.into(), None, name, size);
+    };
+    outlines(String::new(), Some(own), name, size)
+}
+fn outlines(
+    hand: String,
+    face: Option<Arc<suviy_live::Face>>,
+    text: &str,
+    size: f32,
+) -> Vec<Vec<[f32; 2]>> {
+    let hand = if face.is_some() {
+        suviy_live::HANDS[0].into()
+    } else {
+        hand
+    };
     let options = Options {
-        hand: id.into(),
+        hand,
         size,
         life: 0.,
         ..Default::default()
@@ -287,7 +303,10 @@ fn sample(hand: usize, size: f32) -> Vec<Vec<[f32; 2]>> {
     let Ok(mut live) = Live::new(options) else {
         return Vec::new();
     };
-    live.set_text(name);
+    if let Some(face) = face {
+        live.set_face(face);
+    }
+    live.set_text(text);
     let shapes = live.page().shapes(|_| 1.);
     let outline = |shape| match shape {
         Shape::Ribbon(points) => points,
@@ -312,6 +331,101 @@ pub unsafe extern "C" fn suviy_sample(
 ) {
     for points in sample(hand, size) {
         take(context, points.as_ptr().cast(), points.len());
+    }
+}
+/// Opens the letters of the reader's own hand, kept beside the `settings` file.
+///
+/// # Safety
+/// `settings` must be a C string.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_own_open(settings: *const c_char) -> *mut Own {
+    // Safety: promised by the caller.
+    let path = unsafe { path(settings) };
+    path.map_or(ptr::null_mut(), |p| Box::into_raw(Box::new(Own::open(&p))))
+}
+/// # Safety
+/// `own` must come from `suviy_own_open` and not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_own_close(own: *mut Own) {
+    if !own.is_null() {
+        // Safety: promised by the caller.
+        drop(unsafe { Box::from_raw(own) });
+    }
+}
+/// The letters to write, groups on lines of their own; free it with `suviy_free`.
+#[no_mangle]
+pub extern "C" fn suviy_own_letters() -> *mut c_char {
+    text(embedded::own::LETTERS.join("\n"))
+}
+/// How often a letter is written.
+///
+/// # Safety
+/// `own` must come from `suviy_own_open`, as below.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_own_takes(own: *const Own, letter: u32) -> usize {
+    let letter = char::from_u32(letter);
+    // Safety: promised by the caller.
+    let own = unsafe { own.as_ref() };
+    own.zip(letter).map_or(0, |(own, ch)| own.takes(ch))
+}
+fn trouble(result: Result<(), String>) -> *mut c_char {
+    result.map_or_else(text, |()| ptr::null_mut())
+}
+/// Keeps one writing of a letter: `lengths[..tracks]` tells how many points each track has,
+/// `points` holds x, y and pressure of all of them. Null, or why it is not kept.
+///
+/// # Safety
+/// The arrays must be as long as this says.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_own_add(
+    own: *mut Own,
+    letter: u32,
+    points: *const [f32; 3],
+    lengths: *const usize,
+    tracks: usize,
+) -> *mut c_char {
+    // Safety: promised by the caller.
+    let own = unsafe { own.as_mut() };
+    let (Some(own), Some(ch)) = (own, char::from_u32(letter)) else {
+        return ptr::null_mut();
+    };
+    if points.is_null() || lengths.is_null() {
+        return ptr::null_mut();
+    }
+    let lengths = unsafe { std::slice::from_raw_parts(lengths, tracks) };
+    let all = unsafe { std::slice::from_raw_parts(points, lengths.iter().sum()) };
+    let mut rest = all.iter().copied();
+    let tracks = lengths.iter().map(|n| rest.by_ref().take(*n).collect());
+    trouble(own.add(ch, tracks.collect()))
+}
+/// Forgets the latest writing of a letter. Null, or why it could not.
+///
+/// # Safety
+/// `own` must come from `suviy_own_open`.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_own_take_back(own: *mut Own, letter: u32) -> *mut c_char {
+    // Safety: promised by the caller.
+    let own = unsafe { own.as_mut() };
+    let pair = own.zip(char::from_u32(letter));
+    trouble(pair.map_or(Ok(()), |(own, ch)| own.take_back(ch)))
+}
+/// Words by the hand as it is now, as `suviy_sample` gives them.
+///
+/// # Safety
+/// `take(context, points, count)` must only read the points during the call.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_own_sample(
+    own: *const Own,
+    size: f32,
+    context: *mut c_void,
+    take: extern "C" fn(*mut c_void, *const f32, usize),
+) {
+    // Safety: promised by the caller.
+    let own = unsafe { own.as_ref() };
+    if let Some((face, words)) = own.and_then(Own::sample) {
+        for points in outlines(String::new(), Some(face.into()), &words, size) {
+            take(context, points.as_ptr().cast(), points.len());
+        }
     }
 }
 /// Gives the file's bytes to `take`, which must copy them, and says whether the old encoding
