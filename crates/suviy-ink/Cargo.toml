@@ -1,0 +1,8 @@
+[package]
+name = "suviy-ink"
+description = "Paper with fibres, and what a pencil or a ballpoint leaves on it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
