@@ -58,11 +58,14 @@ final class ReaderController: UIViewController {
         paper.writing = { [weak self] writing in
             guard let self else { return }
             guard writing else { return navigationItem.rightBarButtonItems = nil }
+            let rest = UIBarButtonItem(title: "Готово", style: .done, target: self, action: #selector(rest))
+            // The row above the keyboard has them on iPhone.
+            guard traitCollection.userInterfaceIdiom != .phone else {
+                return navigationItem.rightBarButtonItems = [rest]
+            }
             let styles = UIBarButtonItem(image: UIImage(systemName: "pencil.and.outline"), menu: paper.styles())
             styles.accessibilityLabel = "Від руки"
-            navigationItem.rightBarButtonItems = [
-                UIBarButtonItem(title: "Готово", style: .done, target: self, action: #selector(rest)), styles,
-            ]
+            navigationItem.rightBarButtonItems = [rest, styles]
         }
         document.paper = paper
         document.told = { [weak self] in self?.tell($0) }

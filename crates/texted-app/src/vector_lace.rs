@@ -239,7 +239,7 @@ impl Layer {
                         .into()
                 };
                 let text: Vec<_> = body.chars().collect();
-                let shaped = font.shape(&body);
+                let shaped = font.shape_at(&body, (line.line_index, start));
                 let y = crate::editor_typography::row_origin_y(
                     line.y_px,
                     config,

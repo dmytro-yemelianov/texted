@@ -61,6 +61,8 @@ pub struct App {
     commands: bool,
     /// The system draws the controls and the text is only read; see `embedded.rs`.
     reading: bool,
+    /// Whether the signs of styles show around the caret. A page only read hides them all.
+    editing: bool,
     /// The text whose bytes the shell is writing to the file.
     writing: Option<texted_buffer::BufferSnapshot>,
     pending_open: std::collections::VecDeque<Action>,
@@ -234,6 +236,7 @@ impl App {
             tab_first: 0,
             commands: true,
             reading: false,
+            editing: true,
             writing: None,
             pending_open,
             closing: false,
@@ -959,6 +962,7 @@ impl App {
     /// Gives the whole window to the text and leaves the controls to the system.
     pub fn read_only(&mut self) {
         self.reading = true;
+        self.editing = false;
         self.session.viewport.reading = true;
     }
     /// Moves the page up by `dy` pixels; false when it is already at that end.
@@ -1990,6 +1994,7 @@ impl App {
             diagnostics: self.hud,
             block: p.selection.mode == texted_app::selection::SelectionMode::Block,
             commands: self.commands,
+            styles: texted_app::styles::at(&p.snapshot, &p.selection),
         }
     }
     fn menu_command(&mut self, command: MenuCommand) {
@@ -2869,7 +2874,7 @@ impl App {
         self.session.viewport.typewriter = self.appearance.settings.typewriter;
         self.session.viewport.writing_columns = self.appearance.settings.writing_columns;
         let p = self.session.buffer.client.latest();
-        self.font.bind_snapshot(&p.snapshot);
+        self.font.bind_snapshot(&p.snapshot, self.editing);
         let initials = self.appearance.settings.editor_initial_style;
         self.session.viewport.initials = initials.layout(
             self.appearance.settings.editor_initials && !self.window.is_terminal(),

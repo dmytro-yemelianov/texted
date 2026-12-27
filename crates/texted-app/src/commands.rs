@@ -86,6 +86,8 @@ pub enum EditorCommand {
     /// Puts the signs of a style, by its place in `suviy_hand::signs::Style::ALL`, around the
     /// selection or the word at the caret, or takes them away.
     Sign(usize),
+    /// Takes every style from the selection or the stretch the caret stands in.
+    ClearSigns,
     /// Removes spaces and tabs at the end of every line.
     TrimTrailingWhitespace,
 }

@@ -144,6 +144,35 @@ final class WritingTests: XCTestCase {
     }
 
     /// Runs last: after a hardware key the keyboard on the screen has no Latin side any more.
+    func testTheRowAboveTheKeyboardOfAPhone() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPad has a row of its own")
+        open((1...60).map { "Лист \($0)." }.joined(separator: "\n"))
+        touch(40, Double(paper.frame.height) - 60)
+        let strike = app.buttons["Закреслити"], undo = app.buttons["Скасувати"]
+        XCTAssertTrue(strike.waitForExistence(timeout: 10))
+        XCTAssertFalse(undo.isEnabled)
+        strike.tap()
+        wait { self.text.contains("~~Лист~~") }
+        Thread.sleep(forTimeInterval: 2)
+        keep("row")
+        undo.tap()
+        wait { !self.text.contains("~~") }
+        app.buttons["Повторити"].tap()
+        wait { self.text.contains("~~Лист~~") }
+        // The last styles are further along the row.
+        app.buttons["Вичоркати"].swipeLeft()
+        app.buttons["Написати з натиском"].tap()
+        wait { self.text.contains("**~~Лист~~**") }
+        // The keys of what the word has are on, and one key takes it all away.
+        let press = app.buttons["Написати з натиском"], clear = app.buttons["Очистити форматування"]
+        XCTAssertTrue(press.isSelected && app.buttons["Закреслити"].isSelected)
+        XCTAssertFalse(app.buttons["Обвести"].isSelected)
+        keep("row-end")
+        clear.tap()
+        wait { !self.text.contains("~~") && !self.text.contains("**") }
+        XCTAssertFalse(press.isSelected || clear.isEnabled)
+    }
+
     /// Touches only: after a hardware key the simulator hides the keyboard on the screen from
     /// the tests that follow.
     func testLinesAreDrawnByHand() {
@@ -153,7 +182,8 @@ final class WritingTests: XCTestCase {
         let styles = app.navigationBars.buttons["Від руки"]
         func choose(_ name: String) {
             styles.tap()
-            let item = app.buttons[name]
+            // The row above the keyboard has buttons with the same names.
+            let item = app.collectionViews.buttons[name].firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
             keep("styles")
             item.tap()
@@ -168,6 +198,11 @@ final class WritingTests: XCTestCase {
         wait { self.text == "Синє море" }
         choose("Обвести")
         wait { self.text == "((Синє)) море" }
+        app.buttons["Обвести"].firstMatch.tap()
+        wait { self.text == "Синє море" }
+        app.buttons["Вичоркати"].firstMatch.tap()
+        wait { self.text == "##Синє## море" }
+        keep("shortcuts")
     }
 
     func testWithAHardwareKeyboard() {

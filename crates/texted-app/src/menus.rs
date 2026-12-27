@@ -3,6 +3,8 @@ use texted_app::{
     commands::{DeleteUnit, EditorCommand},
     input::{FileIntent, Intent},
 };
+/// What takes the styles away.
+pub(crate) const CLEAR: &str = "Очистити форматування";
 /// What the styles of `suviy_hand::signs::Style::ALL` are called, in the same order. The
 /// editor does not lift words above the line, so the last has no command.
 pub(crate) const SIGNS: [&str; 9] = [
@@ -44,6 +46,7 @@ pub enum MenuCommand {
     TrimTrailingSpaces,
     /// A style by its place in [`SIGNS`].
     Sign(usize),
+    ClearSigns,
     GoToLine,
     Find,
     Replace,
@@ -100,6 +103,7 @@ impl MenuCommand {
                 up: self == MoveLineUp,
             }),
             TrimTrailingSpaces => Intent::Edit(EditorCommand::TrimTrailingWhitespace),
+            ClearSigns => Intent::Edit(EditorCommand::ClearSigns),
             Sign(style) => Intent::Edit(EditorCommand::Sign(style)),
             GoToLine => Intent::GoToLine,
             Find => Intent::Find,
@@ -145,6 +149,8 @@ pub(crate) struct MenuState {
     pub diagnostics: bool,
     pub block: bool,
     pub commands: bool,
+    /// The styles at the caret, a bit for each, and whether there is one to clear.
+    pub styles: (u16, bool),
 }
 impl MenuState {
     pub fn enabled(self, command: MenuCommand) -> bool {
@@ -171,6 +177,7 @@ impl MenuState {
             Redo => self.editable && self.can_redo,
             Cut | Copy => self.editable && self.clipboard_available && self.selected,
             Delete => self.editable && self.selected,
+            ClearSigns => self.editable && self.styles.1,
             Paste => self.editable && self.clipboard_available,
             Next | Previous => self.editable && self.has_query,
             _ => self.editable,
@@ -186,6 +193,7 @@ impl MenuState {
             MenuCommand::Diagnostics => Some(self.diagnostics),
             MenuCommand::Block => Some(self.block),
             MenuCommand::Commands => Some(self.commands),
+            MenuCommand::Sign(style) => Some(self.styles.0 & 1 << style != 0),
             _ => None,
         }
     }
@@ -359,6 +367,8 @@ mod mac {
                 };
                 add(&hand, Sign(style), label, shortcut)?;
             }
+            hand.append(&sep()).map_err(|e| e.to_string())?;
+            add(&hand, ClearSigns, CLEAR, Some((cmd, Code::Backslash)))?;
             add(&search, Find, "Знайти…", Some((cmd, Code::KeyF)))?;
             add(&search, Replace, "Замінити…", Some((cmd, Code::KeyR)))?;
             add(

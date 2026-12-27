@@ -55,11 +55,14 @@ impl App {
         let p = self.text();
         let view = &self.session.viewport;
         if view.current.as_ref().is_some_and(|frame| {
-            frame.revision == p.snapshot.revision && view.stands_at(&frame.config)
+            let caret = p.snapshot.offset_to_line_col(p.snapshot.cursor_offset);
+            frame.revision == p.snapshot.revision
+                && (frame.cur_line, frame.cur_col) == caret
+                && view.stands_at(&frame.config)
         }) {
             return;
         }
-        self.font.bind_snapshot(&p.snapshot);
+        self.font.bind_snapshot(&p.snapshot, self.editing);
         let (width, height) = self.document_size();
         let frame =
             self.session
@@ -184,6 +187,16 @@ impl App {
     pub fn style(&mut self, style: usize) -> bool {
         self.now(EditorCommand::Sign(style))
     }
+    /// Takes every style from the selection or the stretch the caret stands in.
+    pub fn clear_styles(&mut self) -> bool {
+        self.now(EditorCommand::ClearSigns)
+    }
+    /// The styles all of the selection has, or the place of the caret, a bit for each; and
+    /// whether there is one to clear.
+    pub fn styles_here(&self) -> (u16, bool) {
+        let p = self.text();
+        texted_app::styles::at(&p.snapshot, &p.selection)
+    }
     pub fn undo(&mut self, back: bool) -> bool {
         self.now(if back {
             EditorCommand::Undo
@@ -247,6 +260,17 @@ impl App {
         let view = &self.session.viewport;
         let (line, col) = view.point(x, y + view.shift());
         units(snap, snap.line_col_to_offset(line, col))
+    }
+    /// Whether someone writes now. The signs of styles show around the caret only then.
+    pub fn set_editing(&mut self, editing: bool) {
+        if self.editing == editing {
+            return;
+        }
+        self.editing = editing;
+        // The rows may break elsewhere now.
+        self.session.viewport.hold();
+        self.session.viewport.current = None;
+        self.window.request_redraw();
     }
     /// Something of the shell, such as a keyboard, covers the page's last `pixels`.
     pub fn cover(&mut self, pixels: f32) {

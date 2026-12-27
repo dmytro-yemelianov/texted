@@ -99,6 +99,9 @@ fn shortcut(input: &KeyInput<'_>) -> Option<Intent> {
         return Some(Intent::Print);
     }
     match input.physical {
+        PhysicalKey::Code(KeyCode::Backslash) => {
+            return Some(Intent::Edit(EditorCommand::ClearSigns))
+        }
         PhysicalKey::Code(KeyCode::Comma) => return Some(Intent::ToggleAppearance),
         PhysicalKey::Code(KeyCode::Equal | KeyCode::NumpadAdd) => return Some(Intent::Zoom(1)),
         PhysicalKey::Code(KeyCode::Minus | KeyCode::NumpadSubtract) => {

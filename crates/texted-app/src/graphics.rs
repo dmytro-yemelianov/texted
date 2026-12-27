@@ -269,7 +269,7 @@ impl FontEngine {
                 if text.len_chars() > texted_layout::WORD_WRAP_LIMIT {
                     text.len_chars() as f32 * m.maximum_advance()
                 } else {
-                    m.measure(&text.to_string())
+                    m.measure_at(&text.to_string(), (line, 0))
                         .carets
                         .last()
                         .copied()
@@ -277,10 +277,15 @@ impl FontEngine {
                 }
             })
     }
-    pub(crate) fn bind_snapshot(&mut self, snapshot: &texted_buffer::BufferSnapshot) {
+    pub(crate) fn bind_snapshot(
+        &mut self,
+        snapshot: &texted_buffer::BufferSnapshot,
+        editing: bool,
+    ) {
         if let Some(font) = &mut self.vector {
             if font.settings.family.handwritten() {
                 font.source = Some(snapshot.clone());
+                font.editing = editing;
             }
         }
     }

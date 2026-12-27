@@ -26,7 +26,7 @@ keys! {
 }
 keys! {
     /// Where a key sits on a US keyboard, whatever the layout writes.
-    KeyCode: KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ ArrowDown ArrowUp Backspace BracketLeft BracketRight Comma Delete Digit0 End Enter Equal Escape F6 F7 F12 Home Minus Numpad0 NumpadAdd NumpadSubtract PageDown PageUp Tab
+    KeyCode: KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ ArrowDown ArrowUp Backspace BracketLeft BracketRight Backslash Comma Delete Digit0 End Enter Equal Escape F6 F7 F12 Home Minus Numpad0 NumpadAdd NumpadSubtract PageDown PageUp Tab
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {

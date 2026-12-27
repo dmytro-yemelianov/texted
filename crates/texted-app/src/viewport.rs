@@ -376,7 +376,10 @@ impl Viewport {
             if snap_horizontal {
                 let text = snap.line(cur_line);
                 let caret = if text.len_chars() <= texted_layout::WORD_WRAP_LIMIT {
-                    let metrics = font.measurer().unwrap().measure(&text.to_string());
+                    let metrics = font
+                        .measurer()
+                        .unwrap()
+                        .measure_at(&text.to_string(), (cur_line, 0));
                     metrics.carets[cur_col.min(metrics.carets.len() - 1)]
                 } else {
                     cur_col as f32 * font.measurer().unwrap().maximum_advance()

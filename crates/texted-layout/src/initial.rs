@@ -21,6 +21,7 @@ pub struct Visible {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Flow {
     ch: char,
+    line: usize,
     col: usize,
     seed: Option<u32>,
     prefix: f32,
@@ -29,14 +30,19 @@ pub(crate) struct Flow {
     pub(crate) rows: usize,
     inset: f32,
 }
-fn xs(text: &str, c: &ViewportConfig, m: Option<&dyn TextMeasurer>) -> Vec<f32> {
+fn xs(
+    text: &str,
+    place: (usize, usize),
+    c: &ViewportConfig,
+    m: Option<&dyn TextMeasurer>,
+) -> Vec<f32> {
     m.map_or_else(
         || {
             (0..=text.chars().count())
                 .map(|i| i as f32 * c.char_width_px)
                 .collect()
         },
-        |m| m.measure(text).carets.to_vec(),
+        |m| m.measure_at(text, place).carets.to_vec(),
     )
 }
 fn blank(snap: &BufferSnapshot, line: usize) -> bool {
@@ -133,13 +139,14 @@ impl Flow {
         let rows = usize::from(c.initials.lines.clamp(2, 4));
         let height = c.line_height_px * (rows - 1) as f32 + c.initials.em_px.max(1.0);
         let width = height * 0.85;
-        let prefix = *xs(&prefix, c, m).last()?;
+        let prefix = *xs(&prefix, (line, 0), c, m).last()?;
         let inset = prefix + width + c.char_width_px;
         if inset >= (c.width_px - c.text_x() - 8.0) * 0.45 {
             return None;
         }
         Some(Self {
             ch,
+            line,
             col,
             seed: snap
                 .paragraphs
@@ -171,8 +178,9 @@ impl Flow {
         let chars: Vec<_> = text.chars().collect();
         let skip = self.col + 1;
         let body: String = chars[skip..].iter().collect();
-        let measured = xs(&body, c, m);
-        let breaks = m.map(|m| m.measure(&body).breaks);
+        let place = (self.line, skip);
+        let measured = xs(&body, place, c, m);
+        let breaks = m.map(|m| m.measure_at(&body, place).breaks);
         let mut starts = vec![0];
         let mut start = skip;
         let mut previous = skip;
@@ -215,6 +223,7 @@ impl Flow {
     pub fn carets(
         self,
         text: &str,
+        start: usize,
         row: usize,
         c: &ViewportConfig,
         m: Option<&dyn TextMeasurer>,
@@ -222,12 +231,14 @@ impl Flow {
         if row == 0 {
             let prefix: String = text.chars().take(self.col).collect();
             let body: String = text.chars().skip(self.col + 1).collect();
-            let mut result = xs(&prefix, c, m);
-            result.extend(xs(&body, c, m).into_iter().map(|x| self.inset + x));
+            let mut result = xs(&prefix, (self.line, 0), c, m);
+            let body = xs(&body, (self.line, self.col + 1), c, m);
+            result.extend(body.into_iter().map(|x| self.inset + x));
             result
         } else {
             let inset = if row < self.rows { self.inset } else { 0.0 };
-            xs(text, c, m).into_iter().map(|x| inset + x).collect()
+            let xs = xs(text, (self.line, start), c, m);
+            xs.into_iter().map(|x| inset + x).collect()
         }
     }
 }
