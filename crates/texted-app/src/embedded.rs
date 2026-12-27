@@ -6,6 +6,7 @@ use crate::{
     cursor_ui::Shape,
     events::{Event, WindowEvent},
     gpu,
+    lace::sparks::Motion,
     surface::{Host, PhysicalSize, Renderer, SystemWindow},
     Wake,
 };
@@ -151,6 +152,17 @@ impl Reader {
         if percent != self.zoom() {
             self.app
                 .restyle(|look| look.vector_typography.zoom_percent = percent);
+        }
+    }
+    /// Whether a pen writes each new letter, or letters appear at once.
+    pub fn set_pen(&mut self, writes: bool) {
+        let mut visuals = self.app.settings().visuals();
+        let styles = &mut visuals.lace.styles;
+        styles.caret_sparks = writes;
+        styles.typing_particles.motion = Motion::Pen.into();
+        styles.typing_particles.guide = false;
+        if self.app.settings().visuals.as_ref() != Some(&visuals) {
+            self.app.restyle(|look| look.visuals = Some(visuals));
         }
     }
     /// Follows the system between light and dark.
@@ -358,6 +370,51 @@ mod tests {
         let (mut missing, root) = self::reader("save-missing", None);
         assert!(missing.page().contents().is_err() && !missing.page().unsaved());
         drop(missing);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn the_pen_writes_new_letters_and_leaves_the_others_alone() {
+        let (mut reader, root) = reader("pen", Some("Мамо, пвіт тут"));
+        reader.set_pen(true);
+        settle(&mut reader);
+        let queue = |reader: &mut Reader| {
+            settle(reader);
+            reader.page().pen_queue()
+        };
+        assert!(reader.page().select(5..5));
+        assert_eq!(queue(&mut reader), "", "a tap writes nothing");
+        assert!(reader.page().replace(6..10, "привіт"));
+        assert_eq!(
+            queue(&mut reader),
+            "",
+            "a correction leaves the word's end alone"
+        );
+        assert!(reader.page().erase());
+        assert_eq!(queue(&mut reader), "", "nor does an eraser write");
+        for letter in ["д", "о", "м"] {
+            assert!(reader.page().write(letter));
+        }
+        assert_eq!(queue(&mut reader), "дом");
+        assert!(reader.frame().after < 0.02, "the stroke grows smoothly");
+        reader.set_pen(false);
+        assert!(reader.page().write("я"));
+        assert!(!queue(&mut reader).contains('я'));
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_row_ends_on_itself_even_where_a_long_line_wraps() {
+        let text = "Довгий рядок про дорогу додому, де чекають. ".repeat(6);
+        let (mut reader, root) = reader("rows", Some(&text));
+        let page = reader.page();
+        let [_, top, _, high] = page.caret_box(3);
+        let end = page.nearest(900.0, top + high / 2.0);
+        assert!(end > 3 && end < page.len() / 2);
+        assert_eq!(page.caret_box(end)[1], top, "the end of the first row");
+        let next = page.nearest(0.0, top + high * 1.5);
+        assert_eq!(page.caret_box(next)[1], top + high);
+        assert!(next > end && next <= end + 1, "{end} {next}");
+        drop(reader);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

@@ -59,6 +59,7 @@ final class WritingTests: XCTestCase {
         touch(Double(paper.frame.width) - 60, 20)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         press(" з моря")
+        keep("pen")
         wait { self.text == "Мамо, пишу тобі з моря" }
         keep("written")
     }
@@ -140,5 +141,59 @@ final class WritingTests: XCTestCase {
         app.buttons["Інша програма"].tap()
         wait { self.text == "Мамо, я вдома" }
         keep("other-program")
+    }
+
+    /// Runs last: after a hardware key the keyboard on the screen has no Latin side any more.
+    func testWithAHardwareKeyboard() {
+        open("Мамо, пишу тобі")
+        touch(Double(paper.frame.width) - 60, 20)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let left = XCUIKeyboardKey.leftArrow.rawValue, right = XCUIKeyboardKey.rightArrow.rawValue
+        paper.typeKey(left, modifierFlags: .option)
+        paper.typeText("ще ")
+        wait { self.text == "Мамо, пишу ще тобі" }
+        paper.typeKey("a", modifierFlags: .command)
+        paper.typeKey("c", modifierFlags: .command)
+        paper.typeKey(right, modifierFlags: [])
+        paper.typeKey("v", modifierFlags: .command)
+        wait { self.text == "Мамо, пишу ще тобіМамо, пишу ще тобі" }
+        paper.typeKey("z", modifierFlags: .command)
+        wait { self.text == "Мамо, пишу ще тобі" }
+        paper.typeKey(left, modifierFlags: [.option, .shift])
+        paper.typeText("вам")
+        wait { self.text == "Мамо, пишу ще вам" }
+        paper.typeKey(left, modifierFlags: .command)
+        // Already at the edge, it stays there.
+        paper.typeKey(left, modifierFlags: .command)
+        paper.typeText("О, ")
+        wait { self.text == "О, Мамо, пишу ще вам" }
+        paper.typeText("\n")
+        wait { self.text == "О, \nМамо, пишу ще вам" }
+        paper.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
+        paper.typeText("!")
+        wait { self.text == "!О, \nМамо, пишу ще вам" }
+        paper.typeKey(right, modifierFlags: .command)
+        paper.typeText("так")
+        wait { self.text == "!О, так\nМамо, пишу ще вам" }
+        keep("hardware-keyboard")
+    }
+
+    /// Return on a hardware keyboard does here what it does in the system's own text view.
+    func testWithTheReturnOfAHardwareKeyboard() {
+        let results = [false, true].map { system -> String in
+            app.launchEnvironment["SUVIY_WRITE"] = system ? "system" : nil
+            app.launchEnvironment["SUVIY_TEXT"] = "Так"
+            app.launch()
+            let field = system ? app.textViews["system"] : paper
+            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            field.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: Double(field.frame.width) - 60, dy: 20)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+            field.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+            field.typeText("і")
+            Thread.sleep(forTimeInterval: 1)
+            return field.value as? String ?? ""
+        }
+        print("CORRECTED return ours: \(results[0].debugDescription) | system: \(results[1].debugDescription)")
+        XCTAssertEqual(results[0], results[1])
     }
 }
