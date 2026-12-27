@@ -129,7 +129,7 @@ final class Bar: UIInputView {
                 .font: UIFont.systemFont(ofSize: 21, weight: heavy ? .heavy : .regular),
             ])
             let box = letter.size()
-            letter.draw(at: CGPoint(x: (size.width - box.width) / 2, y: 1))
+            letter.draw(at: CGPoint(x: (size.width - box.width) / 2, y: style == 9 ? -5 : 1))
             let line = UIBezierPath()
             func stroke(_ points: [(Double, Double)]) {
                 line.move(to: CGPoint(x: points[0].0, y: points[0].1))
@@ -155,6 +155,7 @@ final class Bar: UIInputView {
                 }
             case 6: line.append(UIBezierPath(ovalIn: CGRect(x: 4, y: 5, width: 22, height: 21)))
             case 7: stroke([(5, 6), (25, 5.5), (25, 25), (5.5, 25.5), (5, 6)])
+            case 9: stroke([(9.5, 29), (15, 21), (20.5, 29)])
             default: break
             }
             line.lineWidth = 1.6

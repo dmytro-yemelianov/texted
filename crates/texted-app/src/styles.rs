@@ -1,7 +1,10 @@
 //! The styles drawn by hand, as the caret and the selection meet them.
 use crate::selection::{SelectionMode, SelectionState};
 use std::ops::Range;
-use suviy_hand::signs::{self, Style};
+use suviy_hand::{
+    signs::{self, Style},
+    Over,
+};
 use texted_buffer::BufferSnapshot;
 
 /// Longer lines and selections of more lines are not searched for signs.
@@ -25,9 +28,7 @@ impl Part {
         } else {
             Vec::new()
         };
-        let mut pairs = signs::pairs(&text);
-        // Words above the line are more than a look, so no style touches them.
-        pairs.retain(|p| p.0 != Style::Insert);
+        let pairs = signs::pairs(&text);
         let range = range.start.min(text.len())..range.end.min(text.len());
         Self {
             line,
@@ -130,8 +131,60 @@ pub(crate) fn at(snap: &BufferSnapshot, selection: &SelectionState) -> (u16, boo
     let styles = Style::ALL.iter().map(|s| s.0).filter(|&s| on(s));
     (
         styles.fold(0, |bits, s| bits | s.bit()),
-        parts.iter().any(|p| p.met().next().is_some()),
+        parts.iter().any(|p| p.met().any(|p| look(p.0))),
     )
+}
+
+/// Words above the line are more than a look, so they are not cleared with the others.
+fn look(style: Style) -> bool {
+    style != Style::Insert
+}
+/// Where words above the line begin when none are chosen for it: in the gap at the caret, or
+/// over the struck out words that are selected or hold the caret. Gives the place, what to put
+/// there and how many characters of it stay behind the caret.
+pub(crate) fn opening(
+    snap: &BufferSnapshot,
+    selection: &SelectionState,
+) -> Option<((usize, usize), String, usize)> {
+    let parts = parts(snap, selection);
+    let [part] = &parts[..] else { return None };
+    let struck = [Over::Strike, Over::Scribble, Over::Crosses].map(Style::Over);
+    let caret = part.range.is_empty();
+    if part.has(Style::Insert) {
+        return None;
+    }
+    let mut at = part.range.start;
+    if let Some(style) = struck.into_iter().find(|&s| part.has(s)) {
+        at = part.met().filter(|p| p.0 == style).map(|p| p.1.end).max()?;
+        // Behind the signs of its other styles too.
+        while let Some(sign) = part.sign_at(at) {
+            at = sign.end;
+        }
+    } else {
+        let word = |at: Option<usize>| {
+            at.and_then(|at| part.text.get(at))
+                .is_some_and(|c| c.is_alphanumeric())
+        };
+        // A whole word was meant.
+        if !caret || word(at.checked_sub(1)) && word(Some(at)) {
+            return None;
+        }
+    }
+    let line_end = |c: &char| matches!(c, '\n' | '\r');
+    let before = at > 0 && !part.text[at - 1].is_whitespace();
+    let after = part.text.get(at).filter(|c| !line_end(c));
+    let after = after.is_some_and(|c| c.is_alphanumeric() || part.sign_at(at).is_some());
+    let [before, after] = [before, after].map(|gap| if gap { " " } else { "" });
+    let back = 2 + after.len();
+    Some(((part.line, at), format!("{before}{{{{}}}}{after}"), back))
+}
+/// Where signs for words above the line stand with nothing between them, around the caret.
+pub(crate) fn unused(snap: &BufferSnapshot, selection: &SelectionState) -> Option<(usize, usize)> {
+    let parts = parts(snap, selection);
+    let part = parts.first().filter(|p| p.range.is_empty())?;
+    let at = part.range.start.checked_sub(2)?;
+    let signs = part.text.get(at..at + 4)?;
+    (signs == ['{', '{', '}', '}']).then_some((part.line, at))
 }
 
 /// A change to two characters of a line: signs go in or out.
@@ -166,7 +219,7 @@ pub(crate) fn changes(
                 sign,
             });
         };
-        let mine = |p: &&(Style, Range<usize>)| style.is_none_or(|s| s.0 == p.0);
+        let mine = |p: &&(Style, Range<usize>)| style.map_or(look(p.0), |s| s.0 == p.0);
         let mut gone: Vec<Range<usize>> = part.met().filter(mine).map(|p| p.1.clone()).collect();
         if let (Some((_, _, [open, close])), false) = (style, away) {
             let mut range = part.range.clone();

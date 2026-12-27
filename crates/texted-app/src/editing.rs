@@ -286,6 +286,26 @@ impl EditorModel {
     /// takes it away if all of it has the style. No style takes every one away.
     fn sign(&mut self, style: Option<usize>) {
         let snap = self.buffer.create_snapshot();
+        let above = suviy_hand::signs::Style::Insert;
+        if style.is_some_and(|at| {
+            suviy_hand::signs::Style::ALL
+                .get(at)
+                .is_some_and(|s| s.0 == above)
+        }) {
+            if let Some((line, col)) = crate::styles::unused(&snap, &self.selection) {
+                let at = |col| snap.line_col_to_offset(line, col);
+                self.buffer.delete(at(col), at(col + 4));
+                return;
+            }
+            if let Some(((line, col), signs, back)) = crate::styles::opening(&snap, &self.selection)
+            {
+                let at = snap.line_col_to_offset(line, col);
+                self.selection.mode = SelectionMode::None;
+                self.buffer.insert(at, &signs);
+                self.buffer.set_cursor_offset(at + signs.len() - back);
+                return;
+            }
+        }
         let (changes, caret) = crate::styles::changes(&snap, &self.selection, style);
         if changes.is_empty() {
             return;
@@ -1013,7 +1033,7 @@ two",
 
         // In a stretch of several words one press takes it from all, and the caret stays.
         let mut e = start("а __синє море__ {{б}}");
-        for (place, on) in [(1, 0), (2, 1), (6, 1), (15, 1), (16, 0), (18, 0)] {
+        for (place, on) in [(1, 0), (2, 1), (6, 1), (15, 1), (16, 512), (18, 512)] {
             caret(&mut e, place);
             assert_eq!(at(&e).0, on, "{place}");
         }
@@ -1055,5 +1075,49 @@ two",
         assert_eq!(at(&e), (0, true));
         e.apply(EditorCommand::ClearSigns).unwrap();
         assert_eq!(text(&e), "а б\n\nв");
+    }
+    #[test]
+    fn words_are_put_in_above_a_gap_and_above_struck_out_words() {
+        // `|` is the caret, or two around a selection.
+        let press = |text: &str| {
+            let places: Vec<_> = text.match_indices('|').map(|(at, _)| at).collect();
+            let mut e = EditorModel::new(ropey::Rope::from_str(&text.replace('|', "")));
+            e.buffer.set_cursor_offset(places[0]);
+            if let Some(end) = places.get(1) {
+                e.select_offsets(places[0], end - 1);
+            }
+            e.apply(EditorCommand::Sign(9)).unwrap();
+            let snap = e.buffer.create_snapshot();
+            let mut now = snap.content.to_string();
+            now.insert(snap.cursor_offset, '|');
+            (now, e)
+        };
+        for (before, after) in [
+            // Between words, with gaps where there were none.
+            ("синє | море", "синє {{|}} море"),
+            ("синє| море", "синє {{|}} море"),
+            ("синє |море", "синє {{|}} море"),
+            ("синє|, море", "синє {{|}}, море"),
+            ("синє|\nморе", "синє {{|}}\nморе"),
+            ("|синє", "{{|}} синє"),
+            // Over what is struck out, wherever the caret is in it.
+            ("~~си|нє~~ море", "~~синє~~ {{|}} море"),
+            ("**~~синє~~|** море", "**~~синє~~** {{|}} море"),
+            ("|##синє##| море", "##синє## {{|}} море"),
+            // A word or a selection goes up itself, and comes down again.
+            ("си|нє море", "{{синє}}| море"),
+            ("|синє море|", "{{синє море|}}"),
+            ("{{си|нє}} море", "си|нє море"),
+            ("синє {{|}} море", "синє | море"),
+        ] {
+            assert_eq!(press(before).0, after, "{before}");
+        }
+        let (_, mut e) = press("~~синє~~| море");
+        e.apply(EditorCommand::Insert("тепле".into())).unwrap();
+        let text = |e: &EditorModel| e.buffer.create_snapshot().content.to_string();
+        assert_eq!(text(&e), "~~синє~~ {{тепле}} море");
+        e.apply(EditorCommand::Undo).unwrap();
+        e.apply(EditorCommand::Undo).unwrap();
+        assert_eq!(text(&e), "~~синє~~ море");
     }
 }

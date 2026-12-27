@@ -277,6 +277,12 @@ impl FontEngine {
                 }
             })
     }
+    /// Where words above the line are drawn, and where their end is in the document.
+    pub(crate) fn lifted(&mut self) -> Vec<([f32; 4], (usize, usize))> {
+        self.vector
+            .as_mut()
+            .map_or_else(Vec::new, |font| std::mem::take(&mut font.lifted))
+    }
     pub(crate) fn bind_snapshot(
         &mut self,
         snapshot: &texted_buffer::BufferSnapshot,
@@ -286,6 +292,7 @@ impl FontEngine {
             if font.settings.family.handwritten() {
                 font.source = Some(snapshot.clone());
                 font.editing = editing;
+                font.lifted.clear();
             }
         }
     }

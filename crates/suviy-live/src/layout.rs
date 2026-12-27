@@ -1,6 +1,7 @@
 //! From characters to strokes on a page.
 use crate::{ink::*, Align, Letter, Options};
 use std::ops::Range;
+use suviy_hand::signs::{RAISED, SMALL};
 use suviy_hand::{noise, Context, Face, Flourishes, Over, Style, Writing};
 
 /// Letters are written at this size and then scaled, for the engine rounds thin ink up to
@@ -153,10 +154,6 @@ fn wave(seed: u32, x: f32) -> f32 {
     let value = |i: f32| noise(seed ^ (i as i32 as u32).wrapping_mul(0x9e37_79b9));
     value(at) * (1. - t) + value(at + 1.) * t
 }
-
-/// Words above the line are this small, and their baseline is this high, in ems.
-const SMALL: f32 = 0.62;
-const RAISED: f32 = 0.56;
 
 /// Words put in above the line, before the letter `at` of the others.
 struct Insertion {
