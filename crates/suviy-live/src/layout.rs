@@ -216,7 +216,114 @@ fn lift(letters: &[Letter]) -> (Vec<Letter>, Vec<usize>, Vec<Insertion>) {
     (rest, places, insertions)
 }
 
+/// The bit of letters that were rubbed out before the word after them was written in their
+/// place. No sign stands for it: only slips make them.
+pub(crate) const ERASED: u16 = 1 << 15;
+/// Seconds the rubber takes for a word.
+const RUB: f64 = 1.4;
+
 pub(crate) fn write(face: &Face, options: &Options, letters: &[Letter]) -> Page {
+    if letters.iter().all(|l| l.styles & ERASED == 0) {
+        return written(face, options, letters);
+    }
+    let (mut rest, mut places, mut gone) = (Vec::new(), Vec::new(), Vec::new());
+    let mut from = 0;
+    for run in letters.chunk_by(|a, b| (a.styles ^ b.styles) & ERASED == 0) {
+        if run[0].styles & ERASED != 0 {
+            gone.push((rest.len(), from, run));
+        } else {
+            rest.extend_from_slice(run);
+            places.extend(from..from + run.len());
+        }
+        from += run.len();
+    }
+    places.push(letters.len());
+    let mut page = written(face, options, &rest);
+    for (at, from, word) in gone {
+        put_under(&mut page, face, options, &rest, at, ABOVE + from, word);
+    }
+    count(&mut page, &places);
+    page
+}
+/// Puts a word that was rubbed out under the one from `at` on, which begins with the same
+/// letter.
+fn put_under(
+    page: &mut Page,
+    face: &Face,
+    options: &Options,
+    line: &[Letter],
+    at: usize,
+    from: usize,
+    word: &[Letter],
+) {
+    let end = line[at..].iter().position(|l| l.ch.is_whitespace());
+    let end = end.map_or(line.len(), |long| at + long);
+    let left = |strokes: &[Stroke], letter: usize| {
+        let own = strokes.iter().filter(|s| s.letter == letter);
+        let own = own.filter(|s| s.part == Part::Body).flat_map(|s| &s.points);
+        own.map(|p| p[0]).reduce(f32::min)
+    };
+    let row = page.rows.iter().find(|r| r.from <= at && end <= r.to);
+    let (Some(row), Some(x)) = (row, left(&page.strokes, at)) else {
+        return;
+    };
+    let plain = Options {
+        size: page.size,
+        line: None,
+        width: None,
+        height: None,
+        align: Align::Start,
+        fit: false,
+        paper: Paper::Plain,
+        ..options.clone()
+    };
+    let letters: Vec<_> = word.iter().map(|l| Letter { styles: 0, ..*l }).collect();
+    let words = lines(face, &plain, &letters, 1.);
+    let (Some(own), Some(foot)) = (left(&words.strokes, 0), words.rows.first()) else {
+        return;
+    };
+    // Nobody hits the same place twice.
+    let sway = |salt| 0.04 * page.size * noise(seed(options, word[0].id, salt));
+    let (right, down) = (x - own + sway(9), row.baseline - foot.baseline + sway(10));
+    let new = |s: &Stroke| (at..end).contains(&s.letter);
+    let Some(first) = page.strokes.iter().position(new) else {
+        return;
+    };
+    let start = page.strokes[first].start;
+    let long = words.seconds + RUB;
+    for stroke in &mut page.strokes {
+        stroke.again |= new(stroke);
+        if stroke.start >= start {
+            stroke.start += long;
+        }
+    }
+    let words = words.strokes.into_iter().map(|mut stroke| {
+        for p in &mut stroke.points {
+            (p[0], p[1]) = (p[0] + right, p[1] + down);
+        }
+        stroke.start += start;
+        stroke.letter += from;
+        stroke.erased = true;
+        stroke
+    });
+    page.strokes.splice(first..first, words);
+}
+/// Makes a page count letters by `places`, all but those that know theirs already.
+fn count(page: &mut Page, places: &[usize]) {
+    for row in &mut page.rows {
+        (row.from, row.to) = (places[row.from], places[row.to]);
+    }
+    for stroke in &mut page.strokes {
+        stroke.letter = match stroke.letter.checked_sub(ABOVE) {
+            Some(place) => place,
+            None => places[stroke.letter],
+        };
+    }
+    page.rest = page.rest.map(|at| places[at]);
+    let ends = page.strokes.iter().map(|s| s.start + s.seconds);
+    page.seconds = ends.fold(0., f64::max);
+}
+fn written(face: &Face, options: &Options, letters: &[Letter]) -> Page {
     // A box holds one letter, whatever its style.
     if options.cell.is_none()
         && letters
@@ -229,22 +336,7 @@ pub(crate) fn write(face: &Face, options: &Options, letters: &[Letter]) -> Page 
             put_above(&mut page, face, options, &rest, insertion);
         }
         // Everything so far counts the letters of the line only.
-        for row in &mut page.rows {
-            (row.from, row.to) = (places[row.from], places[row.to]);
-        }
-        for stroke in &mut page.strokes {
-            // Those above know their places already.
-            stroke.letter = match stroke.letter.checked_sub(ABOVE) {
-                Some(place) => place,
-                None => places[stroke.letter],
-            };
-        }
-        page.rest = page.rest.map(|at| places[at]);
-        page.seconds = page
-            .strokes
-            .iter()
-            .map(|s| s.start + s.seconds)
-            .fold(0., f64::max);
+        count(&mut page, &places);
         return page;
     }
     lines(face, options, letters, 1.)
@@ -636,6 +728,8 @@ impl Layer {
                 start: clock,
                 seconds,
                 points,
+                erased: false,
+                again: false,
                 key: (self.id, self.part, number),
             });
             clock += seconds + if self.part == Part::Join { 0. } else { LIFT };

@@ -53,6 +53,7 @@ named! {
     Strike "strike" "Закреслити",
     Scribble "scribble" "Вичеркати",
     Above "above" "Надписати",
+    Erase "erase" "Стерти (олівець)",
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -117,6 +118,7 @@ impl Writing {
             Mend::Strike => suviy_live::Mend::Strike,
             Mend::Scribble => suviy_live::Mend::Scribble,
             Mend::Above => suviy_live::Mend::Above,
+            Mend::Erase => suviy_live::Mend::Erase,
         }
     }
     pub fn normalize(&mut self) {

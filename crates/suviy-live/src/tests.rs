@@ -732,3 +732,55 @@ fn slips_spare_numbers_boxes_and_the_word_being_written() {
     })
     .is_err());
 }
+
+#[test]
+fn a_pencil_rubs_out_and_a_pen_cannot() {
+    let text = "Ранкове сонце розбудило маленьке містечко, і люди вийшли. ".repeat(2);
+    let by = |tool, mend| {
+        let mut live = Live::new(slipping(Options {
+            tool,
+            mend,
+            mistakes: 0.6,
+            mended: 1.,
+            ..Options::default()
+        }))
+        .unwrap();
+        live.set_text(&text);
+        live
+    };
+    let mut clean = Live::new(slipping(Options {
+        tool: Tool::PencilHB,
+        ..Options::default()
+    }))
+    .unwrap();
+    clean.set_text(&text);
+    let mut live = by(Tool::PencilHB, Mend::Erase);
+    // The words stand where they would have stood, over a trace of the wrong ones.
+    assert_eq!(live.path(f64::INFINITY), clean.path(f64::INFINITY));
+    let faint = |live: &mut Live| live.svg().matches("opacity=\".13\"").count();
+    assert_eq!((faint(&mut live), faint(&mut clean)), (1, 0));
+    let page = live.page().clone();
+    assert!(page.strokes.iter().filter(|s| s.erased).count() > 5);
+    assert!(page.strokes.iter().all(|s| s.letter < text.chars().count()));
+    let keys: std::collections::HashSet<_> = page.strokes.iter().map(|s| s.key).collect();
+    assert_eq!(keys.len(), page.strokes.len());
+    // Nothing is written over a word before it is gone.
+    let last = |own: fn(&Stroke) -> bool| page.strokes.iter().filter(move |s| own(s));
+    let first = last(|s| s.erased).map(|s| s.start).fold(f64::MAX, f64::min);
+    assert!(last(|s| s.again).all(|s| s.start > first));
+    // On paper it is lighter than the same word struck out, darker than one never written.
+    let real = Real {
+        dpi: 300.,
+        ..Real::default()
+    };
+    let dark =
+        |live: &mut Live| -> f32 { live.on_paper(&real).unwrap().sheet.depth().iter().sum() };
+    let (rubbed, never) = (dark(&mut live), dark(&mut clean));
+    let struck = dark(&mut by(Tool::PencilHB, Mend::Strike));
+    assert!(
+        never < rubbed && rubbed < struck,
+        "{never} {rubbed} {struck}"
+    );
+    let (mut a, mut b) = (by(Tool::Pen, Mend::Erase), by(Tool::Pen, Mend::Strike));
+    assert_eq!(a.svg(), b.svg());
+}

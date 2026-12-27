@@ -316,6 +316,13 @@ mod tests {
         assert_ne!(a.1, b.1);
         // Mending takes room, so less of the text fits a page.
         assert!(b.2.unwrap() < a.2.unwrap());
+        let pages = |l| build(&snapshot, l, &|| false).unwrap().1.pages;
+        // A pencil rubs them out, and the words to find are still the same.
+        settings.vector_typography.tool = suviy_hand::Tool::Pencil2B;
+        settings.writing.mend = crate::writing::Mend::Erase;
+        let rubbed = Letter::new(&settings).unwrap();
+        assert_eq!(written(&rubbed).0, a.0);
+        assert!(pages(rubbed) >= 1);
         let [plain, slips] = [plain, slips].map(|l| build(&snapshot, l, &|| false).unwrap().1);
         assert_eq!(slips.unsupported_clusters, 0);
         assert!(slips.pages >= plain.pages);

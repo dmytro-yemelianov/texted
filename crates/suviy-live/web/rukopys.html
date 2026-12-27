@@ -137,7 +137,7 @@ const NAMES = {
   under: { sheets: 'Інші аркуші', pad: 'Блокнот', table: 'Стіл', glass: 'Скло', cloth: 'Скатертина' },
   hand: { right: 'Права', left: 'Ліва, під рядком', left_side: 'Ліва, за пером', left_hook: 'Ліва, згори' },
   face: { cursive: 'Прописи', chancery: 'Канцелярський', bastarda: 'Бастарда' },
-  mend: { any: 'По-різному', strike: 'Закреслити', scribble: 'Вичеркати', above: 'Надписати' },
+  mend: { any: 'По-різному', strike: 'Закреслити', scribble: 'Вичеркати', above: 'Надписати', erase: 'Стерти (олівець)' },
   flourishes: { off: 'Без розчерків', modest: 'Скромні', rich: 'Пишні', grand: 'Розмашисті' },
 };
 const PLACES = { tool: 'tool', ink: 'ink', quality: 'quality', stock: 'stock', paper: 'paper-lines', under: 'under', hand: 'hand', face: 'face', flourishes: 'flourishes', mend: 'mend' };
@@ -152,6 +152,7 @@ const READY = {
   'Контрольна': { tool: 'ballpoint', paper: 'grid', quality: 'cheap', text: `Задача 5\n12 + 7 = 19 (км)\nВідповідь: ${sign.ring('19 км')}` },
   'Лівша поспішає': { tool: 'gel', stock: 'glossy', hand: 'left_side', pace: 1.9, under: 'glass', text: 'Буду о сьомій, не чекай, вечеря в духовці. Ключ там, де завжди.' },
   'Диктант із помилками': { tool: 'ballpoint', paper: 'lines', typos: .15, mistakes: .2, doubts: .1, mended: .75, text: 'Сьогодні ранкове сонце розбудило маленьке містечко. Люди вийшли на вулицю, привіталися й пішли до роботи.' },
+  'Олівець і гумка': { tool: 'pencil_2b', stock: 'drawing', mistakes: .35, typos: .1, mended: 1, mend: 'erase', text: 'Сьогодні ранкове сонце розбудило маленьке містечко. Люди вийшли на вулицю, привіталися й пішли до роботи.' },
   'Старий лист': { ink: 'gall', stock: 'kraft', face: 'chancery', flourishes: 'rich', quality: 'cheap', under: 'cloth', text: 'Вельмишановний пане!\nВаш лист одержав і дякую щиро.' },
 };
 const SLIDES = ['press', 'uneven', 'pace', 'typos', 'mistakes', 'doubts', 'mended'];

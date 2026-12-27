@@ -8,6 +8,7 @@
 //! The numbers are chosen by eye and not yet measured on real writing.
 mod backing;
 mod ballpoint;
+mod eraser;
 mod nib;
 mod palm;
 mod paper;
@@ -17,6 +18,7 @@ mod plane;
 mod random;
 pub use backing::{Backing, Surface};
 pub use ballpoint::{Ballpoint, Refill};
+pub use eraser::Eraser;
 pub use nib::{Ink, Nib, Point};
 pub use palm::{Grip, Loose, Palm, Timed};
 pub use paper::{Sheet, Stock};

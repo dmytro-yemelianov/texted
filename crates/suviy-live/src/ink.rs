@@ -25,6 +25,11 @@ pub struct Stroke {
     pub seconds: f64,
     /// `x`, `y` and the width of the ink there.
     pub points: Vec<[f32; 3]>,
+    /// It was rubbed out: only a trace is left. The paths of a page leave it out.
+    pub erased: bool,
+    /// It was written where the rubber had been.
+    #[serde(skip)]
+    pub(crate) again: bool,
     /// The same for the same stroke of the same letter after any change of the text.
     #[serde(skip)]
     pub(crate) key: (u32, Part, usize),
@@ -267,8 +272,11 @@ impl Page {
     }
     /// The outlines of the ink; `share` says how much of each stroke is written.
     pub fn shapes(&self, share: impl Fn(&Stroke) -> f64) -> Vec<Shape> {
+        self.outlines(false, share)
+    }
+    fn outlines(&self, erased: bool, share: impl Fn(&Stroke) -> f64) -> Vec<Shape> {
         let mut shapes = Vec::new();
-        for stroke in &self.strokes {
+        for stroke in self.strokes.iter().filter(|s| s.erased == erased) {
             let share = share(stroke);
             if share > 0. {
                 outline(&cut(&stroke.points, share), self.size * 0.003, &mut shapes);
@@ -338,6 +346,14 @@ impl Page {
                 }
             }
             under.push_str("\"/>");
+        }
+        let trace = self.outlines(true, |_| 1.);
+        if !trace.is_empty() {
+            let trace = draw(&trace, self.size);
+            let _ = write!(
+                under,
+                "<path fill=\"{fill}\" opacity=\".13\" d=\"{trace}\"/>"
+            );
         }
         let defs = if defs.is_empty() {
             String::new()

@@ -43,7 +43,7 @@ impl Pencil {
     }
     /// Writes strokes in the order they come.
     pub fn write<'a>(&mut self, sheet: &mut Sheet, strokes: impl IntoIterator<Item = &'a Stroke>) {
-        let layer = sheet.layer(self.colour, 0.2 + 0.5 * self.soft);
+        let layer = sheet.layer(self.colour, 0.2 + 0.5 * self.soft, 1. - 0.35 * self.soft);
         // A lead is far broader than a fibre: it rests on several and feels only their hills.
         let mut felt = sheet.relief.clone();
         felt.blur((0.013 * sheet.scale).max(0.4));

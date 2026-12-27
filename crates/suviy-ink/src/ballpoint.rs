@@ -93,7 +93,7 @@ impl Ballpoint {
     }
     /// Writes strokes in the order they come.
     pub fn write<'a>(&mut self, sheet: &mut Sheet, strokes: impl IntoIterator<Item = &'a Stroke>) {
-        let layer = sheet.layer(self.colour, self.refill.sheen);
+        let layer = sheet.layer(self.colour, self.refill.sheen, 0.05);
         let mut arm = Arm::new(
             self.hand,
             self.seed,

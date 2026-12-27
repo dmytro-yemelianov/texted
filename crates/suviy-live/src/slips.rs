@@ -1,8 +1,8 @@
 //! What a person writes instead of the text: slips of the pen, misspelt words, second thoughts,
 //! and how they are put right. The text itself stays as it is.
-use crate::{Letter, Options};
+use crate::{layout::ERASED, Letter, Options};
 use serde::Deserialize;
-use suviy_hand::{signs::Style, Over};
+use suviy_hand::{signs::Style, Over, Tool};
 
 /// How a wrong word is put right.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Deserialize)]
@@ -17,6 +17,9 @@ pub enum Mend {
     Scribble,
     /// Struck out, and the right one above it. A letter left out is put in above its gap.
     Above,
+    /// Rubbed out, and the right one written in its place. Only a pencil can do that; a pen
+    /// strikes out instead.
+    Erase,
 }
 /// The letters as they are written, and which one of the text each stands for. One more place
 /// tells the end.
@@ -161,6 +164,10 @@ pub(crate) fn slip(options: &Options, text: &[Letter]) -> Option<Slipped> {
     let strike = Style::Over(Over::Strike).bit();
     let scribble = Style::Over(Over::Scribble).bit();
     let above = Style::Insert.bit();
+    let pencil = matches!(
+        options.tool,
+        Tool::Pencil2H | Tool::PencilHB | Tool::Pencil2B | Tool::Pencil6B
+    );
     let mut writer = Writer {
         text,
         added: 0,
@@ -209,15 +216,19 @@ pub(crate) fn slip(options: &Options, text: &[Letter]) -> Option<Slipped> {
         };
         let mended = chance.share() < options.mended;
         let how = match options.mend {
+            Mend::Any if pencil => {
+                [Mend::Erase, Mend::Above, Mend::Erase, Mend::Strike][chance.of(4)]
+            }
             Mend::Any => [Mend::Strike, Mend::Above, Mend::Strike, Mend::Scribble][chance.of(4)],
+            Mend::Erase if !pencil => Mend::Strike,
             how => how,
         };
         // What is not in the text belongs to the gap before the word.
         let gap = start.saturating_sub(1);
-        let over = if how == Mend::Scribble {
-            scribble
-        } else {
-            strike
+        let over = match how {
+            Mend::Scribble => scribble,
+            Mend::Erase => ERASED,
+            _ => strike,
         };
         let wrong: Option<Vec<(usize, char)>> = match kind {
             Some(0) => match typo(&word, &mut chance) {
@@ -241,7 +252,7 @@ pub(crate) fn slip(options: &Options, text: &[Letter]) -> Option<Slipped> {
                     continue;
                 }
                 // Written twice.
-                1 => {
+                1 if how != Mend::Erase => {
                     (start..at).for_each(|i| writer.own(i, 0));
                     writer.extra(start, ' ', 0, at - 1);
                     for i in start..at {
@@ -255,7 +266,9 @@ pub(crate) fn slip(options: &Options, text: &[Letter]) -> Option<Slipped> {
                     for i in start..start + some {
                         writer.copy(i, over, gap);
                     }
-                    writer.extra(start, ' ', 0, gap);
+                    if how != Mend::Erase {
+                        writer.extra(start, ' ', 0, gap);
+                    }
                     None
                 }
             },
@@ -272,7 +285,9 @@ pub(crate) fn slip(options: &Options, text: &[Letter]) -> Option<Slipped> {
                 for (i, ch) in wrong {
                     writer.extra(start + i, ch, over, gap);
                 }
-                if how == Mend::Above {
+                if how == Mend::Erase {
+                    (start..at).for_each(|i| writer.own(i, 0));
+                } else if how == Mend::Above {
                     (start..at).for_each(|i| writer.own(i, above));
                 } else {
                     writer.extra(start, ' ', 0, gap);
