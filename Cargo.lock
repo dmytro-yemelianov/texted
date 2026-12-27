@@ -2035,6 +2035,7 @@ dependencies = [
 name = "suviy-ios"
 version = "0.5.0"
 dependencies = [
+ "suviy-live",
  "texted-app",
 ]
 

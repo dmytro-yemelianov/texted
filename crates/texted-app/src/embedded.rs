@@ -53,6 +53,36 @@ pub struct Reader {
     app: App,
     view: Arc<View>,
 }
+/// The hands a reader can choose, by the names the drawing engine has for them.
+const HANDS: [(VectorFontFamily, &str, &str); 3] = [
+    (VectorFontFamily::Cursive, "cursive", "Почерк"),
+    (VectorFontFamily::Chancery, "chancery", "Канцелярський"),
+    (VectorFontFamily::Bastarda, "bastarda", "Бастарда"),
+];
+/// A hand's name for the engine and for the reader.
+pub fn hand(index: usize) -> Option<(&'static str, &'static str)> {
+    HANDS.get(index).map(|(_, id, name)| (*id, *name))
+}
+/// Inks by name, each for light paper and for dark; the first is the theme's own.
+const INKS: [(&str, [u32; 2]); 6] = [
+    ("Звичайне", [0x202020, 0xd4d4d4]),
+    ("Синє", [0x1d3c8f, 0x8fb0ff]),
+    ("Фіолетове", [0x5b2a86, 0xc9a2f2]),
+    ("Зелене", [0x1f5c3a, 0x8fcf9f]),
+    ("Червоне", [0x9b1c1c, 0xff9d94]),
+    ("Сепія", [0x6b4423, 0xd9b38c]),
+];
+pub fn ink_name(index: usize) -> Option<&'static str> {
+    INKS.get(index).map(|ink| ink.0)
+}
+fn put_ink(look: &mut Appearance, index: usize) {
+    if index == 0 {
+        look.colors.remove("text");
+    } else if let Some((_, colours)) = INKS.get(index) {
+        let colour = colours[usize::from(look.theme == Theme::ModernDark)];
+        look.colors.insert("text".into(), format!("#{colour:06x}"));
+    }
+}
 /// How text looks before the reader chose anything: written by hand, about 26 points high.
 fn first_look(scale: f64) -> Appearance {
     let mut look = Appearance {
@@ -173,8 +203,44 @@ impl Reader {
             Theme::ModernLight
         };
         if self.app.settings().theme != theme {
-            self.app.restyle(|look| look.theme = theme);
+            let ink = self.ink();
+            self.app.restyle(|look| {
+                look.theme = theme;
+                // A colour of the reader's own, which is no ink here, stays.
+                if let Some(ink) = ink {
+                    put_ink(look, ink);
+                }
+            });
         }
+    }
+    /// The chosen hand's place for `hand`, unless the text is set in something else.
+    pub fn hand(&self) -> Option<usize> {
+        let family = self.app.settings().vector_typography.family;
+        HANDS.iter().position(|hand| hand.0 == family)
+    }
+    pub fn set_hand(&mut self, index: usize) {
+        if let Some((family, ..)) = HANDS.get(index).filter(|_| self.hand() != Some(index)) {
+            self.app
+                .restyle(|look| look.vector_typography.family = *family);
+        }
+    }
+    /// The chosen ink's place for `ink_name`, unless the colour is another.
+    pub fn ink(&self) -> Option<usize> {
+        let Some(colour) = self.app.settings().colors.get("text") else {
+            return Some(0);
+        };
+        let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).ok()?;
+        INKS.iter().position(|ink| ink.1.contains(&colour))
+    }
+    pub fn set_ink(&mut self, index: usize) {
+        if index < INKS.len() && self.ink() != Some(index) {
+            self.app.restyle(|look| put_ink(look, index));
+        }
+    }
+    /// An ink's colour on this paper, 0xRRGGBB.
+    pub fn ink_colour(&self, index: usize) -> u32 {
+        let dark = self.app.settings().theme == Theme::ModernDark;
+        INKS.get(index).map_or(0, |ink| ink.1[usize::from(dark)])
     }
     /// The paper's colour as 0xRRGGBB, for the shell to continue around it.
     pub fn paper(&self) -> u32 {
@@ -399,6 +465,55 @@ mod tests {
         reader.set_pen(false);
         assert!(reader.page().write("я"));
         assert!(!queue(&mut reader).contains('я'));
+        drop(reader);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn a_hand_and_an_ink_are_chosen_and_kept() {
+        let (mut reader, root) = reader("look", Some("Мамо, я вдома"));
+        assert_eq!((reader.hand(), reader.ink()), (Some(0), Some(0)));
+        reader.set_dark(false);
+        let text = |reader: &Reader| reader.app.settings().palette().unwrap().text;
+        for dark in [false, true] {
+            reader.set_dark(dark);
+            reader.set_ink(0);
+            assert_eq!(text(&reader), reader.ink_colour(0), "the theme's own");
+            let light = |c: u32| {
+                let part = |shift: u32| {
+                    let v = f64::from((c >> shift) & 255) / 255.0;
+                    if v <= 0.04045 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0) + 0.05
+            };
+            for ink in 0..INKS.len() {
+                let (a, b) = (light(reader.ink_colour(ink)), light(reader.paper()));
+                assert!(a.max(b) / a.min(b) > 7.0, "ink {ink} is hard to read");
+            }
+        }
+        reader.set_ink(1);
+        reader.set_hand(2);
+        reader.set_hand(9);
+        reader.set_ink(9);
+        assert_eq!((reader.hand(), reader.ink()), (Some(2), Some(1)));
+        assert_eq!(text(&reader), 0x8fb0ff);
+        reader.set_dark(false);
+        assert_eq!((reader.ink(), text(&reader)), (Some(1), 0x1d3c8f));
+        settle(&mut reader);
+        let kept = root.join("appearance.json");
+        let until = Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let saved = std::fs::read_to_string(&kept).unwrap_or_default();
+            if saved.contains("bastarda") && saved.contains("#1d3c8f") {
+                break;
+            }
+            assert!(Instant::now() < until, "{saved}");
+            reader.frame();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         drop(reader);
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -19,6 +19,12 @@ final class Paper: UIView {
     var changed: () -> Void = {}
     /// The keyboard came or went.
     var writing: (Bool) -> Void = { _ in }
+    /// The reader wants to choose the hand, the size or the ink.
+    var asksForLook: () -> Void = {}
+    /// How much of the page a sheet and the keyboard cover, in points.
+    private var sheet = 0.0
+    var keyboard = 0.0 { didSet { cover() } }
+    private var showsCaret = false
     private var wanted: Int?
     private(set) var reader: OpaquePointer?
     private var file: URL?
@@ -121,9 +127,7 @@ final class Paper: UIView {
         guard let reader else { return }
         suviy_set_pen(reader, writes && !UIAccessibility.isReduceMotionEnabled)
         suviy_set_dark(reader, traitCollection.userInterfaceStyle == .dark)
-        let paper = suviy_paper(reader)
-        let part = { (shift: UInt32) in CGFloat((paper >> shift) & 255) / 255 }
-        coloured(UIColor(red: part(16), green: part(8), blue: part(0), alpha: 1))
+        coloured(UIColor(rgb: suviy_paper(reader)))
         start()
     }
 
@@ -148,6 +152,10 @@ final class Paper: UIView {
             wanted = nil
             if caret <= suviy_length(reader) { change { suviy_select($0, UInt(caret), UInt(caret)) } }
         }
+        if showsCaret, !next.again {
+            showsCaret = false
+            _ = suviy_reveal(reader)
+        }
         #if DEBUG
         // Tests read the place and the size of letters here.
         accessibilityLabel = "\(Int((suviy_progress(reader) * 100).rounded())) %, \(suviy_zoom(reader)) %"
@@ -161,6 +169,23 @@ final class Paper: UIView {
         link.invalidate()
         self.link = nil
         alarm = Timer.scheduledTimer(withTimeInterval: next.after, repeats: false) { [weak self] _ in self?.start() }
+    }
+
+    /// Letters have another form or size, so the caret may have left the page.
+    func restyled() {
+        showsCaret = writes
+        start()
+    }
+
+    func shade(_ height: Double) {
+        guard sheet != height else { return }
+        sheet = height
+        cover()
+        if height > 0 { restyled() }
+    }
+
+    private func cover() {
+        if let reader { suviy_cover(reader, Float(max(sheet, keyboard) * contentScaleFactor)) }
     }
 
     @objc private func rest() {

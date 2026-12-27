@@ -147,6 +147,9 @@ extension Paper: UITextInput {
         accessibilityTraits = []
         if !phone { fillShortcuts() }
         #if DEBUG
+        if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "look" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.asksForLook() }
+        }
         if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "now" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 self.change { suviy_select($0, suviy_length($0), suviy_length($0)) }
@@ -157,10 +160,10 @@ extension Paper: UITextInput {
     }
 
     @objc private func keyboardMoved(_ note: Notification) {
-        guard let reader, let window,
+        guard let window,
               let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let inside = convert(window.convert(frame, from: nil), from: window)
-        suviy_cover(reader, Float(max(bounds.maxY - inside.minY, 0) * contentScaleFactor))
+        keyboard = max(bounds.maxY - inside.minY, 0)
         if isFirstResponder { edited() }
     }
 
