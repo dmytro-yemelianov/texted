@@ -23,6 +23,8 @@ uint16_t suviy_zoom(SuviyReader *reader);
 void suviy_set_zoom(SuviyReader *reader, uint16_t percent);
 // Whether a pen writes each new letter, or letters appear at once.
 void suviy_set_pen(SuviyReader *reader, bool writes);
+// Whether someone writes now; the signs of styles show around the caret only then.
+void suviy_set_editing(SuviyReader *reader, bool editing);
 void suviy_set_dark(SuviyReader *reader, bool dark);
 // The paper's colour, 0xRRGGBB.
 uint32_t suviy_paper(SuviyReader *reader);

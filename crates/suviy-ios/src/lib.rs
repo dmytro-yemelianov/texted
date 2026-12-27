@@ -132,6 +132,8 @@ readers! {
     suviy_set_zoom(reader, percent: u16) { reader.set_zoom(percent) }
     /// Whether a pen writes each new letter, or letters appear at once.
     suviy_set_pen(reader, writes: bool) { reader.set_pen(writes) }
+    /// Whether someone writes now; the signs of styles show around the caret only then.
+    suviy_set_editing(reader, editing: bool) { reader.page().set_editing(editing) }
     suviy_set_dark(reader, dark: bool) { reader.set_dark(dark) }
     /// The paper's colour, 0xRRGGBB.
     suviy_paper(reader) -> u32 { reader.paper() }

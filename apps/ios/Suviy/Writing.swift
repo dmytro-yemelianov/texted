@@ -116,13 +116,19 @@ extension Paper: UITextInput {
     override var canBecomeFirstResponder: Bool { writes && reader != nil }
     override func becomeFirstResponder() -> Bool {
         let taken = super.becomeFirstResponder()
-        if taken { showCaret(true); writing(true) }
+        if taken { edit(true) }
         return taken
     }
     override func resignFirstResponder() -> Bool {
         let left = super.resignFirstResponder()
-        if left { showCaret(false); writing(false) }
+        if left { edit(false) }
         return left
+    }
+    private func edit(_ now: Bool) {
+        showCaret(now)
+        writing(now)
+        if let reader { suviy_set_editing(reader, now); start() }
+        followCaret()
     }
     private var marks: [UITextSelectionDisplayInteraction] {
         interactions.compactMap { $0 as? UITextSelectionDisplayInteraction }

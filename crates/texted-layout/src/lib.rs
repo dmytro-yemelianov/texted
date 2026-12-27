@@ -177,7 +177,7 @@ impl ViewportConfig {
                     );
                 }
                 let text = text.to_string();
-                let measured = metrics.measure(&text);
+                let measured = metrics.measure_at(&text, (line, 0));
                 let mut starts = vec![0];
                 let mut start = 0;
                 let mut previous = 0;
@@ -539,7 +539,7 @@ impl LayoutEngine {
                 (rows.start(wrap), rows.end(wrap))
             } else if let Some(metrics) = metrics {
                 if len <= WORD_WRAP_LIMIT {
-                    let measured = metrics.measure(&text.to_string());
+                    let measured = metrics.measure_at(&text.to_string(), (line, 0));
                     let mut start = measured
                         .carets
                         .partition_point(|&x| x <= config.left_px)
@@ -590,10 +590,10 @@ impl LayoutEngine {
                 )
             });
             let carets = if let Some(flow) = rows.initial {
-                Some(flow.carets(&text, wrap, config, metrics).into())
+                Some(flow.carets(&text, start, wrap, config, metrics).into())
             } else {
                 metrics.map(|m| {
-                    m.measure(&text)
+                    m.measure_at(&text, (line, start))
                         .carets
                         .iter()
                         .map(|x| x + offset)

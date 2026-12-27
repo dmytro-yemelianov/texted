@@ -1,4 +1,6 @@
 //! How a stretch of a text stands out, as far as a pen can do it, and the signs for it.
+use std::ops::Range;
+
 use crate::Over;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,11 +42,25 @@ pub struct Marked {
     /// It is part of a sign, not of the text.
     pub sign: bool,
 }
-/// Finds the signs in a text. They count only as a pair around something in one paragraph,
-/// close to it on the inside; others are plain text.
+/// Finds the signs in a text and what they do to each character.
 pub fn read(text: &[char]) -> Vec<Marked> {
-    let is = |at: usize, sign: &str| sign.chars().eq(text[at..].iter().copied().take(2));
     let mut marked = vec![Marked::default(); text.len()];
+    for (style, range) in pairs(text) {
+        let words = range.start + 2..range.end - 2;
+        for m in &mut marked[words.clone()] {
+            m.styles |= style.bit();
+        }
+        for i in [range.start, range.start + 1, words.end, words.end + 1] {
+            marked[i].sign = true;
+        }
+    }
+    marked
+}
+/// Finds the styled stretches of a text, with both of their signs. Signs count only as a pair
+/// around something in one paragraph, close to it on the inside; others are plain text.
+pub fn pairs(text: &[char]) -> Vec<(Style, Range<usize>)> {
+    let is = |at: usize, sign: &str| sign.chars().eq(text[at..].iter().copied().take(2));
+    let mut pairs = Vec::new();
     for (style, _, [open, close]) in Style::ALL {
         let mut at = 0;
         while at + 2 < text.len() {
@@ -58,16 +74,11 @@ pub fn read(text: &[char]) -> Vec<Marked> {
                 at += 1;
                 continue;
             };
-            for m in &mut marked[at + 2..end] {
-                m.styles |= style.bit();
-            }
-            for i in [at, at + 1, end, end + 1] {
-                marked[i].sign = true;
-            }
+            pairs.push((style, at..end + 2));
             at = end + 2;
         }
     }
-    marked
+    pairs
 }
 
 #[cfg(test)]

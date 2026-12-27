@@ -34,19 +34,25 @@ struct Ink {
 type WrittenKey = (char, hands::Context, u32, u8, Look);
 /// A stroke over words: its kind, width, height, owner and seed, in tenths of a pixel.
 type CrossKey = (Over, [i32; 3], u32);
+/// A text and which of its characters are hidden.
+type ShapeKey = (String, Vec<bool>);
+/// What the signs of a line do to its characters, and the stretches they stand around.
+type Signs = (Vec<Marked>, Vec<(Style, std::ops::Range<usize>)>);
 /// Longer lines are not searched for signs.
 const LONGEST: usize = 20_000;
 pub(crate) struct VectorFont {
     pub settings: VectorTypography,
     face: Option<hands::Held>,
     pub(crate) source: Option<texted_buffer::BufferSnapshot>,
-    shapes: RefCell<BoundedCache<String, Arc<ShapedText>>>,
+    /// Whether the signs around the caret are shown, to be edited. Others are always hidden.
+    pub(crate) editing: bool,
+    shapes: RefCell<BoundedCache<ShapeKey, Arc<ShapedText>>>,
     ink: BoundedCache<Vec<u32>, Option<Ink>>,
     cursive: BoundedCache<WrittenKey, Vec<Arc<CachedGlyph>>>,
     /// By the letter a join leaves and the one it reaches.
     connections: BoundedCache<(WrittenKey, WrittenKey), Arc<CachedGlyph>>,
     /// The signs in a line, by its text.
-    signs: BoundedCache<String, Arc<Vec<Marked>>>,
+    signs: RefCell<BoundedCache<String, Arc<Signs>>>,
     crosses: BoundedCache<CrossKey, Option<Arc<CachedGlyph>>>,
 }
 fn writer<'a>(
@@ -68,11 +74,12 @@ impl VectorFont {
             settings,
             face: hands::face(settings.family),
             source: None,
+            editing: true,
             shapes: RefCell::new(BoundedCache::new(256, 8 * 1024 * 1024)),
             ink: BoundedCache::new(2048, 8 * 1024 * 1024),
             cursive: BoundedCache::new(2048, 16 * 1024 * 1024),
             connections: BoundedCache::new(1024, 8 * 1024 * 1024),
-            signs: BoundedCache::new(256, 1024 * 1024),
+            signs: RefCell::new(BoundedCache::new(256, 1024 * 1024)),
             crosses: BoundedCache::new(256, 16 * 1024 * 1024),
         }
     }
@@ -85,7 +92,14 @@ impl VectorFont {
         }
     }
     pub(crate) fn shape(&self, text: &str) -> Arc<ShapedText> {
-        let key = text.to_owned();
+        self.shape_hiding(text, Vec::new())
+    }
+    /// Shapes a part of a line of the document, without the signs that are hidden there.
+    pub(crate) fn shape_at(&self, text: &str, place: (usize, usize)) -> Arc<ShapedText> {
+        self.shape_hiding(text, self.hidden(text, place))
+    }
+    fn shape_hiding(&self, text: &str, hidden: Vec<bool>) -> Arc<ShapedText> {
+        let key = (text.to_owned(), hidden);
         if let Some(shape) = self.shapes.borrow().get(&key) {
             return shape.clone();
         }
@@ -117,7 +131,11 @@ impl VectorFont {
                         0.0
                     };
                 }
-                if run.source.len() == 1 {
+                let gone = |at: usize| key.1.get(at) == Some(&true);
+                if run.source.clone().all(gone) {
+                    run.cluster.glyphs.clear();
+                    run.cluster.advance = 0.;
+                } else if run.source.len() == 1 {
                     if let Some(advance) = self.written_advance(&chars, run.source.start) {
                         run.cluster.advance = advance;
                     }
@@ -154,6 +172,7 @@ impl VectorFont {
             carets[range.end] = pen;
         }
         let cost = text.len() * 2
+            + key.1.capacity() * 2
             + carets.capacity() * 4
             + breaks.capacity()
             + runs.capacity() * std::mem::size_of::<ShapedRun>()
@@ -190,8 +209,10 @@ impl VectorFont {
             .map_or(0, |(_, pace)| pace);
         (seed, pace)
     }
-    /// The styles of a row's characters. Signs may stand in other rows of the same line.
-    fn marked(&mut self, text: &str, chars: usize, line: usize, col: usize) -> Vec<Marked> {
+    /// The signs of the line a row belongs to, since they may stand in its other rows, and
+    /// where the row starts in it. Without a document the row is all there is.
+    fn signs(&self, text: &str, (line, col): (usize, usize)) -> (Arc<Signs>, Option<usize>) {
+        let chars = text.chars().count();
         let whole = self.source.as_ref().and_then(|snap| {
             let whole = (line < snap.total_lines).then(|| snap.content.line(line))?;
             let end = col + chars;
@@ -201,17 +222,53 @@ impl VectorFont {
                 && whole.slice(col..end) == *text)
                 .then(|| whole.to_string())
         });
-        let (whole, col) = whole.map_or_else(|| (text.to_owned(), 0), |whole| (whole, col));
-        if self.signs.get(&whole).is_none() {
-            let chars: Vec<_> = whole.chars().collect();
-            let cost = whole.len() + chars.len() * std::mem::size_of::<Marked>();
-            self.signs
-                .insert(whole.clone(), Arc::new(signs::read(&chars)), cost);
+        let col = whole.as_ref().map(|_| col);
+        let whole = whole.unwrap_or_else(|| text.to_owned());
+        if let Some(signs) = self.signs.borrow().get(&whole) {
+            return (signs.clone(), col);
         }
-        match self.signs.get(&whole) {
-            Some(marked) => marked[col..col + chars].to_vec(),
-            None => vec![Marked::default(); chars],
+        let chars: Vec<_> = whole.chars().collect();
+        let signs = Arc::new((signs::read(&chars), signs::pairs(&chars)));
+        let cost = whole.len() * 2
+            + std::mem::size_of_val(&signs.0[..])
+            + signs.1.capacity() * std::mem::size_of::<(Style, std::ops::Range<usize>)>();
+        self.signs.borrow_mut().insert(whole, signs.clone(), cost);
+        (signs, col)
+    }
+    /// The styles of a row's characters.
+    fn marked(&self, text: &str, chars: usize, place: (usize, usize)) -> Vec<Marked> {
+        let (signs, col) = self.signs(text, place);
+        let col = col.unwrap_or(0);
+        signs.0[col..col + chars].to_vec()
+    }
+    /// Which characters of a row are signs nobody edits now: they take no room and no ink.
+    /// Empty if there are none.
+    fn hidden(&self, text: &str, place: (usize, usize)) -> Vec<bool> {
+        let (Some(_), Some(snap)) = (&self.face, &self.source) else {
+            return Vec::new();
+        };
+        let (signs, Some(col)) = self.signs(text, place) else {
+            return Vec::new();
+        };
+        let caret = snap.offset_to_line_col(snap.cursor_offset);
+        let edited = |range: &std::ops::Range<usize>| {
+            self.editing && caret.0 == place.0 && (range.start..=range.end).contains(&caret.1)
+        };
+        let mut hidden = Vec::new();
+        for (style, range) in &signs.1 {
+            // Words above the line are not lifted here, so only their signs tell of them.
+            if *style == Style::Insert || edited(range) {
+                continue;
+            }
+            for at in [range.start, range.start + 1, range.end - 2, range.end - 1] {
+                let row = at.checked_sub(col).filter(|&at| at < text.chars().count());
+                if let Some(at) = row {
+                    hidden.resize(text.chars().count(), false);
+                    hidden[at] = true;
+                }
+            }
         }
+        hidden
     }
     /// Draws lines, rings and scribbles over the words of a row. `tops` tells how far each
     /// letter reaches above the baseline.
@@ -307,12 +364,13 @@ impl VectorFont {
         line: usize,
         source_col: usize,
     ) {
-        let shaped = self.shape(text);
+        let hidden = self.hidden(text, (line, source_col));
+        let shaped = self.shape_hiding(text, hidden.clone());
         let em = self.settings.pixels();
         let plain_style = crate::cursive::style(&self.settings);
         let chars: Vec<_> = text.chars().collect();
         let marked = if self.face.is_some() {
-            self.marked(text, chars.len(), line, source_col)
+            self.marked(text, chars.len(), (line, source_col))
         } else {
             Vec::new()
         };
@@ -323,6 +381,9 @@ impl VectorFont {
         };
         let mut tops = vec![0.; marked.len()];
         for run in &shaped.runs {
+            if hidden.get(run.source.start) == Some(&true) {
+                continue;
+            }
             if run.source.len() == 1 && self.written_advance(&chars, run.source.start).is_some() {
                 let at = run.source.start;
                 let Some(writer) = writer(&self.face, &self.settings, &chars, at) else {
@@ -480,6 +541,9 @@ impl TextMeasurer for VectorFont {
     fn measure(&self, text: &str) -> Measurement {
         self.shape(text).metrics.clone()
     }
+    fn measure_at(&self, text: &str, place: (usize, usize)) -> Measurement {
+        self.shape_at(text, place).metrics.clone()
+    }
     fn maximum_advance(&self) -> f32 {
         self.settings.pixels() * 2.0
     }
@@ -520,6 +584,7 @@ impl VisualNavigation {
             self.goal = None;
             self.width = config.width_px - config.text_x();
         }
+        self.font.source = Some(snap.clone());
         let metrics = settings.map(|_| &self.font as &dyn TextMeasurer);
         let (line, col) = snap.offset_to_line_col(snap.cursor_offset);
         let rows = config.wrap_rows_with(snap, line, metrics);
@@ -640,7 +705,7 @@ mod tests {
                 b.insert_at_pace(b.cursor_offset(), &ch.to_string(), pace);
             }
             let snap = b.create_snapshot();
-            font.bind_snapshot(&snap);
+            font.bind_snapshot(&snap, true);
             let c = config(&font, 600.);
             let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
             let mut draws = DrawList::default();
@@ -674,7 +739,7 @@ mod tests {
         });
         let paint = |font: &mut FontEngine, b: &TextBuffer| {
             let snap = b.create_snapshot();
-            font.bind_snapshot(&snap);
+            font.bind_snapshot(&snap, true);
             let c = config(font, 600.);
             let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
             let mut draws = DrawList::default();
@@ -1182,6 +1247,78 @@ mod tests {
         }
     }
     #[test]
+    fn signs_take_no_room_until_the_caret_comes_to_them() {
+        use crate::appearance::VectorFontFamily::{Bastarda, Chancery, Cursive};
+        for family in [Cursive, Chancery, Bastarda] {
+            let settings = VectorTypography {
+                family,
+                ..Default::default()
+            };
+            let mut font = FontEngine::with_editor_settings(&Appearance {
+                editor_render: EditorRender::Vector,
+                vector_typography: settings,
+                ..Default::default()
+            });
+            let mut show = |text: &str, caret: usize, editing: bool, width: f32| {
+                let mut snap = TextBuffer::from_string(text.into()).create_snapshot();
+                snap.cursor_offset = snap.line_col_to_offset(0, caret);
+                font.bind_snapshot(&snap, editing);
+                let c = config(&font, width);
+                let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
+                let mut draws = DrawList::default();
+                for row in &layout.visible_lines {
+                    font.draw_document_row(&mut draws, row, &c, 2000, 0xffffff);
+                }
+                (layout, draws.draws.len(), c)
+            };
+            let text = "тут ~~синє~~ море {{а}}";
+            let xs = |shown: &(texted_layout::ViewportLayout, usize, ViewportConfig)| {
+                shown.0.visible_lines[0].carets.clone().unwrap()
+            };
+            let away = show(text, 0, true, 900.);
+            let x = xs(&away);
+            assert_eq!([x[4], x[10]], [x[6], x[12]], "{family:?}");
+            assert!(x[6] < x[7] && x[12] < x[13]);
+            // The signs of words above the line stay: nothing else tells of them here.
+            assert!(x[18] < x[20]);
+            // At either end of the stretch or in it, they can be edited.
+            for caret in [4, 5, 8, 12] {
+                let near = show(text, caret, true, 900.);
+                assert!(xs(&near)[6] > x[6], "{family:?} {caret}");
+                assert_eq!(near.1, away.1 + 4, "the ink of four signs");
+                assert_eq!(xs(&show(text, caret, false, 900.)), x, "only read");
+            }
+            for caret in [3, 13] {
+                assert_eq!(xs(&show(text, caret, true, 900.)), x);
+            }
+            // A click finds the word, and the caret stands where it is drawn.
+            let row = &away.0.visible_lines[0];
+            let middle = (x[7] + x[8]) / 2. + away.2.text_x();
+            assert!((7..=8).contains(&row.col_at(&away.2, middle)));
+            // Rows break as if the signs were not there.
+            let long = "думка про море і про вітер";
+            let plain = show(long, 0, false, 200.).0.visible_lines;
+            let marked = show(&format!("__{long}__"), 0, false, 200.).0.visible_lines;
+            let words = |rows: &[texted_layout::VisibleLine]| -> Vec<String> {
+                rows.iter().map(|r| r.text.replace('_', "")).collect()
+            };
+            assert!(plain.len() > 1);
+            assert_eq!(words(&plain), words(&marked), "{family:?}");
+            // Up and down go straight past hidden signs.
+            let mut snap =
+                TextBuffer::from_string("море море\n~~море~~ море".into()).create_snapshot();
+            snap.cursor_offset = snap.line_col_to_offset(0, 6);
+            let c = config(&font, 900.);
+            let target = VisualNavigation::new(Some(settings)).target(
+                &snap,
+                c,
+                Some(settings),
+                Motion::Down,
+            );
+            assert_eq!(target, (1, 10));
+        }
+    }
+    #[test]
     fn signs_put_strokes_over_words_in_every_row_and_the_pen_makes_them_last() {
         use crate::appearance::VectorFontFamily::{Bastarda, Chancery, Cursive};
         for family in [Cursive, Chancery, Bastarda] {
@@ -1195,7 +1332,7 @@ mod tests {
             });
             let mut paint = |text: &str, width: f32| {
                 let snap = TextBuffer::from_string(text.into()).create_snapshot();
-                font.bind_snapshot(&snap);
+                font.bind_snapshot(&snap, true);
                 let c = config(&font, width);
                 let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
                 let mut draws = DrawList::default();
@@ -1207,6 +1344,11 @@ mod tests {
             let width = |d: &crate::graphics::Draw| d.rect[2];
             let widest =
                 |draws: &[crate::graphics::Draw]| draws.iter().map(width).fold(0., f32::max);
+            let ink = |draws: &[crate::graphics::Draw]| {
+                let glyphs = draws.iter().filter_map(|d| d.glyph.as_ref());
+                let sums = glyphs.map(|g| g.coverage.iter().map(|&a| u64::from(a)).sum::<u64>());
+                sums.sum::<u64>()
+            };
             let (plain, _) = paint("тут синє море є", 900.);
             for (style, name, [open, close]) in Style::ALL {
                 let (draws, _) = paint(&format!("тут {open}синє море{close} є"), 900.);
@@ -1216,15 +1358,9 @@ mod tests {
                     continue;
                 }
                 if style == Style::Press {
-                    let ink = |draws: &[crate::graphics::Draw]| {
-                        let glyphs = draws.iter().filter_map(|d| d.glyph.as_ref());
-                        let sums =
-                            glyphs.map(|g| g.coverage.iter().map(|&a| u64::from(a)).sum::<u64>());
-                        sums.sum::<u64>()
-                    };
                     assert!(ink(&draws) > ink(&plain) * 5 / 4);
                 } else if name == "crosses" {
-                    assert!(draws.len() > plain.len());
+                    assert!(ink(&draws) > ink(&plain));
                 } else {
                     assert!(widest(&draws) > 2. * widest(&plain), "{family:?} {name}");
                 }
