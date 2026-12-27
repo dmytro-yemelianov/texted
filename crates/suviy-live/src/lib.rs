@@ -14,11 +14,13 @@ mod ink;
 mod layout;
 mod movement;
 mod real;
+mod slips;
 mod time;
 pub use ink::{Page, Part, Row, Shape, Stroke};
 pub use movement::movement;
 pub use real::{trace, Real, Written};
 use serde::Deserialize;
+pub use slips::Mend;
 use std::{ops::Range, sync::Arc};
 pub use suviy_hand::{signs::Style, Face, Over, Paper, Source, Tool};
 
@@ -74,6 +76,16 @@ pub struct Options {
     pub paper: Paper,
     /// How far lines, words and gaps stray from a ruler, from 0 to 1.
     pub life: f32,
+    /// The share of words with a slip of the pen: a letter skipped, doubled or swapped. Like
+    /// the next ones it changes what is written, never the text.
+    pub typos: f32,
+    /// The share of words that are misspelt.
+    pub mistakes: f32,
+    /// The share of words begun twice, repeated, or left out and put in above the line.
+    pub doubts: f32,
+    /// How many typos and mistakes the writer sees and puts right, from 0 to 1.
+    pub mended: f32,
+    pub mend: Mend,
     pub seed: u32,
     /// `#rrggbb`, for [`Live::svg`].
     pub color: String,
@@ -95,6 +107,11 @@ impl Default for Options {
             tool: Tool::Pen,
             paper: Paper::Plain,
             life: 0.5,
+            typos: 0.,
+            mistakes: 0.,
+            doubts: 0.,
+            mended: 0.8,
+            mend: Mend::Any,
             seed: 1,
             color: "#1f2a5a".into(),
         }
@@ -117,6 +134,10 @@ impl Options {
             ("speed", self.speed),
             ("nib", self.nib),
             ("life", self.life),
+            ("typos", self.typos),
+            ("mistakes", self.mistakes),
+            ("doubts", self.doubts),
+            ("mended", self.mended),
         ] {
             if !(0. ..=1.).contains(&share) {
                 return Err(format!("{name} must be from 0 to 1"));
@@ -302,7 +323,21 @@ impl Live {
     /// The written page.
     pub fn page(&mut self) -> &Page {
         if self.page.is_none() {
-            let page = layout::write(self.face(), &self.options, &self.letters);
+            let page = match slips::slip(&self.options, &self.letters) {
+                None => layout::write(self.face(), &self.options, &self.letters),
+                Some(slips::Slipped { letters, places }) => {
+                    let mut page = layout::write(self.face(), &self.options, &letters);
+                    // The page tells places in the text, not in what was made of it.
+                    for stroke in &mut page.strokes {
+                        stroke.letter = places[stroke.letter];
+                    }
+                    for row in &mut page.rows {
+                        [row.from, row.to] = [row.from, row.to].map(|at| places[at]);
+                    }
+                    page.rest = page.rest.map(|at| places[at]);
+                    page
+                }
+            };
             self.pen.see(&page);
             self.page = Some(page);
         }

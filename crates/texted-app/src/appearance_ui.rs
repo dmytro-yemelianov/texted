@@ -135,7 +135,12 @@ const UNEVEN: usize = TYPEWRITER + 32;
 const STOCK: usize = TYPEWRITER + 33;
 const UNDER: usize = TYPEWRITER + 34;
 const SCREEN_INK: usize = TYPEWRITER + 35;
-const FIELDS: usize = TYPEWRITER + 36;
+const TYPOS: usize = TYPEWRITER + 36;
+const MISTAKES: usize = TYPEWRITER + 37;
+const DOUBTS: usize = TYPEWRITER + 38;
+const MENDED: usize = TYPEWRITER + 39;
+const MEND: usize = TYPEWRITER + 40;
+const FIELDS: usize = TYPEWRITER + 41;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -315,7 +320,9 @@ const TABS: [Tab; 15] = [
     },
     Tab {
         name: "Рукопис",
-        fields: &[SCREEN_INK, WRITER, PRESS, UNEVEN, STOCK, UNDER],
+        fields: &[
+            SCREEN_INK, WRITER, PRESS, UNEVEN, STOCK, UNDER, TYPOS, MISTAKES, DOUBTS, MENDED, MEND,
+        ],
     },
 ];
 const DESIGN_TAB: usize = 11;
@@ -380,6 +387,10 @@ fn slider(field: usize) -> bool {
             | WRITING_SPEED
             | PRESS
             | UNEVEN
+            | TYPOS
+            | MISTAKES
+            | DOUBTS
+            | MENDED
     ) || (FLOURISH_SHAPE..FLOURISH_END).contains(&field)
         || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
         || ((FIRST_EFFECT..SHADOW).contains(&field)
@@ -1106,7 +1117,7 @@ impl AppearanceUi {
             }
             EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
             NIB_TILT | WRITING_SPEED | TYPING_PACE | TOOL | PAPER | WRITER | PRESS | UNEVEN
-            | STOCK | UNDER | SCREEN_INK
+            | STOCK | UNDER | SCREEN_INK | TYPOS | MISTAKES | DOUBTS | MENDED | MEND
                 if !self.settings.handwriting() =>
             {
                 Some("Лише рукопис")
@@ -1605,6 +1616,12 @@ impl AppearanceUi {
             STOCK => Value::Stock(self.settings.writing.stock),
             UNDER => Value::Under(self.settings.writing.under),
             SCREEN_INK => Value::ScreenInk(self.settings.writing.screen),
+            TYPOS => Value::Typos(self.settings.writing.typos),
+            MISTAKES => Value::Mistakes(self.settings.writing.mistakes),
+            DOUBTS => Value::Doubts(self.settings.writing.doubts),
+            MENDED => Value::Mended(self.settings.writing.mended),
+            MEND => Value::Mend(self.settings.writing.mend),
+
             CAPITALS => Value::CapitalFlourishes(self.settings.vector_typography.flourishes),
             TYPING_PACE => Value::TypingPace(self.settings.vector_typography.typing_pace),
             INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
@@ -1791,14 +1808,20 @@ impl AppearanceUi {
             Value::Hand(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::Stock(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::Under(v) => self.idle_row(field).unwrap_or(v.name()).into(),
+            Value::Mend(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::CapitalFlourishes(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::TypingPace(on) | Value::ScreenInk(on) => self
                 .idle_row(field)
                 .unwrap_or(if on { "Увімк." } else { "Вимк." })
                 .into(),
-            Value::NibTilt(v) | Value::WritingSpeed(v) | Value::Press(v) | Value::Uneven(v) => {
-                self.idle_row(field).map_or(format!("{v}%"), Into::into)
-            }
+            Value::NibTilt(v)
+            | Value::WritingSpeed(v)
+            | Value::Press(v)
+            | Value::Uneven(v)
+            | Value::Typos(v)
+            | Value::Mistakes(v)
+            | Value::Doubts(v)
+            | Value::Mended(v) => self.idle_row(field).map_or(format!("{v}%"), Into::into),
             Value::Kerning(on) | Value::FontLigatures(on) => if self.settings.vector_editor() {
                 if on {
                     "Увімк."
@@ -2055,6 +2078,27 @@ impl AppearanceUi {
             PRESS => crate::writing::Writing::PRESS
                 .step_by(10)
                 .map(|v| Choice::new(format!("{v}%"), Value::Press(v)))
+                .collect(),
+            TYPOS | MISTAKES | DOUBTS => (0..=crate::writing::Writing::SLIPS)
+                .step_by(5)
+                .map(|v| {
+                    Choice::new(
+                        format!("{v}%"),
+                        match row {
+                            TYPOS => Value::Typos(v),
+                            MISTAKES => Value::Mistakes(v),
+                            _ => Value::Doubts(v),
+                        },
+                    )
+                })
+                .collect(),
+            MENDED => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::Mended(v)))
+                .collect(),
+            MEND => crate::writing::Mend::ALL
+                .iter()
+                .map(|&v| Choice::new(v.name().into(), Value::Mend(v)))
                 .collect(),
             UNEVEN => (0..=100)
                 .step_by(5)
@@ -3902,6 +3946,14 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (STOCK, false) => return "Гатунок паперу",
         (SCREEN_INK, true) => return "Екран",
         (SCREEN_INK, false) => return "Чорнило на екрані",
+        (TYPOS, true) => return "Одрук.",
+        (TYPOS, false) => return "Одруківки",
+        (MISTAKES, _) => return "Помилки",
+        (DOUBTS, _) => return "Вагання",
+        (MENDED, true) => return "Виправ.",
+        (MENDED, false) => return "Скільки виправлено",
+        (MEND, true) => return "Як",
+        (MEND, false) => return "Як виправляти",
         (UNDER, true) => return "Під ним",
         (UNDER, false) => return "Під аркушем",
         (CAPITALS, true) => return "Розч.",
@@ -5173,6 +5225,13 @@ mod tests {
         pick(&mut ui, WRITER, "Ліва, за пером");
         pick(&mut ui, UNDER, "Скло");
         pick(&mut ui, SCREEN_INK, "Вимк.");
+        ui.step_slider(TYPOS, 2);
+        ui.step_slider(MENDED, -3);
+        pick(&mut ui, MEND, "Надписати");
+        assert_eq!(
+            (ui.settings.writing.typos, ui.settings.writing.mended),
+            (10, 65)
+        );
         assert!(!ui.settings.writing.screen);
         ui.step_slider(PRESS, 3);
         assert_eq!(ui.field_text(PRESS), "130%");
@@ -5803,7 +5862,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 77);
+        assert_eq!(FIELDS, INSET_Y + 82);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");

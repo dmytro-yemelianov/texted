@@ -644,3 +644,91 @@ fn hurry_changes_a_live_text_on_paper() {
     assert!(calm != at(2.).unwrap());
     assert!(at(9.).unwrap_err().contains("pace"));
 }
+
+fn slipping(options: Options) -> Options {
+    Options {
+        size: 10.,
+        width: Some(160.),
+        ..options
+    }
+}
+#[test]
+fn slips_change_what_is_written_and_never_the_text() {
+    let text = "Сьогодні ранкове сонце розбудило маленьке місто, і люди пішли на площу. ".repeat(6);
+    let mut plain = Live::new(slipping(Options::default())).unwrap();
+    plain.set_text(&text);
+    let wide = |page: &Page| page.strokes.iter().filter(|s| s.part == Part::Over).count();
+    assert_eq!(wide(plain.page()), 0);
+    let choose: [fn(&mut Options); 3] =
+        [|o| o.typos = 0.5, |o| o.mistakes = 0.5, |o| o.doubts = 0.5];
+    for set in choose {
+        for mend in [Mend::Any, Mend::Strike, Mend::Scribble, Mend::Above] {
+            let mut options = slipping(Options {
+                mend,
+                mended: 1.,
+                ..Options::default()
+            });
+            set(&mut options);
+            let mut live = Live::new(options.clone()).unwrap();
+            live.set_text(&text);
+            assert_eq!(live.text(), text);
+            let page = live.page().clone();
+            assert!(wide(&page) > 3, "{mend:?}");
+            assert_eq!(page.missing, "");
+            // Every letter of the text is found, and rows go on from one another.
+            assert!(page.rows.windows(2).all(|r| r[0].to <= r[1].from));
+            assert!(page.strokes.iter().all(|s| s.letter < text.chars().count()));
+            // Every stroke has a key of its own.
+            let keys: std::collections::HashSet<_> = page.strokes.iter().map(|s| s.key).collect();
+            assert_eq!(keys.len(), page.strokes.len());
+            // The same again, and other slips of another writer.
+            let mut again = Live::new(options.clone()).unwrap();
+            again.set_text(&text);
+            assert_eq!(again.svg(), live.svg());
+            again.set(Options { seed: 7, ..options }).unwrap();
+            assert_ne!(again.svg(), live.svg());
+        }
+    }
+    // Nobody saw them.
+    let mut live = Live::new(slipping(Options {
+        typos: 0.6,
+        mended: 0.,
+        ..Options::default()
+    }))
+    .unwrap();
+    live.set_text(&text);
+    assert_eq!(wide(live.page()), 0);
+    assert_ne!(live.svg(), plain.svg());
+}
+#[test]
+fn slips_spare_numbers_boxes_and_the_word_being_written() {
+    let options = slipping(Options {
+        typos: 1.,
+        ..Options::default()
+    });
+    let same = |options: &Options, text: &str| {
+        let mut slipping = Live::new(options.clone()).unwrap();
+        let mut plain = Live::new(Options {
+            typos: 0.,
+            ..options.clone()
+        })
+        .unwrap();
+        slipping.set_marked(text);
+        plain.set_marked(text);
+        slipping.svg() == plain.svg()
+    };
+    assert!(same(&options, "1250 (12а34б) "));
+    assert!(same(&options, "Маленький"));
+    assert!(!same(&options, "Маленький "));
+    assert!(same(&options, "__маленький__ "));
+    let boxes = Options {
+        cell: Some(8.),
+        ..options.clone()
+    };
+    assert!(same(&boxes, "маленький кіт "));
+    assert!(Live::new(Options {
+        typos: 1.5,
+        ..options
+    })
+    .is_err());
+}

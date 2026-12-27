@@ -101,6 +101,8 @@ All of this comes of one arm, [suviy-arm](../suviy-arm/README.md): its muscles p
 
 `unit` tells how many millimetres your unit is. Papers and qualities are listed in [suviy-ink](../suviy-ink/README.md). In Rust it is `Live::on_paper`, in C `live_picture`.
 
+Slips change only what the pen writes: `text` and the places in a page stay those of the text. The same word with the same `seed` always goes wrong in the same way. Words with digits, words with a style, the word being typed and boxes of a form are always written as they stand.
+
 `web/rukopys.html` shows all of this: a text of your own, tools, inks, papers and hands, a magnifier, and the arm at work. Serve the folder `web` after `build-web.sh`. The arm is `live.arm({ hand, press, uneven, pace })`: its answer goes in place of `/*DATA*/null` in `web/arm.html`. In C it is `live_arm`.
 
 ## Options
@@ -117,6 +119,11 @@ Lengths are in your own unit, such as millimetres of a form. The field begins at
 | `cell` | the width of a box, for one letter in each | none |
 | `fit` | writes smaller, down to 60 %, until the text fits | off |
 | `life` | how far lines, words and gaps stray from a ruler, 0 to 1 | 0.5 |
+| `typos` | share of words with a slip of the pen: a letter skipped, doubled or swapped | 0 |
+| `mistakes` | share of words that are misspelt, as by ear | 0 |
+| `doubts` | share of words begun twice, repeated, or left out and put in above the line | 0 |
+| `mended` | how many typos and mistakes the writer sees and puts right, 0 to 1 | 0.8 |
+| `mend` | how: `any`, `strike`, `scribble` or `above` | `any` |
 | `speed` | from a careful hand to a hurried one, 0 to 1 | 0.2 |
 | `nib` | how far the pen turns to its broad edge, 0 to 1; only for `cursive` | 0 |
 | `flourishes` | `off`, `modest`, `rich`, `grand`; for hands that have them | `off` |

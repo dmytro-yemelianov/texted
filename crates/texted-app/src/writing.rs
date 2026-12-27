@@ -46,6 +46,14 @@ named! {
     Glass "glass" "Скло",
     Cloth "cloth" "Скатертина",
 }
+named! {
+    /// How a wrong word is put right.
+    Mend:
+    #[default] Any "any" "По-різному",
+    Strike "strike" "Закреслити",
+    Scribble "scribble" "Вичеркати",
+    Above "above" "Надписати",
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Writing {
@@ -58,6 +66,14 @@ pub struct Writing {
     pub under: Under,
     /// Whether finished rows are shown in this ink on the screen, not only in a saved letter.
     pub screen: bool,
+    /// In a hundred words: slips of the pen, misspelt ones, and those begun twice, repeated or
+    /// put in later. Only a saved letter has them, never the document.
+    pub typos: u8,
+    pub mistakes: u8,
+    pub doubts: u8,
+    /// How many of a hundred wrong words are put right.
+    pub mended: u8,
+    pub mend: Mend,
 }
 impl Default for Writing {
     fn default() -> Self {
@@ -68,11 +84,18 @@ impl Default for Writing {
             stock: Stock::default(),
             under: Under::default(),
             screen: true,
+            typos: 0,
+            mistakes: 0,
+            doubts: 0,
+            mended: 80,
+            mend: Mend::default(),
         }
     }
 }
 impl Writing {
     pub const PRESS: std::ops::RangeInclusive<u8> = 50..=200;
+    /// More slips of a kind in a hundred words would leave nothing to read.
+    pub const SLIPS: u8 = 50;
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -87,9 +110,22 @@ impl Writing {
             ..Default::default()
         }
     }
+    /// The same as the engine takes it.
+    pub fn mend(&self) -> suviy_live::Mend {
+        match self.mend {
+            Mend::Any => suviy_live::Mend::Any,
+            Mend::Strike => suviy_live::Mend::Strike,
+            Mend::Scribble => suviy_live::Mend::Scribble,
+            Mend::Above => suviy_live::Mend::Above,
+        }
+    }
     pub fn normalize(&mut self) {
         self.press = self.press.clamp(*Self::PRESS.start(), *Self::PRESS.end());
         self.uneven = self.uneven.min(100);
+        for share in [&mut self.typos, &mut self.mistakes, &mut self.doubts] {
+            *share = (*share).min(Self::SLIPS);
+        }
+        self.mended = self.mended.min(100);
     }
 }
 #[cfg(test)]

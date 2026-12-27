@@ -76,6 +76,11 @@ impl Letter {
             },
             tool: set.tool,
             paper: self.paper,
+            typos: f32::from(self.writing.typos) / 100.,
+            mistakes: f32::from(self.writing.mistakes) / 100.,
+            doubts: f32::from(self.writing.doubts) / 100.,
+            mended: f32::from(self.writing.mended) / 100.,
+            mend: self.writing.mend(),
             ..Options::default()
         })?;
         Ok(live)
@@ -291,6 +296,29 @@ mod tests {
         // An empty document is an empty sheet.
         let empty = TextBuffer::from_string(String::new()).create_snapshot();
         assert_eq!(build(&empty, letter, &|| false).unwrap().1.pages, 1);
+    }
+    #[test]
+    fn slips_are_on_the_page_and_the_words_to_find_are_those_of_the_document() {
+        let text = "Ранкове сонце розбудило маленьке містечко, і люди вийшли. ".repeat(24);
+        let snapshot = TextBuffer::from_string(text).create_snapshot();
+        let mut settings = settings(VectorFontFamily::Cursive);
+        let plain = Letter::new(&settings).unwrap();
+        (settings.writing.typos, settings.writing.mistakes) = (20, 20);
+        settings.writing.doubts = 10;
+        let slips = Letter::new(&settings).unwrap();
+        let written = |letter: &Letter| {
+            let mut live = letter.hand().unwrap();
+            live.set_written(letter.letters(&snapshot));
+            (live.text(), live.svg(), live.page().rest)
+        };
+        let (a, b) = (written(&plain), written(&slips));
+        assert_eq!(a.0, b.0);
+        assert_ne!(a.1, b.1);
+        // Mending takes room, so less of the text fits a page.
+        assert!(b.2.unwrap() < a.2.unwrap());
+        let [plain, slips] = [plain, slips].map(|l| build(&snapshot, l, &|| false).unwrap().1);
+        assert_eq!(slips.unsupported_clusters, 0);
+        assert!(slips.pages >= plain.pages);
     }
     #[test]
     fn letters_keep_the_shape_they_have_in_the_editor() {
