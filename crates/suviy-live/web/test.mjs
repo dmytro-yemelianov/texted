@@ -72,4 +72,12 @@ live.svg;
 const before = engine.wasm.memory.buffer.byteLength;
 for (let i = 0; i < 2000; i++) live.svg;
 assert.equal(engine.wasm.memory.buffer.byteLength, before);
+// The arm behind the writing.
+{
+  const live = engine.begin({ size: 9 }, 'Так');
+  const { frames, left } = JSON.parse(live.arm({ hand: 'left_side' }));
+  assert.ok(left && frames.length > 50 && frames.every((f) => f.length === frames[0].length));
+  assert.throws(() => live.arm({ pace: 9 }), /pace/);
+  live.free();
+}
 console.log('ok');
