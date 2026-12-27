@@ -9,7 +9,6 @@ final class Bar: UIInputView {
     private let clear = UIButton(type: .system)
     private var styles: [UIButton] = []
     private let row = UIScrollView()
-    private var unseen = false
     static let clearName = "Очистити форматування"
     static var clearPicture: UIImage? { UIImage(systemName: "eraser") }
 
@@ -101,18 +100,24 @@ final class Bar: UIInputView {
         let before = styles.filter(\.isSelected)
         for (style, button) in styles.enumerated() { button.isSelected = paper?.has(style) ?? false }
         let on = styles.filter(\.isSelected)
-        if on != before { unseen = !on.isEmpty; setNeedsLayout() }
+        if on != before { showWhatIsOn() }
     }
 
-    /// A key that is on past the edge of the row would tell nothing, so the row goes to it. Only
-    /// a row on the screen has its real width.
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard unseen, window != nil else { return }
-        unseen = false
-        row.layoutIfNeeded()
-        let places = styles.filter(\.isSelected).map { $0.convert($0.bounds, to: row) }
-        if let first = places.first, !places.contains(where: row.bounds.contains) { row.scrollRectToVisible(first, animated: true) }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        showWhatIsOn()
+    }
+
+    /// A key that is on past the edge of the row would tell nothing, so the row goes to it, once
+    /// it is on the screen and has its width.
+    private func showWhatIsOn() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, window != nil else { return }
+            layoutIfNeeded()
+            let places = styles.filter(\.isSelected).map { $0.convert($0.bounds, to: self.row) }
+            guard let first = places.first, row.bounds.width > 0, !places.contains(where: row.bounds.contains) else { return }
+            row.scrollRectToVisible(first, animated: true)
+        }
     }
 
     /// A letter with the line of a style, in the order the editor keeps them.
