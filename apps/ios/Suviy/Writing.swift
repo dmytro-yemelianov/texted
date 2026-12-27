@@ -75,7 +75,10 @@ final class Words: UITextInputStringTokenizer {
     override func isPosition(
         _ position: UITextPosition, withinTextUnit granularity: UITextGranularity, inDirection direction: UITextDirection
     ) -> Bool {
-        granularity == .line || super.isPosition(position, withinTextUnit: granularity, inDirection: direction)
+        guard granularity == .line else {
+            return super.isPosition(position, withinTextUnit: granularity, inDirection: direction)
+        }
+        return rangeEnclosingPosition(position, with: granularity, inDirection: direction) != nil
     }
     override func rangeEnclosingPosition(
         _ position: UITextPosition, with granularity: UITextGranularity, inDirection direction: UITextDirection
@@ -83,7 +86,15 @@ final class Words: UITextInputStringTokenizer {
         guard granularity == .line, let paper, let at = (position as? Place)?.at else {
             return super.rangeEnclosingPosition(position, with: granularity, inDirection: direction)
         }
-        return Span(paper.row(at))
+        // At an edge the direction tells which row is meant. To underline a corrected word the
+        // system goes on from the end of each row, and stops only when there is no other.
+        let row = paper.row(at)
+        if back(direction) {
+            if row.lowerBound < at { return Span(row) }
+            return at > 0 ? Span(min(paper.row(at - 1).lowerBound, at - 1)..<at) : nil
+        }
+        if row.upperBound > at { return Span(row) }
+        return at < paper.length ? Span(at..<max(paper.row(at + 1).upperBound, at + 1)) : nil
     }
 }
 
