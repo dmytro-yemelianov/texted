@@ -3,7 +3,8 @@ use crate::{arm, Live, Tool};
 use serde::Deserialize;
 use suviy_arm::Hold;
 use suviy_ink::{
-    Backing, Ballpoint, Grip, Ink, Loose, Nib, Palm, Pencil, Point, Refill, Sheet, Stock,
+    Backing, Ballpoint, Eraser, Grip, Ink, Loose, Nib, Palm, Pencil, Point, Refill, Sheet, Stock,
+    Timed,
 };
 
 /// What real paper and a real pen need besides [`crate::Options`].
@@ -90,6 +91,50 @@ pub fn trace(
     seed: u32,
     real: &Real,
 ) -> Result<Sheet, String> {
+    let once = Turns {
+        first: strokes,
+        ..Turns::default()
+    };
+    lay(size, ruling, once, tool, life, seed, real)
+}
+/// What is written, what is then rubbed out, and what is written after that.
+#[derive(Default)]
+struct Turns {
+    first: Vec<Vec<[f32; 3]>>,
+    /// Ways of the rubber.
+    rubbed: Vec<Vec<[f32; 3]>>,
+    then: Vec<Vec<[f32; 3]>>,
+}
+/// The way of a rubber over a word between two corners: short pulls back and forth.
+fn over([left, top, right, foot]: [f32; 4]) -> Vec<[f32; 3]> {
+    /// The edge of the rubber, and how far apart the pulls are.
+    const EDGE: f32 = 3.;
+    const STEP: f32 = 0.7;
+    let inside = 0.5 * EDGE - 0.7;
+    let (from, to) = (left + inside, (right - inside).max(left + inside));
+    let (top, foot) = (top + inside, (foot - inside).max(top + inside));
+    let count = ((to - from) / STEP).ceil().max(3.) as usize;
+    let pull = |i: usize| {
+        let x = from + (to - from) * i as f32 / count as f32;
+        let stray = 0.35 * (i as f32 * 2.3 + left).sin();
+        // Down it leans to the left, as a hand does.
+        let (x, y) = match i % 2 {
+            0 => (x + 0.8, top + stray),
+            _ => (x - 0.8, foot + stray),
+        };
+        [x.clamp(from, to), y, EDGE]
+    };
+    (0..=count).map(pull).collect()
+}
+fn lay(
+    size: [f32; 2],
+    ruling: &[[f32; 4]],
+    turns: Turns,
+    tool: Tool,
+    life: f32,
+    seed: u32,
+    real: &Real,
+) -> Result<Sheet, String> {
     let stock =
         Stock::named(&real.stock).ok_or_else(|| format!("there is no paper \"{}\"", real.stock))?;
     let (grip, hold) = Grip::named(&real.hand)
@@ -114,17 +159,37 @@ pub fn trace(
     }
     let writer = arm::writer(hold, real.press, real.uneven, real.pace, life, seed);
     let arm::Made {
-        strokes: timed,
+        strokes: mut timed,
         mut felt,
-        places,
-    } = arm::made(&writer, strokes);
+        mut places,
+    } = arm::made(&writer, turns.first);
+    let before = timed.len();
+    if !turns.then.is_empty() {
+        // The hand takes the rubber, and then the pencil again.
+        const REST: f32 = 5.;
+        let end = timed.last().map_or(0., |s| s.start + s.seconds) + REST;
+        let then = arm::made(&writer, turns.then);
+        timed.extend(then.strokes.into_iter().map(|s| Timed {
+            start: s.start + end,
+            ..s
+        }));
+        felt.extend(then.felt);
+        let later = then.places.into_iter();
+        places.extend(later.map(|(at, place, lifted)| (at + end, place, lifted)));
+    }
     let palm = Palm::new(grip, places);
     let strokes = timed.iter().map(|s| s.points.as_slice());
     let mut graphite = |soft| {
         let colour = said.unwrap_or(Pencil::GRAPHITE);
         let mut pencil = Pencil::new(soft, grit, colour);
+        let later = felt.split_off(before.min(felt.len()));
         pencil.felt = std::mem::take(&mut felt);
-        pencil.write(&mut sheet, strokes.clone());
+        pencil.write(&mut sheet, strokes.clone().take(before));
+        if !turns.rubbed.is_empty() {
+            Eraser::CLEAN.rub(&mut sheet, turns.rubbed.iter().map(Vec::as_slice));
+            pencil.felt = later;
+            pencil.write(&mut sheet, strokes.clone().skip(before));
+        }
     };
     let flowing = |ink: Ink| Ink {
         colour: said.unwrap_or(ink.colour),
@@ -193,18 +258,38 @@ impl Live {
         // The page lists letter by letter; a hand puts dots and lines over words later.
         let mut strokes: Vec<_> = page.strokes.iter().collect();
         strokes.sort_by(|a, b| a.start.total_cmp(&b.start));
-        let strokes: Vec<Vec<_>> = strokes
-            .iter()
-            .map(|s| {
-                let points = s.points.iter();
-                points
-                    .map(|&[x, y, w]| [x + edge, y + edge, w].map(|v| v * real.unit))
-                    .collect()
-            })
-            .collect();
+        let mut turns = Turns::default();
+        // Strokes of one word that is rubbed out follow one another.
+        let mut word: Option<[f32; 4]> = None;
+        for stroke in strokes {
+            let points = stroke.points.iter();
+            let points: Vec<_> = points
+                .map(|&[x, y, w]| [x + edge, y + edge, w].map(|v| v * real.unit))
+                .collect();
+            if stroke.erased {
+                let [left, top, right, foot] =
+                    word.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+                word = Some(points.iter().fold([left, top, right, foot], |b, p| {
+                    [
+                        b[0].min(p[0]),
+                        b[1].min(p[1]),
+                        b[2].max(p[0]),
+                        b[3].max(p[1]),
+                    ]
+                }));
+            } else {
+                turns.rubbed.extend(word.take().map(over));
+            }
+            if stroke.again {
+                turns.then.push(points);
+            } else {
+                turns.first.push(points);
+            }
+        }
+        turns.rubbed.extend(word.map(over));
         // One letter to a box is written with care.
         let life = if boxes { 0. } else { life };
-        let sheet = trace([width, height], &ruling, strokes, tool, life, seed, real)?;
+        let sheet = lay([width, height], &ruling, turns, tool, life, seed, real)?;
         Ok(Written { sheet, place })
     }
 }

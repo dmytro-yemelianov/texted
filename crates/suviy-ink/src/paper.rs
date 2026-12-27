@@ -120,6 +120,8 @@ pub(crate) struct Layer {
     pub plane: Plane,
     /// How much it shines against the light.
     pub sheen: f32,
+    /// How well a rubber takes it off: 1 for graphite, 0 if not at all.
+    pub comes_off: f32,
     /// It came with the paper.
     pub paper: bool,
 }
@@ -239,7 +241,7 @@ impl Sheet {
     }
     /// Splinters of wood, short and brown.
     fn speck(&mut self) {
-        let layer = self.layer([126, 98, 66], 0.);
+        let layer = self.layer([126, 98, 66], 0., 0.);
         self.layers[layer].paper = true;
         let [width, height] = self.size();
         let mut chance = Random::new(u64::from(self.seed) << 8 | 3);
@@ -269,7 +271,7 @@ impl Sheet {
         [self.relief.width, self.relief.height]
     }
     /// The layer of a colour, new if there is none on top yet.
-    pub(crate) fn layer(&mut self, colour: [u8; 3], sheen: f32) -> usize {
+    pub(crate) fn layer(&mut self, colour: [u8; 3], sheen: f32, comes_off: f32) -> usize {
         let [w, h] = self.size();
         let known = |l: &Layer| !l.paper && l.colour == colour && l.sheen == sheen;
         self.layers.iter().position(known).unwrap_or_else(|| {
@@ -278,6 +280,7 @@ impl Sheet {
                 colour,
                 plane,
                 sheen,
+                comes_off,
                 paper: false,
             });
             self.layers.len() - 1
@@ -285,7 +288,7 @@ impl Sheet {
     }
     /// Prints straight lines, from `x`, `y` to `x`, `y`, as notebooks have them.
     pub fn print(&mut self, lines: &[[f32; 4]], width: f32, colour: [u8; 3]) {
-        let layer = self.layer(colour, 0.);
+        let layer = self.layer(colour, 0., 0.04);
         let (scale, relief) = (self.scale, &self.relief);
         let plane = &mut self.layers[layer].plane;
         let half = width * scale / 2.;

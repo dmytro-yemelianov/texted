@@ -72,6 +72,15 @@ live.svg;
 const before = engine.wasm.memory.buffer.byteLength;
 for (let i = 0; i < 2000; i++) live.svg;
 assert.equal(engine.wasm.memory.buffer.byteLength, before);
+// A pencil rubs out what went wrong, and the text stays.
+{
+  const text = 'Ранкове сонце розбудило маленьке містечко. ';
+  const live = engine.begin({ tool: 'pencil_hb', size: 9, mistakes: 1, mended: 1, mend: 'erase' }, text);
+  assert.ok(live.page.strokes.some((s) => s.erased) && live.page.strokes.some((s) => !s.erased));
+  assert.equal(live.text, text);
+  assert.ok(live.picture({ dpi: 200 }).image.width > 0);
+  live.free();
+}
 // The arm behind the writing.
 {
   const live = engine.begin({ size: 9 }, 'Так');

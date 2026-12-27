@@ -514,3 +514,61 @@ fn a_tool_does_what_the_hand_says() {
     // Laid lower, the lead covers more.
     assert!(drawn(1., [0.6, 0.6]) > 1.1 * usual);
 }
+
+/// The ink left in the middle of a rubbed line, its haze beside it, and the groove.
+fn rubbed(eraser: Eraser, write: impl FnOnce(&mut Sheet, &Stroke)) -> [f32; 3] {
+    let mut sheet = sheet(3);
+    write(&mut sheet, &[[1., 3., 0.5], [13., 3., 0.5]]);
+    let mean = |sheet: &Sheet, off: f32| {
+        let (scale, plane) = (sheet.scale, &sheet.layers[0].plane);
+        let ink = (0..(5. * scale) as usize).flat_map(|i| {
+            (-4..4).map(move |j| (7. * scale + i as f32, (3. + off) * scale + j as f32))
+        });
+        ink.map(|(x, y)| plane.near(x, y)).sum::<f32>() / (5. * scale) / 8.
+    };
+    let (before, left) = (mean(&sheet, 0.), mean(&sheet, 0.).max(1e-6));
+    let there: Vec<_> = (0..8).map(|i| [6. + 6. * (i % 2) as f32, 3., 3.]).collect();
+    let far = |s: &Sheet| {
+        (0..(4. * s.scale) as usize)
+            .map(|i| {
+                s.layers[0]
+                    .plane
+                    .near((1.2 * s.scale) + i as f32 / 2., 3. * s.scale)
+            })
+            .sum::<f32>()
+    };
+    let (kept, dent) = (far(&sheet), dented(&sheet));
+    eraser.rub(&mut sheet, [&there[..]]);
+    assert_eq!(far(&sheet), kept, "it only rubs where it goes");
+    assert_eq!(dented(&sheet), dent, "grooves stay");
+    [mean(&sheet, 0.) / left, mean(&sheet, 0.7) / left, before]
+}
+#[test]
+fn a_rubber_takes_graphite_and_leaves_its_trace() {
+    let pencil = |soft: f32| {
+        move |s: &mut Sheet, l: &Stroke| Pencil::new(soft, 0., Pencil::GRAPHITE).write(s, [l])
+    };
+    let [hb, haze, _] = rubbed(Eraser::CLEAN, pencil(0.3));
+    assert!((0.02..0.2).contains(&hb), "{hb}");
+    assert!(haze > 0. && haze < 0.1, "{haze}");
+    let [soft, ..] = rubbed(Eraser::CLEAN, pencil(1.));
+    let [old, dirty, _] = rubbed(Eraser::OLD, pencil(0.3));
+    assert!(
+        soft > hb && old > hb && dirty > haze,
+        "{soft} {old} {dirty}"
+    );
+    let ball = rubbed(Eraser::CLEAN, |s, l| {
+        Ballpoint::new(INK, faulty(0.), 1).write(s, [l]);
+    });
+    assert!(ball[0] > 0.7, "{}", ball[0]);
+}
+#[test]
+fn a_rubber_does_no_harm() {
+    let mut clean = sheet(2);
+    let old = clean.picture();
+    for odd in [f32::NAN, f32::INFINITY, 1e9] {
+        Eraser::CLEAN.rub(&mut clean, [&[[odd, 1., 1.], [2., 1., 1.]][..], &[]]);
+    }
+    Eraser::CLEAN.rub(&mut clean, [&[[-40., -40., 2.], [-50., -40., 2.]][..]]);
+    assert_eq!(clean.picture().len(), old.len());
+}

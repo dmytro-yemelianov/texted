@@ -142,6 +142,18 @@ impl Plane {
             row.iter_mut().zip(from).for_each(|(a, b)| *a += b);
         });
     }
+    /// The number at a place between points, on straight lines from one to the next.
+    pub fn between(&self, x: f32, y: f32) -> f32 {
+        let last = [self.width - 1, self.height - 1];
+        let [x, y] = [x.clamp(0., last[0] as f32), y.clamp(0., last[1] as f32)];
+        let (i, j) = (x as usize, y as usize);
+        let row = |j: usize| {
+            let row = &self.at[j.min(last[1]) * self.width..];
+            row[i] + (row[(i + 1).min(last[0])] - row[i]) * (x - i as f32)
+        };
+        let above = row(j);
+        above + (row(j + 1) - above) * (y - j as f32)
+    }
     /// The number at a point, or at the nearest one inside.
     pub fn near(&self, x: f32, y: f32) -> f32 {
         let x = (x.max(0.) as usize).min(self.width - 1);

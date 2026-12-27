@@ -25,8 +25,8 @@ export interface Options {
   doubts?: number;
   /** How many typos and mistakes are seen and put right, 0 to 1; 0.8 unless said. */
   mended?: number;
-  /** How: `any` takes turns. */
-  mend?: 'any' | 'strike' | 'scribble' | 'above';
+  /** How: `any` takes turns. Only pencils `erase`; pens strike out instead. */
+  mend?: 'any' | 'strike' | 'scribble' | 'above' | 'erase';
   flourishes?: 'off' | 'modest' | 'rich' | 'grand';
   tool?: Tool;
   /** Sets how far apart lines are, unless `line` does. */
@@ -42,6 +42,8 @@ export interface Stroke {
   seconds: number;
   /** x, y and the width of the ink. */
   points: [number, number, number][];
+  /** Rubbed out: only a trace is left, and `path` leaves it out. */
+  erased: boolean;
 }
 export interface Page {
   width: number;

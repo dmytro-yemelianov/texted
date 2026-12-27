@@ -283,7 +283,7 @@ fn dry(sheet: &mut Sheet, wet: &Wet, ink: Ink) {
     const BAND: usize = 256;
     const EDGE: usize = 48;
     let [width, height] = sheet.size();
-    let layer = sheet.layer(ink.colour, ink.sheen);
+    let layer = sheet.layer(ink.colour, ink.sheen, 0.02);
     let (scale, thirst) = (sheet.scale, sheet.stock.thirst);
     let relief = &sheet.relief;
     let mut dried = vec![0f32; width * height.next_multiple_of(BAND)];

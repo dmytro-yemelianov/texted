@@ -60,6 +60,10 @@ The outer side of the hand lies on the sheet and goes along with the pen. `Palm:
 
 `Loose` tells how long ink stays wet, longer on glossy paper than on newsprint. Only the way of the hand along the lines smears; what it carries from one line to another, and the grease it leaves on paper, are not there yet.
 
+### A rubber
+
+`Eraser::CLEAN.rub(&mut sheet, strokes)` goes over the sheet along strokes as wide as its edge. It takes graphite off the tops of the relief, reaches less of what lies in hollows and grooves, spreads a grey haze, and leaves the fibres a little rougher. `Eraser::OLD` is the hard end of an old pencil: it smears more than it takes. Ink and paste hardly come off. A pencil may write over the place again.
+
 `next.take_dents(&sheet)` gives the next page the grooves of the one above. A pencil that passes over them leaves them pale.
 
 From a terminal, with `hand` of `suviy-hand-tool`:
