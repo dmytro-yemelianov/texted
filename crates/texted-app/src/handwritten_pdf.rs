@@ -1,5 +1,6 @@
 //! The document as a letter: A4 pages written by the editor's hand with ink that soaks into
-//! paper. Only the ink is saved, so that it can be printed on real paper.
+//! paper. Only the ink is saved, so that it can be printed on real paper, and under it words
+//! that nobody sees, for search and for copying.
 use crate::{
     appearance::{self, VectorFontFamily, VectorTypography},
     editor_typography::{hurry, seed_of},
@@ -10,6 +11,9 @@ use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 use std::path::Path;
 use suviy_live::{Flourishes, Known, Live, Options, Paper, Real};
 use texted_buffer::BufferSnapshot;
+
+mod words;
+use words::Words;
 
 /// How to write it, as the editor does.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -126,6 +130,8 @@ fn build(
         Ref::new(next - 1)
     };
     let mut pages = Vec::new();
+    let mut words = Words::default();
+    let font = id();
     let mut unsupported_clusters = 0;
     let mut from = 0;
     loop {
@@ -135,7 +141,11 @@ fn build(
         }
         let part = &letters[from..(from + PAGE).min(letters.len())];
         live.set_written(part.iter().copied());
+        let chars: Vec<char> = live.text().chars().collect();
         let page = live.page();
+        let mut draw = Content::new();
+        let at = |x: f32, y: f32| [(MARGIN + x) * POINT, (A4[1] - MARGIN - y) * POINT];
+        words.lay(page, &chars, POINT, at, &mut draw);
         // Characters that were joined into one are counted as typed.
         let done = page.rest.map(|rest| typed(part, rest));
         unsupported_clusters += page.missing.chars().count();
@@ -154,7 +164,6 @@ fn build(
         stream.bits_per_component(8);
         stream.finish();
         let [x, y, w, h] = written.place;
-        let mut draw = Content::new();
         draw.transform([
             w * POINT,
             0.,
@@ -169,7 +178,10 @@ fn build(
         leaf.parent(tree)
             .media_box(Rect::new(0., 0., A4[0] * POINT, A4[1] * POINT))
             .contents(content);
-        leaf.resources().x_objects().pair(Name(b"Ink"), image);
+        let mut resources = leaf.resources();
+        resources.x_objects().pair(Name(b"Ink"), image);
+        resources.fonts().pair(words::FONT, font);
+        resources.finish();
         leaf.finish();
         pages.push(page);
         match done {
@@ -178,6 +190,7 @@ fn build(
             None => break,
         }
     }
+    words.font(&mut pdf, font, &mut id);
     pdf.catalog(catalog).pages(tree);
     pdf.pages(tree)
         .kids(pages.iter().copied())
@@ -260,6 +273,9 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-1.7"));
         assert!((2..=3).contains(&report.pages), "{report:?}");
         assert_eq!(report.unsupported_clusters, 0);
+        // Words can be found: the page names its font, and the font tells its letters.
+        let has = |what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
+        assert!(has(b"/Words") && has(b"/ToUnicode") && has(b"<041B>"));
         assert_eq!(
             build(&snapshot, letter, &|| true).unwrap_err(),
             "PDF export cancelled"
