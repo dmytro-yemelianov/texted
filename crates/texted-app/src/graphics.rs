@@ -171,9 +171,8 @@ impl DrawList {
         });
     }
 }
-/// Squares from one row to the next: two for the letters, as small ones are one square high
-/// and tall ones two, and one between the rows.
-const CELLS_A_ROW: f32 = 3.;
+/// How far tall letters and their sweeps reach over their foot, in heights of a small letter.
+const TALL: f32 = 2.9;
 
 pub struct FontEngine {
     pub(crate) initial_art: crate::publication::InitialArt,
@@ -252,26 +251,37 @@ impl FontEngine {
             font.line_height_px =
                 (font.natural_line_height_px * f32::from(vector.settings.line_spacing) / 100.0)
                     .ceil();
-            if let (crate::appearance::Paper::Grid, Some(cell)) = (settings.paper, vector.cell()) {
-                font.line_height_px = CELLS_A_ROW * cell;
+            if let Some(row) = vector.row(settings.paper) {
+                font.line_height_px = row;
             }
             font.vector = Some(vector);
         }
         font.paper = settings.paper;
         font
     }
-    /// The side of a square of the paper.
-    pub(crate) fn cell(&self) -> f32 {
-        self.line_height_px / CELLS_A_ROW
+    /// The height of a small letter if the paper sets the distance between rows, in pixels.
+    fn cell(&self) -> Option<f32> {
+        self.vector
+            .as_ref()?
+            .cell()
+            .filter(|_| self.paper.sets_rows())
+    }
+    /// The foot of the letters under the top of their row, if the paper sets the rows.
+    fn foot(&self) -> Option<f32> {
+        Some(self.line_height_px - 0.25 * self.cell()?)
+    }
+    /// Empty paper over the first row of the document, for its tall letters.
+    pub(crate) fn head(&self) -> f32 {
+        let room = self.cell().zip(self.foot());
+        room.map_or(0., |(cell, foot)| (TALL * cell - foot).max(0.).ceil())
     }
     /// How far under the top of a row its letters' own box begins.
     fn lowered(&self, config: &texted_layout::ViewportConfig) -> f32 {
         let Some(vector) = &self.vector else {
             return 0.;
         };
-        match (self.paper, vector.baseline()) {
-            // Low in their three squares, so that tall letters fit under the top of the page.
-            (crate::appearance::Paper::Grid, Some(foot)) => (2.75 * self.cell() - foot).round(),
+        match (self.foot(), vector.baseline()) {
+            (Some(foot), Some(own)) => (foot - own).round(),
             _ => crate::editor_typography::row_origin_y(0., config, vector.settings.pixels()),
         }
     }

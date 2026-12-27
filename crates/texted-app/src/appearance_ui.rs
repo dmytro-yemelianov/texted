@@ -1085,10 +1085,8 @@ impl AppearanceUi {
     /// Why a text row has no effect with the chosen rendering or face.
     fn idle_row(&self, row: usize) -> Option<&'static str> {
         match row {
-            4 if self.settings.handwriting()
-                && self.settings.paper == crate::appearance::Paper::Grid =>
-            {
-                Some("За клітинками")
+            4 if self.settings.handwriting() && self.settings.paper.sets_rows() => {
+                Some("За папером")
             }
             EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
             NIB_TILT | WRITING_SPEED | TYPING_PACE | TOOL | PAPER
@@ -1711,7 +1709,7 @@ impl AppearanceUi {
         let t = self.settings.editor_typography();
         match field {
             0 => self.settings.theme.name().into(),
-            4 if self.idle_row(4).is_some() => "За клітинками".into(),
+            4 if self.idle_row(4).is_some() => "За папером".into(),
             1 if self.settings.framebuffer == Framebuffer::Auto => self
                 .settings
                 .resolution()
@@ -5100,7 +5098,7 @@ mod tests {
         assert!(!json.contains("\"paper\""));
         pick(&mut ui, TOOL, "Олівець 2B");
         pick(&mut ui, PAPER, "У клітинку");
-        assert_eq!(ui.field_text(4), "За клітинками");
+        assert_eq!(ui.field_text(4), "За папером");
         assert!(ui.is_slider(NIB_TILT) && ui.is_slider(WRITING_SPEED));
         ui.step_slider(NIB_TILT, 8);
         ui.step_slider(WRITING_SPEED, 12);

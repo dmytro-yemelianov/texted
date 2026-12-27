@@ -109,7 +109,7 @@ fn paint_ruling(buffer: &mut DrawList, font: &FontEngine, model: &ViewModel<'_>)
     let (step, strength) = match font.paper {
         Paper::Plain => return,
         Paper::Lines => (row, 0.42),
-        Paper::Grid => (font.cell(), 0.3),
+        Paper::Grid => (row / 3., 0.3),
     };
     if step < 5. {
         return;
@@ -1260,7 +1260,7 @@ mod tests {
         use crate::appearance::{Appearance, EditorRender, VectorFontFamily, VectorTypography};
         for (paper, family, lines, columns) in [
             (Paper::Plain, VectorFontFamily::Cursive, 0, false),
-            (Paper::Lines, VectorFontFamily::Cursive, 6, false),
+            (Paper::Lines, VectorFontFamily::Cursive, 13, false),
             (Paper::Grid, VectorFontFamily::Chancery, 32, true),
             (Paper::Lines, VectorFontFamily::CormorantGaramond, 0, false),
         ] {
@@ -1275,10 +1275,12 @@ mod tests {
                 ..Default::default()
             };
             let mut font = FontEngine::with_editor_settings(&appearance);
-            if paper == Paper::Grid {
-                let small = 0.28 * appearance.vector_typography.pixels();
-                assert!((font.cell() - small).abs() <= 0.5);
-                assert_eq!(font.line_height_px, 3. * font.cell());
+            let small = appearance.vector_typography.pixels();
+            match paper {
+                Paper::Plain => {}
+                _ if lines == 0 => {}
+                Paper::Lines => assert_eq!(font.line_height_px, (0.37 * small).round() * 9. / 5.),
+                Paper::Grid => assert_eq!(font.line_height_px, (0.28 * small).round() * 3.),
             }
             let mut viewport = crate::viewport::Viewport::new(|| {});
             let snapshot =
