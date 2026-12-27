@@ -90,7 +90,13 @@ final class OwnHand: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        strip.layoutIfNeeded()
         strip.selectItem(at: IndexPath(item: at, section: 0), animated: false, scrollPosition: .centeredHorizontally)
+    }
+
+    /// A phone on its side has no room for a letter.
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        traitCollection.userInterfaceIdiom == .phone ? .portrait : .all
     }
 
     private func button(_ name: String, _ look: UIButton.Configuration, _ act: @escaping () -> Void) -> UIButton {
@@ -114,7 +120,7 @@ final class OwnHand: UIViewController {
         let written = takes(letter)
         heading.text = "Напиши «\(letter)»"
         count.text = written == 0
-            ? "Малі літери сідають між двома лініями. Хвостик праворуч з'єднає літеру з наступною."
+            ? advice
             : "Написано: \(written). Кілька варіантів роблять почерк живим."
         clear.isEnabled = !glass.tracks.isEmpty
         again.isEnabled = !glass.tracks.isEmpty && written < 6
@@ -122,6 +128,12 @@ final class OwnHand: UIViewController {
         let picture = OwnHand.picture(own, view.bounds.width)
         words.image = picture
         words.accessibilityLabel = picture == nil ? "Тут з'явиться твій почерк" : "Твій почерк"
+    }
+
+    private var advice: String {
+        if letter.isLowercase { return "Мала літера сідає між синіми лініями. Хвостик праворуч з'єднає її з наступною." }
+        if letter.isUppercase { return "Велика літера стоїть на нижній синій лінії й сягає сірої вгорі." }
+        return "Нижня синя лінія — рядок, верхня — висота малих літер."
     }
 
     /// Keeps what is on the glass as one more writing of the letter.
@@ -223,7 +235,7 @@ final class Glass: UIView {
     var changed: () -> Void = {}
     /// In heights of a small letter from the line, up.
     private(set) var tracks: [[(Float, Float, Float)]] = []
-    private var ink: [[(CGPoint, Double)]] = []
+    private var last = CGPoint.zero
     private var pen: UITouch?
     /// Once a Pencil wrote here, fingers and the palm only rest.
     private var pencil = false
@@ -247,7 +259,6 @@ final class Glass: UIView {
 
     func clear() {
         tracks = []
-        ink = []
         pen = nil
         setNeedsDisplay()
         changed()
@@ -258,14 +269,12 @@ final class Glass: UIView {
         if stylus != nil, let finger = pen, finger.type != .pencil {
             // The palm came down before the Pencil.
             tracks.removeLast()
-            ink.removeLast()
             pen = nil
         }
         if stylus != nil { pencil = true }
         guard pen == nil, let touch = stylus ?? (pencil ? nil : touches.first) else { return }
         pen = touch
         tracks.append([])
-        ink.append([])
         add(touch, event)
     }
 
@@ -283,7 +292,6 @@ final class Glass: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with _: UIEvent?) {
         guard let pen, touches.contains(pen) else { return }
         tracks.removeLast()
-        ink.removeLast()
         self.pen = nil
         setNeedsDisplay()
         changed()
@@ -294,10 +302,10 @@ final class Glass: UIView {
         for part in event?.coalescedTouches(for: touch) ?? [touch] {
             let point = part.preciseLocation(in: self)
             let force = part.type == .pencil && part.maximumPossibleForce > 0 ? part.force : 1
-            if let last = ink[ink.count - 1].last?.0, hypot(last.x - point.x, last.y - point.y) < 0.4 { continue }
-            ink[ink.count - 1].append((point, force))
+            if !tracks[tracks.count - 1].isEmpty, hypot(last.x - point.x, last.y - point.y) < 0.4 { continue }
+            last = point
             tracks[tracks.count - 1].append(
-                (Float((point.x - bounds.minX) / unit), Float((foot - point.y) / unit), Float(force)))
+                (Float(point.x / unit), Float((foot - point.y) / unit), Float(force)))
         }
         setNeedsDisplay()
     }
@@ -314,7 +322,9 @@ final class Glass: UIView {
         line(foot - unit, .systemBlue.withAlphaComponent(0.55))
         for y in [foot - 2 * unit, foot + unit] { line(y, .separator) }
         UIColor.label.set()
-        for track in ink {
+        // The glass may have turned since.
+        let place = { (p: (Float, Float, Float)) in (CGPoint(x: Double(p.0) * self.unit, y: self.foot - Double(p.1) * self.unit), Double(p.2)) }
+        for track in tracks.map({ $0.map(place) }) {
             // As thick as the hand will write it.
             let width = { (force: Double) in 2 * 0.08 * self.unit * (0.45 + 0.55 * min(max(force, 0.2), 2.5)) }
             if track.count == 1, let (at, force) = track.first {
