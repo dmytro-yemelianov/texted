@@ -409,3 +409,86 @@ fn the_next_page_keeps_the_dents() {
     let small = Sheet::new(3., 3., 300., Stock::NOTEBOOK, 1).unwrap();
     assert!(marked.take_dents(&small).is_err());
 }
+/// Two rows of waves, written at 8 mm a second.
+fn page_of_waves() -> Vec<Timed> {
+    let mut clock = 0.;
+    (0..12)
+        .map(|i| {
+            let (word, row) = ((i % 6) as f32, (i / 6) as f32);
+            let points = (0..=100).map(|p| {
+                let t = p as f32 / 100.;
+                [
+                    4. + word * 14. + 11. * t,
+                    5. + 9. * row + 1.4 * (t * 30.).sin(),
+                    0.4,
+                ]
+            });
+            clock += 1.5;
+            Timed {
+                points: points.collect(),
+                start: clock - 1.5,
+                seconds: 1.4,
+            }
+        })
+        .collect()
+}
+/// How much ink a hand moved, and how much there was.
+fn smeared(grip: Grip, loose: Loose) -> (f32, f32) {
+    let mut strokes = page_of_waves();
+    let palm = Palm::follow(grip, 0., &mut strokes);
+    let mut sheet = Sheet::new(90., 20., 300., Stock::NOTEBOOK, 3).unwrap();
+    Pencil::new(0.6, 0., Pencil::GRAPHITE).write(&mut sheet, strokes.iter().map(|s| &s.points[..]));
+    let before = sheet.clone();
+    palm.smear(&mut sheet, &strokes, loose);
+    let (new, old) = (&sheet.layers[0].plane.at, &before.layers[0].plane.at);
+    let moved = new.iter().zip(old).map(|(a, b)| (a - b).abs()).sum::<f32>();
+    assert!(total(&sheet) <= total(&before) * 1.001);
+    assert!(total(&sheet) > total(&before) * 0.95);
+    (moved, total(&before))
+}
+#[test]
+fn a_left_hand_smears_what_a_right_one_does_not_touch() {
+    let of = |grip| {
+        let (moved, all) = smeared(grip, Loose::INK);
+        moved / all
+    };
+    assert_eq!(of(Grip::Right), 0.);
+    assert!(of(Grip::Left) < 0.02, "{}", of(Grip::Left));
+    assert!(of(Grip::LeftSide) > 0.1, "{}", of(Grip::LeftSide));
+    // A hand bent from above finds dry ink, but graphite stays loose.
+    let pencil = |grip| smeared(grip, Loose::graphite(0.6)).0;
+    assert!(pencil(Grip::LeftHook) > 0.);
+    let (side, paste) = (
+        smeared(Grip::LeftSide, Loose::INK).0,
+        smeared(Grip::LeftSide, Loose::PASTE).0,
+    );
+    assert!(paste < 0.3 * side, "{paste} {side}");
+}
+#[test]
+fn a_hand_swings_around_its_rest() {
+    let line = |bend| {
+        let points = (0..=300).map(|i| [i as f32 / 5., 5., 0.4]).collect();
+        let mut all = [Timed {
+            points,
+            start: 0.,
+            seconds: 6.,
+        }];
+        let palm = Palm::follow(Grip::Right, bend, &mut all);
+        (all[0].points.clone(), palm.slid())
+    };
+    let (straight, _) = line(0.);
+    assert!(straight.iter().all(|p| p[1] == 5.));
+    let (bent, slid) = line(1.);
+    // It never jumps within a stroke.
+    assert!(bent.windows(2).all(|p| (p[1][1] - p[0][1]).abs() < 0.1));
+    let low = bent.iter().map(|p| p[1]).fold(0., f32::max);
+    assert!((5.2..6.5).contains(&low), "{low}");
+    assert!(slid > 30.);
+    let mut strange = [Timed {
+        points: vec![[f32::NAN; 3], [1., 1., 0.4]],
+        start: 0.,
+        seconds: 0.,
+    }];
+    Palm::follow(Grip::LeftHook, 1., &mut strange);
+    Palm::follow(Grip::Left, 1., &mut []);
+}

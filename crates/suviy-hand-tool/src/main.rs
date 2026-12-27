@@ -20,6 +20,7 @@ hand write HAND TEXT OUT.jpg  the same as a picture of real paper, in millimetre
     --stock notebook | office | glossy | drawing | newsprint | kraft
     --under sheets | pad | table | glass | cloth  what the sheet lies on
     --press 1 --uneven 0.5                      how hard the hand presses, how much that wavers
+    --side right | left | left_side | left_hook  which hand, and how it is held
     --quality good | plain | cheap | dying      of the pen or the pencil
     --ink school | india | gall | watery        for --tool pen
     --dpi 1200";

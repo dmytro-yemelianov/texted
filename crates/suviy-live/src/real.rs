@@ -1,7 +1,10 @@
 //! A writing as a pen leaves it on paper, point by point: see the crate `suviy-ink`.
 use crate::{Live, Tool};
 use serde::Deserialize;
-use suviy_ink::{Backing, Ballpoint, Hand, Ink, Nib, Pencil, Point, Refill, Sheet, Stock};
+use suviy_ink::{
+    Backing, Ballpoint, Grip, Hand, Ink, Loose, Nib, Palm, Pencil, Point, Refill, Sheet, Stock,
+    Timed,
+};
 
 /// What real paper and a real pen need besides [`crate::Options`].
 #[derive(Clone, Debug, Deserialize)]
@@ -19,6 +22,9 @@ pub struct Real {
     pub press: f32,
     /// How much its pressure wavers, from 0 to 1.
     pub uneven: f32,
+    /// right, left, left_side or left_hook: which hand, and how it is held. It smears what it
+    /// slides over before that is dry.
+    pub hand: String,
     /// good, plain, cheap or dying: of the pen or the pencil.
     pub quality: String,
     /// school, india, gall or watery, for a pen.
@@ -35,6 +41,7 @@ impl Default for Real {
             under: "sheets".into(),
             press: Hand::default().press,
             uneven: Hand::default().uneven,
+            hand: "right".into(),
             quality: "plain".into(),
             ink: "school".into(),
             color: None,
@@ -60,6 +67,8 @@ impl Live {
     pub fn on_paper(&mut self, real: &Real) -> Result<Written, String> {
         let stock = Stock::named(&real.stock)
             .ok_or_else(|| format!("there is no paper \"{}\"", real.stock))?;
+        let grip =
+            Grip::named(&real.hand).ok_or_else(|| format!("no hand is held \"{}\"", real.hand))?;
         let backing = Backing::named(&real.under)
             .ok_or_else(|| format!("nothing called \"{}\" can lie under a sheet", real.under))?;
         if !(0.3..=2.5).contains(&real.press) || !(0. ..=1.).contains(&real.uneven) {
@@ -83,6 +92,7 @@ impl Live {
         }
         let said = real.color.as_deref().map(rgb).transpose()?;
         let (tool, seed) = (self.options().tool, self.options().seed);
+        let (life, boxes) = (self.options().life, self.options().cell.is_some());
         let page = self.page();
         let edge = page.size / 2.;
         let place = [
@@ -105,16 +115,22 @@ impl Live {
         // The page lists letter by letter; a hand puts dots and lines over words later.
         let mut strokes: Vec<_> = page.strokes.iter().collect();
         strokes.sort_by(|a, b| a.start.total_cmp(&b.start));
-        let strokes: Vec<Vec<_>> = strokes
+        let mut timed: Vec<_> = strokes
             .iter()
-            .map(|s| {
-                s.points
+            .map(|s| Timed {
+                points: s
+                    .points
                     .iter()
                     .map(|&[x, y, w]| [x + edge, y + edge, w].map(|v| v * real.unit))
+                    .collect(),
+                start: s.start as f32,
+                seconds: s.seconds as f32,
             })
-            .map(Iterator::collect)
             .collect();
-        let strokes = strokes.iter().map(Vec::as_slice);
+        // One letter to a box is written with care.
+        let bend = if boxes { 0. } else { (2. * life).min(1.) };
+        let palm = Palm::follow(grip, bend, &mut timed);
+        let strokes = timed.iter().map(|s| s.points.as_slice());
         let mut graphite = |soft| {
             let colour = said.unwrap_or(Pencil::GRAPHITE);
             let mut pencil = Pencil::new(soft, grit, colour);
@@ -147,6 +163,19 @@ impl Live {
                 pen.write(&mut sheet, strokes);
             }
         }
+        palm.smear(
+            &mut sheet,
+            &timed,
+            match tool {
+                Tool::Pencil2H => Loose::graphite(0.),
+                Tool::PencilHB => Loose::graphite(0.3),
+                Tool::Pencil2B => Loose::graphite(0.6),
+                Tool::Pencil6B => Loose::graphite(1.),
+                Tool::Ballpoint => Loose::PASTE,
+                Tool::Pen => Loose::INK,
+                Tool::Gel => Loose::GEL,
+            },
+        );
         Ok(Written { sheet, place })
     }
 }

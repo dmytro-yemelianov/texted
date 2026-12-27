@@ -16,6 +16,10 @@ pub fn take(said: &mut Said) -> Result<Real, String> {
             own.insert(name.into(), value);
         }
     }
+    // The hand that is named first is a face.
+    if let Some(side) = said.remove("side") {
+        own.insert("hand".into(), side);
+    }
     // Graphite is not blue unless someone says so.
     if let Some(colour) = said.get("color") {
         own.insert("color".into(), colour.clone());

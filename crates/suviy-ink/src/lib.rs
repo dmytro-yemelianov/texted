@@ -9,6 +9,7 @@
 mod backing;
 mod ballpoint;
 mod nib;
+mod palm;
 mod paper;
 mod path;
 mod pencil;
@@ -17,6 +18,7 @@ mod random;
 pub use backing::{Backing, Surface};
 pub use ballpoint::{Ballpoint, Refill};
 pub use nib::{Ink, Nib, Point};
+pub use palm::{Grip, Loose, Palm, Timed};
 pub use paper::{Sheet, Stock};
 pub use path::Hand;
 pub use pencil::Pencil;

@@ -592,3 +592,24 @@ fn a_hand_presses_and_the_table_answers() {
     assert!(ink("water", 1.).unwrap_err().contains("water"));
     assert!(ink("glass", f32::NAN).is_err());
 }
+#[test]
+fn a_left_hand_smears_a_live_text() {
+    let mut live = Live::default();
+    live.set(Options {
+        size: 9.,
+        ..Options::default()
+    })
+    .unwrap();
+    live.set_text("Мамо, чорнило ще мокре");
+    let mut inked = |hand: &str| {
+        let real = Real {
+            dpi: 200.,
+            hand: hand.into(),
+            ..Real::default()
+        };
+        let sheet = live.on_paper(&real)?.sheet;
+        Ok::<_, String>(sheet.ink().chunks_exact(4).filter(|p| p[3] > 8).count())
+    };
+    assert!(inked("left_side").unwrap() * 10 > inked("right").unwrap() * 12);
+    assert!(inked("third").unwrap_err().contains("third"));
+}
