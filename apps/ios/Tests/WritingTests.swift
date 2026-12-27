@@ -160,7 +160,7 @@ final class WritingTests: XCTestCase {
         app.buttons["Повторити"].tap()
         wait { self.text.contains("~~Лист~~") }
         // The last styles are further along the row.
-        app.buttons["Обвести"].swipeLeft()
+        app.buttons["Вичоркати"].swipeLeft()
         app.buttons["Написати з натиском"].tap()
         wait { self.text.contains("**~~Лист~~**") }
         // The keys of what the word has are on, and one key takes it all away.
