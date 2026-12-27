@@ -3121,6 +3121,7 @@ impl App {
             },
             &self.vector_lace.items,
         );
+        self.session.viewport.lifted = self.font.lifted();
         if visuals.lace.styles.caret_sparks && !self.window.is_cells() {
             let colour =
                 crate::typing_effects::colour(visuals.lace.styles, &self.appearance.palette);

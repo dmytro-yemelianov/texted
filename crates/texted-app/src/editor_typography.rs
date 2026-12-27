@@ -38,6 +38,8 @@ type CrossKey = (Over, [i32; 3], u32);
 type ShapeKey = (String, Vec<bool>);
 /// What the signs of a line do to its characters, and the stretches they stand around.
 type Signs = (Vec<Marked>, Vec<(Style, std::ops::Range<usize>)>);
+/// Longer words above the line stay in it, for no gap has room for them.
+const ABOVE: usize = 60;
 /// Longer lines are not searched for signs.
 const LONGEST: usize = 20_000;
 pub(crate) struct VectorFont {
@@ -54,6 +56,12 @@ pub(crate) struct VectorFont {
     /// The signs in a line, by its text.
     signs: RefCell<BoundedCache<String, Arc<Signs>>>,
     crosses: BoundedCache<CrossKey, Option<Arc<CachedGlyph>>>,
+    /// The same hand for words above the line, by its zoom.
+    small: Vec<VectorFont>,
+    /// This one writes such words, so they are its line.
+    above: bool,
+    /// Where those words were drawn since the document was bound, and where their end is in it.
+    pub(crate) lifted: Vec<([f32; 4], (usize, usize))>,
 }
 fn writer<'a>(
     face: &'a Option<hands::Held>,
@@ -73,6 +81,9 @@ impl VectorFont {
         Self {
             settings,
             face: hands::face(settings.family),
+            small: Vec::new(),
+            above: false,
+            lifted: Vec::new(),
             source: None,
             editing: true,
             shapes: RefCell::new(BoundedCache::new(256, 8 * 1024 * 1024)),
@@ -171,6 +182,10 @@ impl VectorFont {
             pen += run.cluster.advance * em;
             carets[range.end] = pen;
         }
+        // What is hidden goes with the text before it.
+        for (at, pair) in key.1.windows(2).enumerate() {
+            breaks[at + 1] &= pair != [true, true];
+        }
         let cost = text.len() * 2
             + key.1.capacity() * 2
             + carets.capacity() * 4
@@ -228,7 +243,14 @@ impl VectorFont {
             return (signs.clone(), col);
         }
         let chars: Vec<_> = whole.chars().collect();
-        let signs = Arc::new((signs::read(&chars), signs::pairs(&chars)));
+        let mut marked = signs::read(&chars);
+        // Signs with nothing between them yet wait for words.
+        for at in 0..chars.len().saturating_sub(3) {
+            if chars[at..at + 4] == ['{', '{', '}', '}'] {
+                marked[at..at + 4].iter_mut().for_each(|m| m.sign = true);
+            }
+        }
+        let signs = Arc::new((marked, signs::pairs(&chars)));
         let cost = whole.len() * 2
             + std::mem::size_of_val(&signs.0[..])
             + signs.1.capacity() * std::mem::size_of::<(Style, std::ops::Range<usize>)>();
@@ -252,20 +274,43 @@ impl VectorFont {
         };
         let caret = snap.offset_to_line_col(snap.cursor_offset);
         let edited = |range: &std::ops::Range<usize>| {
-            self.editing && caret.0 == place.0 && (range.start..=range.end).contains(&caret.1)
+            self.editing
+                && !self.above
+                && caret.0 == place.0
+                && (range.start..=range.end).contains(&caret.1)
         };
         let mut hidden = Vec::new();
+        if signs.1.is_empty() {
+            return hidden;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut hide = |range: std::ops::Range<usize>| {
+            let end = range.end.saturating_sub(col).min(chars.len());
+            let start = range.start.saturating_sub(col).min(end);
+            if start < end {
+                hidden.resize(chars.len(), false);
+                hidden[start..end].fill(true);
+            }
+        };
         for (style, range) in &signs.1 {
-            // Words above the line are not lifted here, so only their signs tell of them.
-            if *style == Style::Insert || edited(range) {
+            let above = *style == Style::Insert;
+            if edited(range) || above && (self.above || range.len() - 4 > ABOVE) {
                 continue;
             }
-            for at in [range.start, range.start + 1, range.end - 2, range.end - 1] {
-                let row = at.checked_sub(col).filter(|&at| at < text.chars().count());
-                if let Some(at) = row {
-                    hidden.resize(text.chars().count(), false);
-                    hidden[at] = true;
-                }
+            if !above {
+                hide(range.start..range.start + 2);
+                hide(range.end - 2..range.end);
+                continue;
+            }
+            hide(range.clone());
+            // The gaps on both sides are one gap in the line, and a comma has none before it.
+            let at = |at: usize| at.checked_sub(col).and_then(|at| chars.get(at));
+            let before = range.start.checked_sub(1).and_then(at);
+            let gap = |c: Option<&char>| c.is_some_and(|c| c.is_whitespace());
+            if gap(at(range.end)) && (gap(before) || range.start == 0) {
+                hide(range.end..range.end + 1);
+            } else if gap(before) && at(range.end).is_some_and(|c| ".,;:!?…)»".contains(*c)) {
+                hide(range.start - 1..range.start);
             }
         }
         hidden
@@ -369,11 +414,18 @@ impl VectorFont {
         let em = self.settings.pixels();
         let plain_style = crate::cursive::style(&self.settings);
         let chars: Vec<_> = text.chars().collect();
-        let marked = if self.face.is_some() {
+        let mut marked = if self.face.is_some() {
             self.marked(text, chars.len(), (line, source_col))
         } else {
             Vec::new()
         };
+        // Nothing is drawn for what is hidden, not even lines over it.
+        for (m, _) in marked.iter_mut().zip(&hidden).filter(|(_, &gone)| gone) {
+            *m = Marked {
+                styles: 0,
+                sign: true,
+            };
+        }
         let look = |at: usize| match marked[at] {
             Marked { sign: true, .. } => Look::Sign,
             Marked { styles, .. } if styles & Style::Press.bit() != 0 => Look::Heavy,
@@ -534,6 +586,151 @@ impl VectorFont {
             self.cross(
                 target, &chars, &marked, carets, &tops, origin, area, color, place,
             );
+            self.lift(
+                target, text, &hidden, carets, &tops, origin, area, color, place,
+            );
+        }
+    }
+    /// Writes hidden words above the line, over the gap they stand in or over the words struck
+    /// out before them.
+    #[allow(clippy::too_many_arguments)]
+    fn lift(
+        &mut self,
+        target: &mut DrawList,
+        text: &str,
+        hidden: &[bool],
+        carets: &[f32],
+        tops: &[f32],
+        origin: [f32; 2],
+        area: [f32; 4],
+        color: u32,
+        place: (usize, usize),
+    ) {
+        if self.above || hidden.is_empty() {
+            return;
+        }
+        let (signs, Some(col)) = self.signs(text, place) else {
+            return;
+        };
+        let (Some(snap), Some(face)) = (self.source.clone(), &self.face) else {
+            return;
+        };
+        let (em, own) = (self.settings.pixels(), face.baseline());
+        let line: Vec<char> = snap.content.line(place.0).chars().collect();
+        let mut free = f32::MIN;
+        for (_, range) in signs.1.iter().filter(|p| p.0 == Style::Insert) {
+            let Some(at) = range.start.checked_sub(col) else {
+                continue;
+            };
+            if hidden.get(at) != Some(&true) {
+                continue;
+            }
+            let end = (range.end - col).min(hidden.len());
+            let gap = |at: usize| line[at].is_whitespace();
+            // Struck out words are replaced by those above them.
+            let replaced = signs.1.iter().filter(|(style, old)| {
+                let struck = [Over::Strike, Over::Scribble, Over::Crosses];
+                struck.iter().any(|&over| *style == Style::Over(over))
+                    && old.start >= col
+                    && old.end <= range.start
+                    && (old.end..range.start).all(|at| gap(at) || signs.0[at].sign)
+            });
+            let old = replaced.max_by_key(|p| p.1.end);
+            let old = old.map(|(style, old)| (*style, old.start - col..old.end - col));
+            let middle = match &old {
+                Some((_, old)) => (carets[old.start] + carets[old.end]) / 2.,
+                None if at > 0 && gap(range.start - 1) && !hidden[at - 1] => {
+                    (carets[at - 1] + carets[at]) / 2.
+                }
+                None if end < hidden.len() && gap(col + end) && !hidden[end] => {
+                    (carets[end] + carets[end + 1]) / 2.
+                }
+                None => carets[at],
+            };
+            let mut words = range.start + 2..range.end - 2;
+            while words.start + 1 < words.end && gap(words.start) {
+                words.start += 1;
+            }
+            let written: String = line[words.clone()].iter().collect();
+            let there = (place.0, words.start);
+            let room = area[2] - area[0];
+            // Never wider than the page.
+            let mut share = signs::SMALL;
+            let mut small = self.small(share);
+            let width = |small: &Self| {
+                let shaped = small.shape_at(&written, there);
+                *shaped.metrics.carets.last().unwrap()
+            };
+            let mut wide = width(&small);
+            if wide > room {
+                share *= (room / wide * 20.).floor().max(1.) / 20.;
+                self.small.push(small);
+                small = self.small(share);
+                wide = width(&small);
+            }
+            let left = (origin[0] + middle - wide / 2.)
+                .min(area[2] - wide)
+                .max(area[0])
+                .max(free);
+            // Clear of tall letters under them and of what covers the old words, but still in
+            // this row.
+            let under = |at: &usize| {
+                carets[*at] < left - origin[0] + wide && carets[*at + 1] > left - origin[0]
+            };
+            let tall = (0..tops.len()).filter(under).map(|at| tops[at]);
+            let ragged = old
+                .as_ref()
+                .is_some_and(|o| o.0 != Style::Over(Over::Strike));
+            let [clear, most] = if ragged { [0.34, 0.92] } else { [0.05, 0.8] };
+            let high = (tall.fold(0., f32::max) + clear * em).clamp(signs::RAISED * em, most * em);
+            let size = small.settings.pixels();
+            free = left + wide + 0.25 * em;
+            let mut y = origin[1] + own * em - high - own * size;
+            if place.0 == 0 && col == 0 {
+                // Nothing is above the first row, so tall letters would be cut off there.
+                y = y.max(area[1] - (own - 0.78) * size);
+            }
+            small.source = Some(snap.clone());
+            small.draw_at(target, &written, [left, y], area, color, there.0, there.1);
+            small.source = None;
+            self.small.push(small);
+            self.lifted
+                .push(([left, y, wide, size], (place.0, range.end - 2)));
+            if old.is_none() {
+                let (seed, _) = self.writing(place.0, range.start, 0, '{');
+                let top = (signs::RAISED - 0.07) * em;
+                let key = (Over::Caret, [0, (top * 10.) as i32, 0], seed);
+                if self.crosses.get(&key).is_none() {
+                    let Some(face) = &self.face else { return };
+                    let mask = hands::cross(face, Over::Caret, [0., top], seed, em, 0.);
+                    let cost = mask.as_ref().map_or(0, |mask| {
+                        mask.coverage.capacity() + mask.pen.as_ref().map_or(0, |p| p.plan.bytes())
+                    });
+                    self.crosses.insert(key, mask, cost);
+                }
+                if let Some(Some(mask)) = self.crosses.get(&key) {
+                    let cell = [origin[0] + middle, origin[1]];
+                    let rect = mask.pen.as_ref().unwrap().rect(cell, mask);
+                    target.push_within(rect, area, color, Some(mask.clone()));
+                }
+            }
+        }
+    }
+    /// The same hand at a share of its size, taken out of `self` while it writes.
+    fn small(&mut self, share: f32) -> Self {
+        let zoom = (f32::from(self.settings.zoom_percent) * share).round() as u16;
+        let settings = VectorTypography {
+            zoom_percent: zoom.max(10),
+            ..self.settings
+        };
+        if let Some(at) = self.small.iter().position(|f| f.settings == settings) {
+            return self.small.swap_remove(at);
+        }
+        // Words too long for the page are rare, so few sizes are kept.
+        self.small.truncate(2);
+        Self {
+            above: true,
+            ..Self::new(settings)
         }
     }
 }
@@ -1247,6 +1444,74 @@ mod tests {
         }
     }
     #[test]
+    fn words_put_in_later_stand_above_their_gap_or_the_words_they_replace() {
+        use crate::appearance::VectorFontFamily::{Bastarda, Chancery, Cursive};
+        for family in [Cursive, Chancery, Bastarda] {
+            let mut font = FontEngine::with_editor_settings(&Appearance {
+                editor_render: EditorRender::Vector,
+                vector_typography: VectorTypography {
+                    family,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            let mut show = |text: &str, caret: usize, width: f32| {
+                let mut snap = TextBuffer::from_string(text.into()).create_snapshot();
+                snap.cursor_offset = snap.line_col_to_offset(0, caret);
+                font.bind_snapshot(&snap, true);
+                let c = config(&font, width);
+                let layout = LayoutEngine::compute_layout_with(&snap, &c, None, font.measurer());
+                let mut draws = DrawList::default();
+                for row in &layout.visible_lines {
+                    font.draw_document_row(&mut draws, row, &c, 2000, 0xffffff);
+                }
+                (layout, font.lifted(), draws.draws.len(), c)
+            };
+            let carets = |text: &str, shown: &texted_layout::ViewportLayout| {
+                let row = &shown.visible_lines[0];
+                assert_eq!(row.text.trim_end(), text);
+                row.carets.clone().unwrap()
+            };
+            let text = "тут {{дуже}} синє";
+            let (layout, lifted, ink, c) = show(text, 0, 900.);
+            let x = carets(text, &layout);
+            // The line is as long as without them.
+            let plain = carets("тут синє", &show("тут синє", 0, 900.).0);
+            assert_eq!(x.last(), plain.last(), "{family:?}");
+            let [([left, top, wide, high], place)] = lifted[..] else {
+                panic!("{lifted:?}")
+            };
+            let gap = c.text_x() + (x[3] + x[4]) / 2.;
+            assert!((left + wide / 2. - gap).abs() < 1., "{family:?}");
+            assert_eq!(place, (0, 10));
+            assert!(top + high < layout.visible_lines[0].y_px + c.line_height_px);
+            // One mark in the gap is the only other ink.
+            assert!(ink > show("тут синє", 0, 900.).2 + 1);
+            // At the caret they come down to be edited.
+            let (layout, lifted, ..) = show(text, 7, 900.);
+            assert!(lifted.is_empty());
+            assert!(carets(text, &layout)[10] > x[10]);
+            // Over struck out words, without a mark.
+            let text = "а ~~синє~~ {{тепле}} море";
+            let (layout, lifted, _, c) = show(text, 0, 900.);
+            let x = carets(text, &layout);
+            let ([left, _, wide, _], _) = lifted[0];
+            assert!((left + wide / 2. - c.text_x() - (x[4] + x[8]) / 2.).abs() < 1.);
+            // Neighbours do not lie on one another, and none leaves the page.
+            let (_, lifted, _, c) = show("а {{довге слово}} б {{довге слово}} в", 0, 400.);
+            assert!(lifted[0].0[0] + lifted[0].0[2] < lifted[1].0[0]);
+            assert!(lifted[0].0[0] >= c.text_x());
+            let long = "{{слово і ще одне слово і ще одне слово}} далі";
+            let (layout, lifted, _, c) = show(long, long.chars().count(), 260.);
+            assert_eq!(
+                layout.visible_lines.len(),
+                1,
+                "a row is not cut inside them"
+            );
+            assert!(lifted[0].0[2] <= c.width_px - 8. - c.text_x());
+        }
+    }
+    #[test]
     fn signs_take_no_room_until_the_caret_comes_to_them() {
         use crate::appearance::VectorFontFamily::{Bastarda, Chancery, Cursive};
         for family in [Cursive, Chancery, Bastarda] {
@@ -1279,8 +1544,8 @@ mod tests {
             let x = xs(&away);
             assert_eq!([x[4], x[10]], [x[6], x[12]], "{family:?}");
             assert!(x[6] < x[7] && x[12] < x[13]);
-            // The signs of words above the line stay: nothing else tells of them here.
-            assert!(x[18] < x[20]);
+            // Words above the line take no room in it either, and leave one gap.
+            assert_eq!(x[18], x[23]);
             // At either end of the stretch or in it, they can be edited.
             for caret in [4, 5, 8, 12] {
                 let near = show(text, caret, true, 900.);
@@ -1353,8 +1618,8 @@ mod tests {
             for (style, name, [open, close]) in Style::ALL {
                 let (draws, _) = paint(&format!("тут {open}синє море{close} є"), 900.);
                 if style == Style::Insert {
-                    // Words above the line stay where the caret can reach them.
-                    assert_eq!(widest(&draws), widest(&plain));
+                    // Written small; another test looks at where.
+                    assert!(widest(&draws) <= widest(&plain));
                     continue;
                 }
                 if style == Style::Press {

@@ -34,6 +34,10 @@ impl Style {
     }
 }
 
+/// Words above the line are this small, and their baseline is this high, in ems.
+pub const SMALL: f32 = 0.62;
+pub const RAISED: f32 = 0.56;
+
 /// What a character of a marked text is.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Marked {

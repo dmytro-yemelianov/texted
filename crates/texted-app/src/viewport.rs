@@ -46,6 +46,8 @@ pub(crate) struct Viewport {
     anchor: Option<(usize, usize)>,
     /// The page's last pixels that something of the shell covers.
     pub covered: f32,
+    /// Where words above the line were drawn last, and where their end is in the document.
+    pub lifted: Vec<([f32; 4], (usize, usize))>,
 }
 /// Rows drawn below the page, so a page moved up by part of a row has no gap.
 const READING_MARGIN: f32 = 2.0;
@@ -72,6 +74,7 @@ impl Viewport {
             reading: false,
             anchor: None,
             covered: 0.0,
+            lifted: Vec::new(),
         }
     }
     /// How far the page is moved up from its top row, in pixels.
@@ -178,6 +181,11 @@ impl Viewport {
         self.follow_caret = false;
     }
     pub fn point(&self, x: f32, y: f32) -> (usize, usize) {
+        let on =
+            |[left, top, w, h]: [f32; 4]| x >= left && x <= left + w && y >= top && y < top + h;
+        if let Some((_, place)) = self.lifted.iter().find(|(rect, _)| on(*rect)) {
+            return *place;
+        }
         self.current.as_ref().map_or((self.top_line, 0), |f| {
             f.layout
                 .screen_to_line_col(&f.config, x, (y - 2.0).max(0.0))
