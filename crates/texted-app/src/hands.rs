@@ -471,6 +471,35 @@ mod tests {
         crate::cursive::tests::save_review(&dir, "signs-over", &draws);
     }
     #[test]
+    fn words_float_about_their_line_and_stay_where_they_were_written() {
+        for family in [VectorFontFamily::Cursive, VectorFontFamily::Bastarda] {
+            let feet = |text: &str| -> Vec<f32> {
+                let mut font = VectorFont::new(VectorTypography {
+                    family,
+                    size_px: 90,
+                    ..Default::default()
+                });
+                let mut draws = DrawList::default();
+                font.draw(&mut draws, text, [40., 10.], [0., 0., 9000., 200.], 0);
+                let ink = draws.draws.iter().filter(|d| {
+                    let pen = d.glyph.as_ref().unwrap().pen.as_ref().unwrap();
+                    !pen.connection && !pen.mark
+                });
+                ink.map(|d| d.rect[1] + d.rect[3]).collect()
+            };
+            let words = vec!["ими"; 24].join(" ");
+            let all = feet(&words);
+            assert_eq!(all.len(), 72);
+            let starts: Vec<_> = all.chunks(3).map(|word| word[0]).collect();
+            let low = starts.iter().copied().fold(f32::MIN, f32::max);
+            let high = starts.iter().copied().fold(f32::MAX, f32::min);
+            assert!((3. ..14.).contains(&(low - high)), "{}", low - high);
+            // Typing on leaves the ink where it is.
+            let less = feet(&words[..words.len() - "ми ими".len()]);
+            assert_eq!(all[..less.len()], less);
+        }
+    }
+    #[test]
     fn tools_review() {
         let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
             return;

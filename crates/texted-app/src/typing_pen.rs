@@ -974,8 +974,11 @@ mod tests {
                 pair[1].bounds[0] + b[0] * pair[1].bounds[2],
                 pair[1].bounds[1] + b[1] * pair[1].bounds[3],
             ];
+            // A word that climbs or sinks does it by steps of a hundredth of a small letter,
+            // far less than the line is wide.
+            let step = 0.012 * 0.37 * font.settings.pixels();
             assert!(
-                (end[0] - start[0]).hypot(end[1] - start[1]) < 0.05,
+                (end[0] - start[0]).abs() < 0.05 && (end[1] - start[1]).abs() < 0.05 + step,
                 "disconnected word trajectory"
             );
         }

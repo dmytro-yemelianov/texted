@@ -171,6 +171,9 @@ impl DrawList {
         });
     }
 }
+/// Squares from one row to the next: two for the letters, as small ones are one square high
+/// and tall ones two, and one between the rows.
+const CELLS_A_ROW: f32 = 3.;
 
 pub struct FontEngine {
     pub(crate) initial_art: crate::publication::InitialArt,
@@ -249,16 +252,33 @@ impl FontEngine {
             font.line_height_px =
                 (font.natural_line_height_px * f32::from(vector.settings.line_spacing) / 100.0)
                     .ceil();
+            if let (crate::appearance::Paper::Grid, Some(cell)) = (settings.paper, vector.cell()) {
+                font.line_height_px = CELLS_A_ROW * cell;
+            }
             font.vector = Some(vector);
         }
         font.paper = settings.paper;
         font
     }
+    /// The side of a square of the paper.
+    pub(crate) fn cell(&self) -> f32 {
+        self.line_height_px / CELLS_A_ROW
+    }
+    /// How far under the top of a row its letters' own box begins.
+    fn lowered(&self, config: &texted_layout::ViewportConfig) -> f32 {
+        let Some(vector) = &self.vector else {
+            return 0.;
+        };
+        match (self.paper, vector.baseline()) {
+            // Low in their three squares, so that tall letters fit under the top of the page.
+            (crate::appearance::Paper::Grid, Some(foot)) => (2.75 * self.cell() - foot).round(),
+            _ => crate::editor_typography::row_origin_y(0., config, vector.settings.pixels()),
+        }
+    }
     /// The foot of a row's letters under its top, if they are handwritten.
     pub(crate) fn baseline(&self, config: &texted_layout::ViewportConfig) -> Option<f32> {
         let vector = self.vector.as_ref()?;
-        let em = vector.settings.pixels();
-        Some(crate::editor_typography::row_origin_y(0., config, em) + vector.baseline()?)
+        Some(self.lowered(config) + vector.baseline()?)
     }
     pub fn is_vector(&self) -> bool {
         self.vector.is_some()
@@ -321,9 +341,8 @@ impl FontEngine {
             line.text.chars().skip(skip).collect::<String>().into()
         };
         let x = line.x_for_col(config, body_col);
+        let y = line.y_px + self.lowered(config);
         if let Some(vector) = &mut self.vector {
-            let y =
-                crate::editor_typography::row_origin_y(line.y_px, config, vector.settings.pixels());
             vector.draw_at(
                 buffer,
                 &text,
