@@ -174,6 +174,18 @@ fn publish(library: &Library, news: Vec<News>) {
 pub(crate) fn default_path() -> Option<PathBuf> {
     Some(crate::preferences::default_path()?.with_file_name("hands"))
 }
+/// Reads the faces under `root` once, for a shell that knows when they change.
+pub(crate) fn refresh(root: &Path) {
+    static LIBRARY: Mutex<Option<Library>> = Mutex::new(None);
+    let mut library = LIBRARY.lock().unwrap_or_else(PoisonError::into_inner);
+    let library = library.get_or_insert_default();
+    // The writer sees the letters appear, so only trouble is news.
+    let news = library.scan(root).into_iter();
+    let news = news
+        .filter(|news| matches!(news, News::Broken(_)))
+        .collect();
+    publish(library, news);
+}
 /// Reads the faces under `root` and keeps watching them.
 pub(crate) fn watch(root: PathBuf) {
     let mut library = Library::default();

@@ -233,6 +233,36 @@ final class WritingTests: XCTestCase {
         chooseLook()
     }
 
+    /// A finger writes two letters, and they are a hand the text can be set in.
+    func testLettersWrittenOnTheScreenBecomeAHand() {
+        app.launchEnvironment["SUVIY_WRITE"] = "own"
+        open("баба")
+        let glass = app.descendants(matching: .any)["glass"], letter = app.staticTexts["letter"]
+        XCTAssertTrue(glass.waitForExistence(timeout: 10), app.debugDescription)
+        // Tests before this one may have left letters.
+        app.cells["а, ще немає"].firstMatch.tap()
+        for name in ["а", "б"] {
+            wait { letter.label == "Напиши «\(name)»" }
+            let at = { glass.coordinate(withNormalizedOffset: CGVector(dx: $0, dy: $1)) }
+            at(0.35, 0.45).press(forDuration: 0.05, thenDragTo: at(0.6, 0.65))
+            wait { self.app.buttons["Стерти"].isEnabled }
+            app.buttons["Далі"].tap()
+        }
+        wait { letter.label == "Напиши «в»" }
+        XCTAssertTrue(app.cells["б, написано 1"].exists)
+        XCTAssertEqual(app.images["own-words"].label, "Твій почерк")
+        keep("own-hand")
+        // They are taken back, for the tests that follow.
+        for name in ["а", "б"] {
+            app.cells["\(name), написано 1"].tap()
+            wait { letter.label == "Напиши «\(name)»" }
+            app.buttons["Забрати останню"].tap()
+            wait { self.app.cells["\(name), ще немає"].exists }
+        }
+        app.buttons["Готово"].tap()
+        wait { !glass.exists }
+    }
+
     /// Touches only: after a hardware key the simulator hides the keyboard on the screen from
     /// the tests that follow.
     func testLinesAreDrawnByHand() {

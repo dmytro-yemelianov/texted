@@ -150,6 +150,13 @@ extension Paper: UITextInput {
         if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "look" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.asksForLook() }
         }
+        if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "own" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                var top = self.window?.rootViewController
+                while let next = top?.presentedViewController { top = next }
+                top?.present(OwnHand(settings: Paper.settings) {}, animated: false)
+            }
+        }
         if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "now" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 self.change { suviy_select($0, suviy_length($0), suviy_length($0)) }

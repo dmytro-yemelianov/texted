@@ -4,6 +4,8 @@ In development. It opens and creates plain texts in Files or iCloud Drive and wr
 
 Texts save themselves shortly after the last letter, in their own encoding and line endings. If another device or program changes the file meanwhile, the version that would be lost becomes a copy in Suviy's folder in Files.
 
+Under **Аа → Своя рука** letters are written one by one with Apple Pencil or a finger, up to six times each, and become a hand of the reader's own. The rest of the alphabet is filled by the plain hand meanwhile. The recordings (`pen.json`) and the face made from them lie in `hands/own-hand` beside the settings; the face is an ordinary one, see [the format](../../docs/handwriting-format.md).
+
 Swift owns the screen, the gestures and the files. The editor (`crates/suviy-ios`, declared in `Suviy/suviy.h`) lays out the text and draws it on a Metal layer.
 
 ## Build

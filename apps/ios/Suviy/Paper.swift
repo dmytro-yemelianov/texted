@@ -13,6 +13,8 @@ private func wake(_ id: UInt64) {
 final class Paper: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
 
+    static let settings = URL.applicationSupportDirectory.appendingPathComponent("Texted/appearance.json")
+
     var failed: (String) -> Void = { _ in }
     var coloured: (UIColor) -> Void = { _ in }
     /// The text has something its file does not.
@@ -100,15 +102,14 @@ final class Paper: UIView {
     }
 
     private func begin(_ file: URL, _ width: UInt32, _ height: UInt32, _ scale: Double) {
-        let support = URL.applicationSupportDirectory.appendingPathComponent("Texted")
-        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: Paper.settings.deletingLastPathComponent(), withIntermediateDirectories: true)
         lastPaper += 1
         id = lastPaper
         papers[id] = Weak(paper: self)
         var error: UnsafeMutablePointer<CChar>?
         reader = suviy_open(
             Unmanaged.passUnretained(layer).toOpaque(), width, height, scale,
-            support.appendingPathComponent("appearance.json").path, file.path, wake, id, &error)
+            Paper.settings.path, file.path, wake, id, &error)
         self.file = nil
         if reader == nil { failed(message(error) ?? "") }
         follow()

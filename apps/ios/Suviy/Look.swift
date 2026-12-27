@@ -5,7 +5,9 @@ import UIKit
 final class Look: UIViewController {
     static let name = "Вигляд тексту"
     static var picture: UIImage? { UIImage(systemName: "textformat") }
-    private var height: Double { flourishes.isHidden ? 392 : 432 }
+    private var height: Double { flourishes.isHidden ? 438 : 478 }
+    /// How many hands come with the app. The reader's own follows them.
+    private static let builtIn = 3
     private static let low = UISheetPresentationController.Detent.Identifier("low")
 
     private weak var paper: Paper?
@@ -69,7 +71,17 @@ final class Look: UIViewController {
             ])
             button.configuration?.image = Look.sample(hand)
             hands.append(button)
-            rows.append(button)
+            rows.append(hand < Look.builtIn ? button : beside(button))
+        }
+        if hands.count == Look.builtIn {
+            let first = button("Написати літери своєю рукою") { [weak self] in self?.writeLetters() }
+            first.configuration?.title = "Своя рука…"
+            first.configuration?.image = UIImage(systemName: "pencil.and.scribble")
+            first.configuration?.imagePadding = 10
+            first.configuration?.baseForegroundColor = .label
+            first.contentHorizontalAlignment = .leading
+            first.heightAnchor.constraint(equalToConstant: 46).isActive = true
+            rows.append(first)
         }
         rows.append(sweeps())
         while let name = paper?.message(suviy_tool_name(UInt(tools.count))) {
@@ -112,7 +124,7 @@ final class Look: UIViewController {
         let stack = UIStackView(arrangedSubviews: rows)
         stack.axis = .vertical
         stack.spacing = 4
-        stack.setCustomSpacing(10, after: hands[hands.count - 1])
+        stack.setCustomSpacing(10, after: rows[Look.builtIn])
         // A phone on its side is lower than the sheet.
         let scroll = UIScrollView()
         scroll.alwaysBounceVertical = false
@@ -135,6 +147,33 @@ final class Look: UIViewController {
             DispatchQueue.main.async { look.follow() }
         }
         follow()
+    }
+
+    /// The reader's own hand, and the way back to its letters.
+    private func beside(_ hand: UIButton) -> UIView {
+        let more = button("Писати літери далі") { [weak self] in self?.writeLetters() }
+        more.configuration?.image = UIImage(systemName: "pencil.and.scribble")
+        more.configuration?.baseForegroundColor = .label
+        more.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        let row = UIStackView(arrangedSubviews: [hand, more])
+        row.spacing = 4
+        return row
+    }
+
+    private func writeLetters() {
+        guard let paper, let reader else { return }
+        let had = suviy_hand_name(UInt(Look.builtIn))
+        suviy_free(had)
+        let page = OwnHand(settings: Paper.settings) { [weak paper] in
+            // A new hand is there to be used.
+            let name = suviy_hand_name(UInt(Look.builtIn))
+            if had == nil, name != nil { suviy_set_hand(reader, UInt(Look.builtIn)) }
+            if name == nil, suviy_hand(reader) < 0 { suviy_set_hand(reader, 0) }
+            suviy_free(name)
+            paper?.restyled()
+        }
+        let host = presentingViewController
+        dismiss(animated: true) { host?.present(page, animated: true) }
     }
 
     private func line(_ buttons: [UIView]) -> UIView {
@@ -302,25 +341,8 @@ final class Look: UIViewController {
     /// The hand's name as it writes it.
     private static func sample(_ hand: Int) -> UIImage {
         let path = UIBezierPath()
-        path.usesEvenOddFillRule = false
-        suviy_sample(UInt(hand), 34, Unmanaged.passUnretained(path).toOpaque()) { context, points, count in
-            guard let context, let points, count > 0 else { return }
-            let path = Unmanaged<UIBezierPath>.fromOpaque(context).takeUnretainedValue()
-            for i in 0..<Int(count) {
-                let point = CGPoint(x: Double(points[2 * i]), y: Double(points[2 * i + 1]))
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
-            path.close()
-        }
-        // Tails may leave the line.
-        let box = path.isEmpty ? CGRect(x: 0, y: 0, width: 1, height: 1) : path.bounds.insetBy(dx: -1, dy: -1)
-        let small = min(1, 46 / box.height, 270 / box.width)
-        let size = CGSize(width: box.width * small, height: box.height * small)
-        return UIGraphicsImageRenderer(size: size).image { context in
-            context.cgContext.scaleBy(x: small, y: small)
-            context.cgContext.translateBy(x: -box.minX, y: -box.minY)
-            path.fill()
-        }.withRenderingMode(.alwaysTemplate)
+        suviy_sample(UInt(hand), 34, Unmanaged.passUnretained(path).toOpaque(), addOutline)
+        return drawing(path, CGSize(width: 250, height: 46))
     }
 
     override func viewDidLayoutSubviews() {

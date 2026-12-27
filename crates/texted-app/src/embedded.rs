@@ -10,6 +10,7 @@ use crate::{
     surface::{Host, PhysicalSize, Renderer, SystemWindow},
     Wake,
 };
+pub mod own;
 use std::{
     ffi::c_void,
     path::PathBuf,
@@ -59,9 +60,21 @@ const HANDS: [(VectorFontFamily, &str, &str); 3] = [
     (VectorFontFamily::Chancery, "chancery", "Канцелярський"),
     (VectorFontFamily::Bastarda, "bastarda", "Бастарда"),
 ];
-/// A hand's name for the engine and for the reader.
+/// A hand's name for the engine and for the reader. The reader's own comes last, once it has
+/// letters.
 pub fn hand(index: usize) -> Option<(&'static str, &'static str)> {
-    HANDS.get(index).map(|(_, id, name)| (*id, *name))
+    match HANDS.get(index) {
+        Some((_, id, name)) => Some((*id, *name)),
+        None => own_hand(index).map(|_| (suviy_hand::own::ID, "Своя рука")),
+    }
+}
+/// The reader's own face, if this is its place in the list.
+pub fn own_hand(index: usize) -> Option<Arc<suviy_hand::Face>> {
+    own::face().filter(|_| index == HANDS.len())
+}
+fn family(index: usize) -> Option<VectorFontFamily> {
+    let own = || own_hand(index).map(|_| VectorFontFamily::Own(own::id()));
+    HANDS.get(index).map(|hand| hand.0).or_else(own)
 }
 /// Inks by name, each for light paper and for dark; the first is the theme's own.
 /// The warm paper, light and dark. White paper is the theme's own.
@@ -155,6 +168,7 @@ impl Reader {
             wake: wake.clone(),
         });
         let first = !settings.exists();
+        crate::hands::library::refresh(&own::folder(&settings));
         let mut app = App::from_shell(
             Shell {
                 host: Host::native(view.clone()),
@@ -293,12 +307,12 @@ impl Reader {
     /// The chosen hand's place for `hand`, unless the text is set in something else.
     pub fn hand(&self) -> Option<usize> {
         let family = self.app.settings().vector_typography.family;
-        HANDS.iter().position(|hand| hand.0 == family)
+        (0..=HANDS.len()).find(|index| self::family(*index) == Some(family))
     }
     pub fn set_hand(&mut self, index: usize) {
-        if let Some((family, ..)) = HANDS.get(index).filter(|_| self.hand() != Some(index)) {
+        if let Some(family) = family(index).filter(|_| self.hand() != Some(index)) {
             self.app
-                .restyle(|look| look.vector_typography.family = *family);
+                .restyle(|look| look.vector_typography.family = family);
         }
     }
     /// The chosen ink's place for `ink_name`, unless the colour is another.

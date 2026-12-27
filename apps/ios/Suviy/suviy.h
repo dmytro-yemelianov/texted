@@ -52,6 +52,18 @@ void suviy_set_ruling(SuviyReader *reader, uintptr_t ruling);
 char *suviy_ruling_name(uintptr_t ruling);
 int32_t suviy_warm(SuviyReader *reader);
 void suviy_set_warm(SuviyReader *reader, bool warm);
+// The reader's own hand, made of letters written on the screen. It is the last in the list
+// of hands once it has a letter.
+typedef struct SuviyOwn SuviyOwn;
+SuviyOwn *suviy_own_open(const char *settings);
+void suviy_own_close(SuviyOwn *own);
+char *suviy_own_letters(void);
+uintptr_t suviy_own_takes(const SuviyOwn *own, uint32_t letter);
+// Points are x, y up from the line in heights of a small letter, and pressure. Both return null or what went wrong.
+char *suviy_own_add(SuviyOwn *own, uint32_t letter, const float (*points)[3], const uintptr_t *lengths, uintptr_t tracks);
+char *suviy_own_take_back(SuviyOwn *own, uint32_t letter);
+void suviy_own_sample(const SuviyOwn *own, float size, void *context,
+                      void (*take)(void *context, const float *points, uintptr_t count));
 // How far capitals sweep out; -1 if this hand's capitals do not.
 int32_t suviy_flourishes(SuviyReader *reader);
 void suviy_set_flourishes(SuviyReader *reader, uintptr_t flourishes);
