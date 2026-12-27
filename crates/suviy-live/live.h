@@ -4,6 +4,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -30,6 +31,16 @@ char *live_svg(Live *live);
 char *live_tools(void);                              // ["pen", "ballpoint", …]
 char *live_grain(Live *live, const char *id);        // an SVG <pattern> to fill the path with, or ""
 char *live_frame(Live *live, double now, bool *moving);  // the path while the text is typed
+
+typedef struct {
+  uint8_t *data;       // rows of red, green, blue and cover; live_take_back(data, length) frees it
+  size_t length;
+  uint32_t width, height;
+  float place[4];      // around the field, in the unit of the options: left, top, width, height
+} LivePicture;
+void live_take_back(uint8_t *room, size_t length);
+// The text as a real pen leaves it. `real` is JSON, see README.md; without `sheet` only the ink.
+char *live_picture(Live *live, const char *real, bool sheet, LivePicture *out);
 
 #ifdef __cplusplus
 }

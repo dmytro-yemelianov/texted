@@ -16,6 +16,8 @@
   button { cursor: pointer; background: #1f2a5a; color: #fff; border-color: #1f2a5a; }
   #styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
   #styles button { background: #fff; color: inherit; border-color: #b5afa2; padding: .35rem; font-size: .8rem; }
+  .check { display: flex; gap: .5rem; align-items: start; }
+  .check input { margin-top: .2rem; }
   #note { font-size: .85rem; color: #a03020; min-height: 1.4em; margin: 0; }
   #sheet { background: #fff; width: 100%; max-width: 50rem; box-shadow: 0 1px 8px #0003; }
   #sheet text { font: 3.4px system-ui, sans-serif; fill: #5a564c; }
@@ -46,6 +48,9 @@
       <option value="pen">Перо</option><option value="ballpoint">Кулькова ручка</option><option value="gel">Гелева ручка</option>
       <option value="pencil_2h">Олівець 2H</option><option value="pencil_hb">Олівець HB</option><option value="pencil_2b">Олівець 2B</option><option value="pencil_6b">Олівець 6B</option>
     </select></label>
+    <label>Стан пера<select id="quality">
+      <option value="good">Добре</option><option value="plain" selected>Звичайне</option><option value="cheap">Дешеве</option><option value="dying">Пише востаннє</option>
+    </select></label>
     <label>Живість<input type="range" id="life" min="0" max="1" step=".05" value=".5"></label>
     <label>Поспіх<input type="range" id="speed" min="0" max="1" step=".05" value=".2"></label>
   </div>
@@ -53,6 +58,7 @@
     <button type="button" id="again">Написати наново</button>
     <button type="button" id="print">Друк або PDF</button>
   </div>
+  <label class="check"><input type="checkbox" id="real" checked> Друкувати справжнім чорнилом: з розтіканням, ляпками й перебоями</label>
   <p id="note" role="status"></p>
 </form>
 <svg id="sheet" viewBox="0 0 148 105" role="img" aria-label="Бланк листівки">
@@ -138,7 +144,24 @@
     by('styles').append(button);
   }
   // A printed page is a finished one.
-  addEventListener('beforeprint', () => { for (const f of Object.values(fields)) f.ink.setAttribute('d', f.live.path()); });
+  addEventListener('beforeprint', () => {
+    for (const f of Object.values(fields)) {
+      f.ink.setAttribute('d', f.live.path());
+      if (by('real').checked && f.input.value.trim()) leaveInk(f);
+    }
+  });
+  addEventListener('afterprint', () => { for (const f of Object.values(fields)) { f.real?.remove(); f.ink.style.display = ''; } });
+  // The form is printed already; ink soaks into the paper it is printed on.
+  function leaveInk(field) {
+    const { image, place } = field.live.picture({ dpi: 600, quality: by('quality').value, color: by('color').value });
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [image.width, image.height];
+    canvas.getContext('2d').putImageData(image, 0, 0);
+    const [x, y, width, height] = place;
+    field.real?.remove();
+    field.real = add('image', { x: field.x + x, y: field.y + y, width, height, href: canvas.toDataURL() });
+    field.ink.style.display = 'none';
+  }
   by('print').addEventListener('click', () => print());
 </script>
 </html>

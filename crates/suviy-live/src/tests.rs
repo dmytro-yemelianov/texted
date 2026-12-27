@@ -261,6 +261,25 @@ fn a_program_in_c_can_write() {
             c("{\"face\": \"\", \"letters\": []}").as_ptr()
         ))
         .is_some());
+        let mut picture = std::mem::MaybeUninit::<LivePicture>::uninit();
+        let real = c("{\"dpi\": 200, \"unit\": 0.5}");
+        let out = picture.as_mut_ptr();
+        assert_eq!(text(live_picture(live, real.as_ptr(), false, out)), None);
+        let picture = picture.assume_init();
+        assert_eq!(picture.length as u32, picture.width * picture.height * 4);
+        let data = std::slice::from_raw_parts(picture.data, picture.length);
+        assert_eq!(data[3], 0);
+        assert!(data.chunks_exact(4).any(|p| p[3] > 150));
+        assert!((picture.place[2] * 0.5 / 25.4 * 200. - picture.width as f32).abs() <= 1.);
+        live_take_back(picture.data, picture.length);
+        for wrong in [
+            "{\"stock\": \"silk\"}",
+            "{\"unit\": 0}",
+            "{\"dpi\": 9}",
+            "{\"color\": \"é\"}",
+        ] {
+            assert!(text(live_picture(live, c(wrong).as_ptr(), true, out)).is_some());
+        }
         live_free(live);
     }
 }

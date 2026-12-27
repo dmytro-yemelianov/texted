@@ -83,6 +83,18 @@ live.page.ruling;                                   // the printed lines, if you
 
 In C, `live_grain` gives the `<pattern>`. From a terminal: `hand write cursive "Люба Маріє!" letter.svg --tool pencil_2b --paper grid --width 300`. Forms with lines of their own leave `paper` out and set `line`. A name that ends in `.jpg` or `.png` gives a picture of [real paper](../suviy-ink/README.md) instead.
 
+## A real pen
+
+`picture` computes what the pen does to the paper: ink soaks in, creeps along the fibres and dries, a nib catches and drops blots, a ballpoint skips. It gives points, not vectors, and takes about a second for a field, so use it for print and PDF, not while someone types.
+
+```js
+const { image, place } = live.picture({ dpi: 600, ink: 'gall', quality: 'cheap' });
+context.putImageData(image, 0, 0);  // only the ink, to lay over a form at `place`
+live.picture({ stock: 'newsprint', sheet: true });  // the paper as well
+```
+
+`unit` tells how many millimetres your unit is. Papers and qualities are listed in [suviy-ink](../suviy-ink/README.md). In Rust it is `Live::on_paper`, in C `live_picture`.
+
 ## Options
 
 Lengths are in your own unit, such as millimetres of a form. The field begins at its top left corner, and `y` goes down.

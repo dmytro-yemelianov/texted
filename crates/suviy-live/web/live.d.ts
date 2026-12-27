@@ -46,6 +46,21 @@ export interface Page {
   /** The first character that did not fit. */
   rest: number | null;
 }
+/** Real paper and a real pen. */
+export interface Real {
+  /** Points to an inch, 200 to 2400; 1200 unless said. */
+  dpi?: number;
+  /** Millimetres in the unit of the options; 1 unless said. */
+  unit?: number;
+  stock?: 'notebook' | 'office' | 'glossy' | 'drawing' | 'newsprint' | 'kraft';
+  quality?: 'good' | 'plain' | 'cheap' | 'dying';
+  /** For the pen. */
+  ink?: 'school' | 'india' | 'gall' | 'watery';
+  /** `#rrggbb` instead of the ink's own colour. */
+  color?: string;
+  /** Shows the paper too, not only the ink. */
+  sheet?: boolean;
+}
 export type Style =
   | 'underline' | 'double' | 'wavy' | 'strike' | 'scribble' | 'crosses' | 'ring' | 'frame' | 'press' | 'insert';
 export interface Live {
@@ -58,6 +73,8 @@ export interface Live {
   set(options: Options): void;
   setFace(files: { face: string; rules?: string; letters: string[] }): void;
   path(seconds?: number): string;
+  /** The text as a real pen leaves it, and its place: x, y, width and height. */
+  picture(real?: Real): { image: ImageData; place: [number, number, number, number] };
   /** Fills the path with the colour and the grain of the tool. */
   ink(element: SVGPathElement): void;
   play(element: SVGPathElement): void;

@@ -72,8 +72,8 @@ fn options(words: &[&str]) -> Result<Said, String> {
 fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Result<bool, String> {
     let real = match out.extension().and_then(|e| e.to_str()) {
         Some("svg") => None,
-        Some("png") => Some(letter::Real::take(&mut said, letter::File::Png)?),
-        Some("jpg" | "jpeg") => Some(letter::Real::take(&mut said, letter::File::Jpeg)?),
+        Some("png") => Some((letter::take(&mut said)?, letter::File::Png)),
+        Some("jpg" | "jpeg") => Some((letter::take(&mut said)?, letter::File::Jpeg)),
         _ => {
             return Err(format!(
                 "{}: a writing is a .svg, a .jpg or a .png",
@@ -97,7 +97,7 @@ fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Resu
     live.set_marked(text);
     let made = match real {
         None => live.svg().into_bytes(),
-        Some(real) => real.draw(&mut live, sized)?,
+        Some((real, file)) => letter::draw(&real, &mut live, sized, file)?,
     };
     let missing = &live.page().missing;
     if !missing.is_empty() {

@@ -288,3 +288,22 @@ fn one_core_makes_the_same_as_many() {
     many.smooth(3., true);
     assert!(one.at == many.at);
 }
+#[test]
+fn ink_without_paper_looks_the_same_over_white() {
+    let mut white = Stock::NEWSPRINT;
+    (white.colour, white.rough) = ([255; 3], 0.);
+    let mut sheet = Sheet::new(8., 4., 300., white, 3).unwrap();
+    assert!(sheet.ink().iter().all(|v| *v == 0), "splinters are paper");
+    let line = [[1., 2., 0.6], [7., 2., 0.6]];
+    Nib::new(Ink::GALL, Point::GOOD, 1).write(&mut sheet, [&line[..]]);
+    let ink = sheet.ink();
+    let all = sheet.size();
+    assert_eq!(ink.len(), all[0] * all[1] * 4);
+    // Where most of it lies; the middle of a quick line may be left open.
+    let middle = ink.chunks_exact(4).max_by_key(|p| p[3]).unwrap();
+    assert!(middle[3] > 120, "{middle:?}");
+    let over = |i: usize| 255. - f32::from(middle[3]) / 255. * (255. - f32::from(middle[i]));
+    // Brown: red comes through best.
+    assert!(over(0) > over(2));
+    assert_eq!(ink[3], 0);
+}

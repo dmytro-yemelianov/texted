@@ -5,7 +5,7 @@
 // Safety, for all functions: a `Live` comes from `live_new` and is used by one thread at a
 // time until `live_free`; texts are valid and end with a zero, or are null.
 #![allow(clippy::missing_safety_doc)]
-use crate::{Live, Style, Tool, HANDS};
+use crate::{Live, Real, Style, Tool, HANDS};
 use serde::Deserialize;
 use std::ffi::{c_char, CStr, CString};
 use suviy_hand::{Face, Source};
@@ -173,4 +173,51 @@ pub unsafe extern "C" fn live_frame(live: *mut Live, now: f64, moving: *mut bool
         unsafe { *moving = still };
     }
     give(path)
+}
+/// A picture: rows of points with red, green, blue and cover, a byte each.
+#[repr(C)]
+pub struct LivePicture {
+    /// Goes back to `live_take_back` with `length`.
+    pub data: *mut u8,
+    pub length: usize,
+    pub width: u32,
+    pub height: u32,
+    /// Its place around the field, in the unit of the options: left, top, width and height.
+    pub place: [f32; 4],
+}
+/// The whole text as a real pen leaves it. `real` is the JSON of `Real`; `sheet` tells whether to
+/// show the paper too or only the ink, to lay over a form.
+#[no_mangle]
+pub unsafe extern "C" fn live_picture(
+    live: *mut Live,
+    real: *const c_char,
+    sheet: bool,
+    out: *mut LivePicture,
+) -> *mut c_char {
+    answer(unsafe { take(real) }.and_then(|text| {
+        let real: Real = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let written = unsafe { &mut *live }.on_paper(&real)?;
+        let [width, height] = written.sheet.size().map(|v| v as u32);
+        let data = if sheet {
+            let picture = written.sheet.picture();
+            picture
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect()
+        } else {
+            written.sheet.ink()
+        };
+        let data = data.into_boxed_slice();
+        let length = data.len();
+        let picture = LivePicture {
+            data: Box::into_raw(data).cast(),
+            length,
+            width,
+            height,
+            place: written.place,
+        };
+        // A browser gives a room of bytes, wherever it is.
+        unsafe { out.write_unaligned(picture) };
+        Ok(())
+    }))
 }

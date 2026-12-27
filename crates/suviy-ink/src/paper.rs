@@ -119,6 +119,8 @@ pub(crate) struct Layer {
     pub plane: Plane,
     /// How much it shines against the light.
     pub sheen: f32,
+    /// It came with the paper.
+    pub paper: bool,
 }
 #[derive(Clone, Debug)]
 pub struct Sheet {
@@ -180,6 +182,7 @@ impl Sheet {
     /// Splinters of wood, short and brown.
     fn speck(&mut self) {
         let layer = self.layer([126, 98, 66], 0.);
+        self.layers[layer].paper = true;
         let [width, height] = self.size();
         let mut chance = Random::new(u64::from(self.seed) << 8 | 3);
         let area = (width * height) as f32 / (self.scale * self.scale) / 100.;
@@ -210,13 +213,14 @@ impl Sheet {
     /// The layer of a colour, new if there is none on top yet.
     pub(crate) fn layer(&mut self, colour: [u8; 3], sheen: f32) -> usize {
         let [w, h] = self.size();
-        let known = |l: &Layer| l.colour == colour && l.sheen == sheen;
+        let known = |l: &Layer| !l.paper && l.colour == colour && l.sheen == sheen;
         self.layers.iter().position(known).unwrap_or_else(|| {
             let plane = Plane::new(w, h);
             self.layers.push(Layer {
                 colour,
                 plane,
                 sheen,
+                paper: false,
             });
             self.layers.len() - 1
         })
@@ -248,6 +252,36 @@ impl Sheet {
                 }
             }
         }
+    }
+    /// What was written and printed without the paper, as rows of red, green, blue and how much
+    /// each point covers: to lay over a picture of a form, or to print on paper that is real.
+    pub fn ink(&self) -> Vec<u8> {
+        let [width, height] = self.size();
+        let layers: Vec<_> = self.layers.iter().filter(|l| !l.paper).collect();
+        let mut out = vec![0; width * height * 4];
+        rows(&mut out, width * 4, |y, row| {
+            for (x, out) in row.chunks_exact_mut(4).enumerate() {
+                let mut through = [0f32; 3];
+                for layer in &layers {
+                    let ink = layer.plane.at[y * width + x];
+                    if ink > 0. {
+                        let dark = |i: usize| -(f32::from(layer.colour[i]).max(1.) / 255.).ln();
+                        (0..3).for_each(|i| through[i] += ink * dark(i));
+                    }
+                }
+                // Over white this gives the colour that the ink lets through.
+                let left = through.map(|v| (-v).exp());
+                let cover = 1. - left.iter().fold(1., |a: f32, &b| a.min(b));
+                if cover < 0.002 {
+                    continue;
+                }
+                for i in 0..3 {
+                    out[i] = (255. * (left[i] - 1. + cover) / cover).round() as u8;
+                }
+                out[3] = (255. * cover).round() as u8;
+            }
+        });
+        out
     }
     /// The sheet in the light of a lamp at the top left, as rows of red, green and blue.
     pub fn picture(&self) -> Vec<u8> {

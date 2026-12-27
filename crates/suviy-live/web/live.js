@@ -98,6 +98,28 @@ class Live {
   /** The page as an SVG file. */
   get svg() { return this.#engine.read(this.#engine.wasm.live_svg(this.#at)); }
 
+  /**
+   * The text as a real pen leaves it: `{ dpi, unit, stock, quality, ink, color, sheet }`. Gives
+   * an ImageData and its place `[x, y, width, height]` in the unit of the options, or without
+   * `sheet` only the ink, to lay over a form.
+   */
+  picture({ sheet = false, ...real } = {}) {
+    const { wasm } = this.#engine;
+    const out = wasm.live_room(32);
+    try {
+      this.#engine.lend(JSON.stringify(real), (at) => wasm.live_picture(this.#at, at, sheet, out));
+      const about = new DataView(wasm.memory.buffer, out, 32);
+      const [data, length, width, height] = [0, 4, 8, 12].map((at) => about.getUint32(at, true));
+      const place = [16, 20, 24, 28].map((at) => about.getFloat32(at, true));
+      const points = new Uint8ClampedArray(wasm.memory.buffer, data, length).slice();
+      wasm.live_take_back(data, length);
+      const image = globalThis.ImageData ? new ImageData(points, width, height) : { data: points, width, height };
+      return { image, place };
+    } finally {
+      wasm.live_take_back(out, 32);
+    }
+  }
+
   /** Fills an SVG `<path>` with the colour and the grain of the tool. Call it after `set`. */
   ink(element) {
     const id = `ink-${this.#at}`;
