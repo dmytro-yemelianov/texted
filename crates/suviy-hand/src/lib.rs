@@ -16,6 +16,7 @@ pub mod own;
 pub mod paper;
 pub mod proof;
 pub mod signs;
+pub mod small;
 mod tool;
 pub use face::{curve, Context, Error, Face, Flourishes, Over, Source, Tone};
 pub use paper::Paper;
@@ -124,14 +125,18 @@ impl Writing {
         })
     }
     /// The same letter written with a heavy hand.
-    pub fn pressed(mut self) -> Self {
+    pub fn pressed(self) -> Self {
+        self.broad(HEAVY)
+    }
+    /// The same way of a pen `by` times as wide.
+    pub fn broad(mut self, by: f32) -> Self {
         let widest = self
             .strokes
             .iter()
             .flatten()
             .fold(0., |w: f32, p| w.max(p.1));
-        let room = (widest * self.radius * (HEAVY - 1.)).ceil();
-        self.widen(room, |w| w * HEAVY);
+        let room = (widest * self.radius * (by - 1.)).max(0.).ceil();
+        self.widen(room, |w| w * by);
         self
     }
     /// Gives every point another pressure, and the frame `room` pixels more on each side.

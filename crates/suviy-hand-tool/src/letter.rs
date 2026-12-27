@@ -3,8 +3,14 @@ use crate::Said;
 use suviy_ink::{Ballpoint, Ink, Nib, Pencil, Point, Refill, Sheet, Stock};
 use suviy_live::{Live, Options, Paper, Tool};
 
+#[derive(Clone, Copy)]
+pub enum File {
+    Png,
+    Jpeg,
+}
 /// What a picture needs besides the options of a writing.
 pub struct Real {
+    file: File,
     dpi: f32,
     stock: Stock,
     ink: Ink,
@@ -17,7 +23,7 @@ pub struct Real {
 }
 impl Real {
     /// Takes its own options out of those that were said.
-    pub fn take(said: &mut Said) -> Result<Self, String> {
+    pub fn take(said: &mut Said, file: File) -> Result<Self, String> {
         let dpi = match said.remove("dpi") {
             None => 1200.,
             Some(value) => value.as_f64().ok_or("dpi must be a number")? as f32,
@@ -39,6 +45,7 @@ impl Real {
         };
         let colour = said.get("color").and_then(|c| c.as_str());
         Ok(Self {
+            file,
             dpi,
             stock,
             ink,
@@ -48,7 +55,7 @@ impl Real {
             colour: colour.map(str::to_owned),
         })
     }
-    /// A PNG file. Lengths are in millimetres; unless the letters are `sized`, they are as high
+    /// The file. Lengths are in millimetres; unless the letters are `sized`, they are as high
     /// as people write them.
     pub fn draw(&self, live: &mut Live, sized: bool) -> Result<Vec<u8>, String> {
         let mut options: Options = live.options().clone();
@@ -111,7 +118,11 @@ impl Real {
                 Nib::new(flowing(Ink::GEL), Point::GEL, seed).write(&mut sheet, strokes);
             }
         }
-        png(&sheet, self.dpi)
+        // Either prints in its true size.
+        match self.file {
+            File::Png => png(&sheet, self.dpi),
+            File::Jpeg => jpeg(&sheet, self.dpi),
+        }
     }
 }
 fn rgb(colour: &str) -> Result<[u8; 3], String> {
@@ -120,6 +131,24 @@ fn rgb(colour: &str) -> Result<[u8; 3], String> {
         (Some(r), Some(g), Some(b)) => Ok([r, g, b]),
         _ => Err("color must look like #1f2a5a".into()),
     }
+}
+/// Photographs of paper are what JPEG was made for: a tenth of a PNG file, and sooner done.
+fn jpeg(sheet: &Sheet, dpi: f32) -> Result<Vec<u8>, String> {
+    use jpeg_encoder::{ColorType, Encoder, PixelDensity, SamplingFactor};
+    let side = |v: usize| {
+        u16::try_from(v).map_err(|_| "too large for a .jpg: take a .png or fewer dpi".to_owned())
+    };
+    let [width, height] = sheet.size();
+    let (width, height) = (side(width)?, side(height)?);
+    let mut file = Vec::new();
+    let mut encoder = Encoder::new(&mut file, 90);
+    encoder.set_density(PixelDensity::dpi(dpi.round() as u16));
+    // Paper has hardly any colour of its own, and lines are too fine at 1200 dpi to lose any.
+    encoder.set_sampling_factor(SamplingFactor::F_2_2);
+    encoder
+        .encode(&sheet.picture(), width, height, ColorType::Rgb)
+        .map_err(|e| e.to_string())?;
+    Ok(file)
 }
 /// Prints in its true size, for the file says how many points there are to a metre.
 fn png(sheet: &Sheet, dpi: f32) -> Result<Vec<u8>, String> {

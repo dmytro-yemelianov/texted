@@ -1,7 +1,7 @@
 //! From characters to strokes on a page.
 use crate::{ink::*, Align, Letter, Options};
 use std::ops::Range;
-use suviy_hand::signs::{RAISED, SMALL};
+use suviy_hand::small;
 use suviy_hand::{noise, paper::float, Context, Face, Flourishes, Over, Paper, Style, Writing};
 
 /// Letters are written at this size and then scaled, for the engine rounds thin ink up to
@@ -20,6 +20,8 @@ struct Writer<'a> {
     face: &'a Face,
     options: &'a Options,
     size: f32,
+    /// How big the letters are against those of the line; under 1 they are a small word.
+    share: f32,
 }
 /// One character where it stands in its row.
 struct Cell<'a> {
@@ -62,6 +64,9 @@ impl<'a> Writer<'a> {
         if ch.is_whitespace() {
             let sway = noise(seed(self.options, letters[at].id, 1));
             advance *= 1. + 0.3 * self.options.life * sway;
+        }
+        if self.share < 1. {
+            advance *= small::WIDE;
         }
         Cell {
             face,
@@ -213,7 +218,7 @@ pub(crate) fn write(face: &Face, options: &Options, letters: &[Letter]) -> Page 
             .any(|l| l.styles & crate::Style::Insert.bit() != 0)
     {
         let (rest, places, insertions) = lift(letters);
-        let mut page = lines(face, options, &rest);
+        let mut page = lines(face, options, &rest, 1.);
         for insertion in &insertions {
             put_above(&mut page, face, options, &rest, insertion);
         }
@@ -236,7 +241,7 @@ pub(crate) fn write(face: &Face, options: &Options, letters: &[Letter]) -> Page 
             .fold(0., f64::max);
         return page;
     }
-    lines(face, options, letters)
+    lines(face, options, letters, 1.)
 }
 /// Added to the places of letters above the line until all are counted alike.
 const ABOVE: usize = 1 << 30;
@@ -248,15 +253,46 @@ fn put_above(
     line: &[Letter],
     insertion: &Insertion,
 ) {
-    let at = insertion.at;
+    let mut at = insertion.at;
+    // What replaces the last word of a row stays with it, though the gap is the row's end.
+    let words = line[..at].iter().rposition(|l| !l.ch.is_whitespace());
+    let struck = [Over::Strike, Over::Scribble, Over::Crosses]
+        .iter()
+        .fold(0, |bits, &over| bits | crate::Style::Over(over).bit());
+    if let Some(last) = words.filter(|&last| line[last].styles & struck != 0) {
+        at = last + 1;
+    }
     // After the letter before it, or at the very beginning of a row.
     let row = page.rows.iter().position(|r| r.from < at && at <= r.to);
     let row = row.or_else(|| page.rows.iter().position(|r| r.from <= at && at <= r.to));
     let Some(row) = row.map(|i| page.rows[i].clone()) else {
         return;
     };
+    // The first row has no other above it.
+    let before = page.rows.iter().rfind(|r| r.baseline < row.baseline);
+    let pitch = before.map(|before| (row.baseline - before.baseline) / page.size);
+    let covered = |page: &Page, own: Range<usize>| {
+        let strokes = page.strokes.iter();
+        let cover = strokes.filter(|s| s.part == Part::Over && own.contains(&s.letter));
+        let points = cover.flat_map(|s| &s.points);
+        let top = points.fold(row.baseline, |top, p| top.min(p[1] - p[2] / 2.));
+        (row.baseline - top) / page.size
+    };
+    let own = &line[row.from..row.to];
+    let here = at - row.from;
+    // Struck out words are replaced by those above them.
+    let gone = stretches(own).into_iter().rev().find(|(over, range)| {
+        matches!(over, Over::Strike | Over::Scribble | Over::Crosses)
+            && range.end <= here
+            && own[range.end..here].iter().all(|l| l.ch.is_whitespace())
+    });
+    // Clear of whatever covers the old words.
+    let cover = gone.as_ref().map_or(0., |(_, range)| {
+        covered(page, row.from + range.start..row.from + range.end) + 0.04
+    });
+    let (high, share) = small::above(face.x_height(), pitch, cover);
     let small = Options {
-        size: page.size * SMALL,
+        size: page.size * share,
         line: None,
         width: None,
         height: None,
@@ -266,25 +302,18 @@ fn put_above(
         paper: Paper::Plain,
         ..options.clone()
     };
-    let words = lines(face, &small, &insertion.letters);
+    let words = lines(face, &small, &insertion.letters, share);
     let writer = Writer {
         face,
         options,
         size: page.size,
+        share: 1.,
     };
-    let own = &line[row.from..row.to];
     let chars: Vec<_> = own.iter().map(|l| l.ch).collect();
     let mut places = vec![row.x];
     for i in 0..own.len() {
         places.push(places[i] + writer.cell(own, &chars, i).advance);
     }
-    let here = at - row.from;
-    // Struck out words are replaced by those above them.
-    let gone = stretches(own).into_iter().rev().find(|(over, range)| {
-        matches!(over, Over::Strike | Over::Scribble | Over::Crosses)
-            && range.end <= here
-            && chars[range.end..here].iter().all(|c| c.is_whitespace())
-    });
     let middle = match &gone {
         Some((_, range)) => (places[range.start] + places[range.end]) / 2.,
         // In the gap before it, if there is one.
@@ -295,18 +324,7 @@ fn put_above(
     };
     let right = options.width.unwrap_or(f32::MAX) - words.width;
     let left = (middle - words.width / 2.).min(right).max(0.);
-    // Clear of whatever covers the old words.
-    let cover = gone.iter().flat_map(|(_, range)| {
-        let own = row.from + range.start..row.from + range.end;
-        let strokes = page
-            .strokes
-            .iter()
-            .filter(move |s| s.part == Part::Over && own.contains(&s.letter));
-        strokes
-            .flat_map(|s| &s.points)
-            .map(|p| p[1] - 0.06 * page.size)
-    });
-    let foot = cover.fold(row.baseline - RAISED * page.size, f32::min);
+    let foot = row.baseline - high * page.size;
     let down = foot - words.rows.first().map_or(0., |r| r.baseline);
     let id = insertion.letters[0].id;
     let mut clock = page
@@ -317,7 +335,7 @@ fn put_above(
         + WORD;
     if gone.is_none() {
         let seed = seed(options, id, 8);
-        let high = (RAISED - 0.07) * page.size;
+        let high = (high - 0.07) * page.size;
         let strokes = face.over(Over::Caret, 0., high / page.size, seed);
         let place = |p: [f32; 3]| {
             let unit = face.x_height();
@@ -352,7 +370,7 @@ fn put_above(
     }
 }
 
-fn lines(face: &Face, options: &Options, letters: &[Letter]) -> Page {
+fn lines(face: &Face, options: &Options, letters: &[Letter], small: f32) -> Page {
     let mut share = 1.;
     loop {
         let size = options.size * share;
@@ -360,6 +378,7 @@ fn lines(face: &Face, options: &Options, letters: &[Letter]) -> Page {
             face,
             options,
             size,
+            share: small,
         };
         let rows = writer.rows(letters);
         let last = share <= SMALLEST;
@@ -382,6 +401,14 @@ fn lines(face: &Face, options: &Options, letters: &[Letter]) -> Page {
     }
 }
 impl Writer<'_> {
+    /// Gives a letter the shape it has in small words, if this is one.
+    fn shrink(&self, letter: Writing, cell: &Cell) -> Writing {
+        if self.share >= 1. {
+            return letter;
+        }
+        let [unit, foot] = [cell.face.x_height(), cell.face.baseline()].map(|v| v * EM);
+        letter.small(self.share, unit, foot)
+    }
     fn page(
         &self,
         letters: &[Letter],
@@ -390,6 +417,7 @@ impl Writer<'_> {
         pitch: f32,
     ) -> Page {
         let options = self.options;
+        let nib = small::pen(self.share);
         let rest = rows.get(room).map(|row| row.start);
         rows.truncate(room);
         let mut page = Page {
@@ -453,7 +481,7 @@ impl Writer<'_> {
                     let place = |p: [f32; 3]| {
                         let x = from + p[0] * self.size;
                         let unit = self.face.x_height();
-                        let wide = 2. * options.tool.half(p[2] / unit / 2.) * unit;
+                        let wide = 2. * options.tool.half(p[2] / unit / 2.) * unit * nib;
                         [x, baseline + p[1] * self.size + stray(x), wide * self.size]
                     };
                     let strokes = strokes
@@ -537,7 +565,7 @@ impl Writer<'_> {
                 };
                 let written = cell.face.render(letter.ch, cell.context, own, EM, style);
                 for layer in written {
-                    let layer = &layer.with(options.tool, unit, own);
+                    let layer = &self.shrink(layer.with(options.tool, unit, own), &cell);
                     if layer.mark {
                         marks.push(put(layer, Part::Mark, letter.id));
                     } else {
@@ -557,7 +585,7 @@ impl Writer<'_> {
                         );
                         // A join belongs to the letter that made it necessary.
                         if let Some(join) = join {
-                            let join = join.with(options.tool, unit, own);
+                            let join = self.shrink(join.with(options.tool, unit, own), &cell);
                             clock = put(&join, Part::Join, next.id).lay(&mut page, clock);
                         }
                     }

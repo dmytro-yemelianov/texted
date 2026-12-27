@@ -123,12 +123,20 @@ pub(crate) fn render(
     style: Style,
     look: Look,
     tool: Tool,
+    share: f32,
 ) -> Vec<Arc<CachedGlyph>> {
     let layers = face.render(ch, context, seed, em, style).into_iter();
     let unit = face.x_height() * em;
     layers
-        .filter_map(|w| shown(w.with(tool, unit, seed), look))
+        .filter_map(|w| shown(shrink(w.with(tool, unit, seed), face, em, share), look))
         .collect()
+}
+/// Gives a letter the shape it has in small words, unless `share` is 1.
+fn shrink(writing: Writing, face: &Face, em: f32, share: f32) -> Writing {
+    if share >= 1. {
+        return writing;
+    }
+    writing.small(share, face.x_height() * em, face.baseline() * em)
 }
 fn shown(writing: Writing, look: Look) -> Option<Arc<CachedGlyph>> {
     match look {
@@ -154,9 +162,11 @@ pub(crate) fn cross(
     em: f32,
     owner: f32,
     tool: Tool,
+    share: f32,
 ) -> Option<Arc<CachedGlyph>> {
     let writing = face.cross(over, width, top, seed, em)?;
-    let mut writing = writing.with(tool, face.x_height() * em, seed);
+    let writing = writing.with(tool, face.x_height() * em, seed);
+    let mut writing = writing.broad(suviy_hand::small::pen(share));
     writing.origin[0] += owner;
     paint(writing)
 }
@@ -168,6 +178,7 @@ pub(crate) fn connection(
     em: f32,
     look: Look,
     tool: Tool,
+    share: f32,
 ) -> Option<Arc<CachedGlyph>> {
     let Writer {
         face,
@@ -177,7 +188,8 @@ pub(crate) fn connection(
         ..
     } = *writer;
     let join = face.connection(chars, at, context, this, next, em)?;
-    shown(join.with(tool, face.x_height() * em, this.0), look)
+    let join = join.with(tool, face.x_height() * em, this.0);
+    shown(shrink(join, face, em, share), look)
 }
 
 #[cfg(test)]
@@ -209,6 +221,7 @@ mod tests {
                     Style::default(),
                     Look::Plain,
                     Tool::Pen,
+                    1.,
                 )
                 .len()
             });
@@ -234,8 +247,17 @@ mod tests {
                 let context = face.context(&chars, chars.len() - 1);
                 for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
                     let style = Style { nib: 0., speed };
-                    let layers =
-                        render(face, ch, context, seed, 32., style, Look::Plain, Tool::Pen);
+                    let layers = render(
+                        face,
+                        ch,
+                        context,
+                        seed,
+                        32.,
+                        style,
+                        Look::Plain,
+                        Tool::Pen,
+                        1.,
+                    );
                     assert!(!layers.is_empty(), "{before}{ch}");
                     for layer in layers {
                         assert!(
