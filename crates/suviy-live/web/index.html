@@ -42,6 +42,10 @@
       <option value="cursive">Почерк</option><option value="chancery">Канцелярський</option><option value="bastarda">Бастарда</option>
     </select></label>
     <label>Чорнило<input type="color" id="color" value="#1f2a5a"></label>
+    <label>Чим писати<select id="tool">
+      <option value="pen">Перо</option><option value="ballpoint">Кулькова ручка</option><option value="gel">Гелева ручка</option>
+      <option value="pencil_2h">Олівець 2H</option><option value="pencil_hb">Олівець HB</option><option value="pencil_2b">Олівець 2B</option><option value="pencil_6b">Олівець 6B</option>
+    </select></label>
     <label>Живість<input type="range" id="life" min="0" max="1" step=".05" value=".5"></label>
     <label>Поспіх<input type="range" id="speed" min="0" max="1" step=".05" value=".2"></label>
   </div>
@@ -71,7 +75,7 @@
     text: { x: 10, y: 48, lines: 5, options: { size: 7.5, line: 10, width: 128, height: 50, fit: true } },
   };
   const engine = await load(fetch('suviy_live.wasm'));
-  const look = () => ({ hand: by('hand').value, life: +by('life').value, speed: +by('speed').value });
+  const look = () => ({ hand: by('hand').value, life: +by('life').value, speed: +by('speed').value, tool: by('tool').value, color: by('color').value });
   for (const [name, field] of Object.entries(fields)) {
     const { x, y, options } = field;
     field.input = document.querySelector(`[data-field=${name}]`);
@@ -89,7 +93,7 @@
     write(field);
   }
   function write(field) {
-    field.ink.setAttribute('fill', by('color').value);
+    field.live.ink(field.ink);
     field.live.play(field.ink);
     const pages = Object.values(fields).filter((f) => f.live).map((f) => f.live.page);
     const missing = [...new Set(pages.map((p) => p.missing).join(''))].join(' ');
@@ -97,7 +101,7 @@
       : missing ? `Почерк не має знаків: ${missing}` : '';
   }
   const all = (change) => { for (const field of Object.values(fields)) { change(field); write(field); } };
-  for (const id of ['hand', 'life', 'speed', 'color']) by(id).addEventListener('input', () => all((f) => f.live.set(look())));
+  for (const id of ['hand', 'tool', 'life', 'speed', 'color']) by(id).addEventListener('input', () => all((f) => f.live.set(look())));
   by('again').addEventListener('click', () => all((f) => {
     f.live.text = '';
     f.live.set({ seed: Math.floor(Math.random() * 2 ** 32) });

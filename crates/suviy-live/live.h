@@ -27,6 +27,8 @@ char *live_text(const Live *live);
 char *live_page(Live *live);                         // JSON: rows, strokes, time
 char *live_path(Live *live, double seconds);         // an SVG path; INFINITY for all of it
 char *live_svg(Live *live);
+char *live_tools(void);                              // ["pen", "ballpoint", …]
+char *live_grain(Live *live, const char *id);        // an SVG <pattern> to fill the path with, or ""
 char *live_frame(Live *live, double now, bool *moving);  // the path while the text is typed
 
 #ifdef __cplusplus

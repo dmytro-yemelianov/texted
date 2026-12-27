@@ -443,3 +443,85 @@ fn words_are_put_in_above_the_line() {
     gone.write(" ще");
     assert_eq!(before, ink(&mut gone));
 }
+#[test]
+fn paper_stands_under_the_rows_and_sets_them_apart() {
+    for hand in HANDS {
+        for (paper, rules) in [(Paper::Lines, 1.), (Paper::Grid, 3.)] {
+            let mut field = live(LETTER, |o| {
+                (o.hand, o.paper, o.width) = (hand.into(), paper, Some(200.));
+            });
+            let page = field.page().clone();
+            let step = page.rows[1].baseline - page.rows[0].baseline;
+            for row in &page.rows {
+                let near = |r: &&[f32; 4]| r[1] == r[3] && (r[1] - row.baseline).abs() < 0.01;
+                assert_eq!(page.ruling.iter().filter(near).count(), 1);
+            }
+            let level: Vec<_> = page.ruling.iter().filter(|r| r[1] == r[3]).collect();
+            assert!((level[1][1] - level[0][1] - step / rules).abs() < 0.01);
+            let upright = page.ruling.iter().any(|r| r[0] == r[2]);
+            assert_eq!(upright, paper == Paper::Grid);
+        }
+    }
+    // A form's own lines go first.
+    let mut form = live("Мамо", |o| (o.paper, o.line) = (Paper::Lines, Some(9.)));
+    let ruling = form.page().ruling.clone();
+    assert!((ruling[1][1] - ruling[0][1] - 9.).abs() < 1e-3);
+    assert!(live("Мамо", |_| ()).page().ruling.is_empty());
+}
+#[test]
+fn a_tool_changes_the_ink_and_not_the_way() {
+    let text = "Мамо, ~~пишу~~ {{іду}} додому";
+    let page = |tool| {
+        let mut live = live("", |o| o.tool = tool);
+        live.set_marked(text);
+        (live.page().clone(), live.svg())
+    };
+    let (pen, plain) = page(Tool::Pen);
+    let wide = |page: &Page| {
+        let all = page.strokes.iter().flat_map(|s| &s.points);
+        all.clone().map(|p| p[2]).sum::<f32>() / all.count() as f32
+    };
+    assert!(!plain.contains("<pattern"));
+    let mut last = 0.;
+    for tool in [
+        Tool::Pencil2H,
+        Tool::PencilHB,
+        Tool::Pencil2B,
+        Tool::Pencil6B,
+    ] {
+        let (page, svg) = page(tool);
+        assert_eq!(page.strokes.len(), pen.strokes.len());
+        for (a, b) in page.strokes.iter().zip(&pen.strokes) {
+            let near = |(a, b): (&[f32; 3], &[f32; 3])| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.01;
+            assert!(a.points.iter().zip(&b.points).all(near));
+        }
+        assert!(wide(&page) > last);
+        last = wide(&page);
+        assert!(svg.contains("fill=\"url(#ink)\"") && svg.contains("<pattern id=\"ink\""));
+        assert!(svg.len() < 200_000, "{}", svg.len());
+    }
+}
+#[test]
+fn words_float_over_the_line_unless_the_hand_is_a_ruler() {
+    let foot = |life: f32| -> Vec<f32> {
+        let mut live = live("мимо мимо мимо мимо", |o| o.life = life);
+        let page = live.page();
+        let base = page.rows[0].baseline;
+        let words = [0, 5, 10, 15].map(|at| {
+            let own = page
+                .strokes
+                .iter()
+                .filter(|s| (at..at + 4).contains(&s.letter));
+            base - own.flat_map(|s| &s.points).map(|p| p[1]).fold(0., f32::max)
+        });
+        words.to_vec()
+    };
+    let spread = |f: &[f32]| {
+        f.iter().copied().fold(f32::MIN, f32::max) - f.iter().copied().fold(f32::MAX, f32::min)
+    };
+    assert!(
+        spread(&foot(1.)) > spread(&foot(0.)) + 0.2,
+        "{:?}",
+        foot(1.)
+    );
+}

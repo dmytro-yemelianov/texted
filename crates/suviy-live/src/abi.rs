@@ -5,7 +5,7 @@
 // Safety, for all functions: a `Live` comes from `live_new` and is used by one thread at a
 // time until `live_free`; texts are valid and end with a zero, or are null.
 #![allow(clippy::missing_safety_doc)]
-use crate::{Live, Style, HANDS};
+use crate::{Live, Style, Tool, HANDS};
 use serde::Deserialize;
 use std::ffi::{c_char, CStr, CString};
 use suviy_hand::{Face, Source};
@@ -147,6 +147,18 @@ pub unsafe extern "C" fn live_page(live: *mut Live) -> *mut c_char {
 #[no_mangle]
 pub unsafe extern "C" fn live_path(live: *mut Live, seconds: f64) -> *mut c_char {
     give(unsafe { &mut *live }.path(seconds))
+}
+/// The names of what a hand can write with, as a JSON list.
+#[no_mangle]
+pub extern "C" fn live_tools() -> *mut c_char {
+    give(serde_json::to_string(&Tool::ALL).unwrap_or_default())
+}
+/// The grain of the tool as an SVG `<pattern>` called `id`, or an empty text for a pen that
+/// covers the paper evenly.
+#[no_mangle]
+pub unsafe extern "C" fn live_grain(live: *mut Live, id: *const c_char) -> *mut c_char {
+    let grain = unsafe { take(id) }.map(|id| unsafe { &mut *live }.grain(id));
+    give(grain.ok().flatten().unwrap_or_default())
 }
 #[no_mangle]
 pub unsafe extern "C" fn live_svg(live: *mut Live) -> *mut c_char {

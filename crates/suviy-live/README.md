@@ -70,6 +70,19 @@ live.style(6, 16, 'underline');                    // and a style by places
 
 Signs count only as a pair around something within one paragraph; others stay as text. `hand write` reads them too. A scribble covers the ink but not the data: the words are still in the text and in the order of strokes, so it is no way to hide a secret.
 
+## Pens, pencils and paper
+
+A tool changes how wide the line is and how the ink lies, never the way of the pen. Pencils and the ballpoint have a grain, which is vector too and prints sharply. The SVG file has it already; on a page of your own `live.ink(path)` fills the path with it:
+
+```js
+live.set({ tool: 'pencil_2b', paper: 'grid' });
+live.ink(path);
+live.play(path);
+live.page.ruling;                                   // the printed lines, if you draw them yourself
+```
+
+In C, `live_grain` gives the `<pattern>`. From a terminal: `hand write cursive "Люба Маріє!" letter.svg --tool pencil_2b --paper grid --width 300`. Forms with lines of their own leave `paper` out and set `line`.
+
 ## Options
 
 Lengths are in your own unit, such as millimetres of a form. The field begins at its top left corner, and `y` goes down.
@@ -87,6 +100,8 @@ Lengths are in your own unit, such as millimetres of a form. The field begins at
 | `speed` | from a careful hand to a hurried one, 0 to 1 | 0.2 |
 | `nib` | how far the pen turns to its broad edge, 0 to 1; only for `cursive` | 0 |
 | `flourishes` | `off`, `modest`, `rich`, `grand`; for hands that have them | `off` |
+| `tool` | `pen` of the face, `ballpoint`, `gel`, `pencil_2h`, `pencil_hb`, `pencil_2b`, `pencil_6b` | `pen` |
+| `paper` | `plain`, `lines`, `grid`; sets how far apart lines are unless `line` does, and is drawn in the SVG file | `plain` |
 | `seed` | another number, another writing; the same number, the same one | 1 |
 | `color` | `#rrggbb`, for the SVG file | `#1f2a5a` |
 

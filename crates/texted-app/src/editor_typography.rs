@@ -71,13 +71,6 @@ fn writer<'a>(
 ) -> Option<hands::Writer<'a>> {
     hands::Writer::new(face.as_ref()?, settings.flourishes, chars, at)
 }
-/// How far above its line a word sits, in x-heights, `along` ems from its start. No hand puts
-/// every word right on the line: most hang a little over it, some run into it, and a word may
-/// climb or sink. `seed` is that of the word's first letter, so typing on moves nothing.
-fn float(seed: u32, along: f32) -> f32 {
-    let rise = 0.035 + 0.1 * suviy_hand::noise(seed ^ 0x71);
-    rise + 0.02 * suviy_hand::noise(seed ^ 0x72) * along.min(6.)
-}
 /// A share of the fastest pace.
 fn hurry(pace: u8) -> f32 {
     f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE)
@@ -486,7 +479,7 @@ impl VectorFont {
                 }
                 let left = shaped.metrics.carets[at];
                 let above = word.map_or(0., |(start, seed)| {
-                    float(seed, (left - shaped.metrics.carets[start]) / em)
+                    suviy_hand::paper::float(seed, (left - shaped.metrics.carets[start]) / em)
                 });
                 let own = self.face.as_ref().map_or(0., |face| face.x_height());
                 let cell = [
