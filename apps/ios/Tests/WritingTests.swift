@@ -171,6 +171,16 @@ final class WritingTests: XCTestCase {
         clear.tap()
         wait { !self.text.contains("~~") && !self.text.contains("**") }
         XCTAssertFalse(press.isSelected || clear.isEnabled)
+        // Words above the line, typed where the key puts the caret.
+        let above = app.buttons["Вписати над рядком"]
+        above.tap()
+        wait { self.text.contains("Лист {{}} ") || self.text.contains("{{}} Лист") }
+        app.keyboards.keys.matching(NSPredicate(format: "label ==[c] 'q' OR label ==[c] 'й'")).firstMatch.tap()
+        wait { self.text.contains("{{q}}") || self.text.contains("{{й}}") || self.text.contains("{{Q}}") || self.text.contains("{{Й}}") }
+        XCTAssertTrue(above.isSelected)
+        touch(Double(paper.frame.width) - 60, 30)
+        Thread.sleep(forTimeInterval: 1)
+        keep("above")
     }
 
     /// Touches only: after a hardware key the simulator hides the keyboard on the screen from

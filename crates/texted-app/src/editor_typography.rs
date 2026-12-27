@@ -647,14 +647,6 @@ impl VectorFont {
                 }
                 None => carets[at],
             };
-            // Clear of whatever covers the old words.
-            let high = match &old {
-                Some((style, old)) if *style != Style::Over(Over::Strike) => {
-                    let top = tops[old.clone()].iter().fold(0., |a: f32, &b| a.max(b));
-                    (top + 0.08 * em).max(signs::RAISED * em)
-                }
-                _ => signs::RAISED * em,
-            };
             let mut words = range.start + 2..range.end - 2;
             while words.start + 1 < words.end && gap(words.start) {
                 words.start += 1;
@@ -680,9 +672,24 @@ impl VectorFont {
                 .min(area[2] - wide)
                 .max(area[0])
                 .max(free);
+            // Clear of tall letters under them and of what covers the old words, but still in
+            // this row.
+            let under = |at: &usize| {
+                carets[*at] < left - origin[0] + wide && carets[*at + 1] > left - origin[0]
+            };
+            let tall = (0..tops.len()).filter(under).map(|at| tops[at]);
+            let ragged = old
+                .as_ref()
+                .is_some_and(|o| o.0 != Style::Over(Over::Strike));
+            let [clear, most] = if ragged { [0.34, 0.92] } else { [0.05, 0.8] };
+            let high = (tall.fold(0., f32::max) + clear * em).clamp(signs::RAISED * em, most * em);
             let size = small.settings.pixels();
             free = left + wide + 0.25 * em;
-            let y = origin[1] + own * em - high - own * size;
+            let mut y = origin[1] + own * em - high - own * size;
+            if place.0 == 0 && col == 0 {
+                // Nothing is above the first row, so tall letters would be cut off there.
+                y = y.max(area[1] - (own - 0.78) * size);
+            }
             small.source = Some(snap.clone());
             small.draw_at(target, &written, [left, y], area, color, there.0, there.1);
             small.source = None;
