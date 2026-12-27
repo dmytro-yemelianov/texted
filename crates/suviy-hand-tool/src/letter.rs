@@ -1,13 +1,15 @@
 //! A writing as a picture of real paper.
 use crate::Said;
-use suviy_ink::{Ballpoint, Pencil, Refill, Sheet, Stock};
+use suviy_ink::{Ballpoint, Ink, Nib, Pencil, Point, Refill, Sheet, Stock};
 use suviy_live::{Live, Options, Paper, Tool};
 
 /// What a picture needs besides the options of a writing.
 pub struct Real {
     dpi: f32,
     stock: Stock,
+    ink: Ink,
     refill: Refill,
+    point: Point,
     /// How much sand is in the lead of a pencil of the same quality.
     grit: f32,
     /// None if the author has not said, for graphite is not blue.
@@ -26,18 +28,22 @@ impl Real {
         };
         let stock = word("stock", "notebook")?;
         let stock = Stock::named(&stock).ok_or(format!("there is no paper \"{stock}\""))?;
-        let (refill, grit) = match word("quality", "plain")?.as_str() {
-            "good" => (Refill::GOOD, 0.),
-            "plain" => (Refill::PLAIN, 0.15),
-            "cheap" => (Refill::CHEAP, 0.6),
-            "dying" => (Refill::DYING, 1.),
+        let ink = word("ink", "school")?;
+        let ink = Ink::named(&ink).ok_or(format!("there is no ink \"{ink}\""))?;
+        let (refill, point, grit) = match word("quality", "plain")?.as_str() {
+            "good" => (Refill::GOOD, Point::GOOD, 0.),
+            "plain" => (Refill::PLAIN, Point::PLAIN, 0.15),
+            "cheap" => (Refill::CHEAP, Point::CHEAP, 0.6),
+            "dying" => (Refill::DYING, Point::DYING, 1.),
             other => return Err(format!("there is no quality \"{other}\"")),
         };
         let colour = said.get("color").and_then(|c| c.as_str());
         Ok(Self {
             dpi,
             stock,
+            ink,
             refill,
+            point,
             grit,
             colour: colour.map(str::to_owned),
         })
@@ -56,20 +62,7 @@ impl Real {
             options.size = small / live.x_height();
             live.set(options.clone())?;
         }
-        let soft = match options.tool {
-            Tool::Ballpoint => None,
-            Tool::Pencil2H => Some(0.),
-            Tool::PencilHB => Some(0.3),
-            Tool::Pencil2B => Some(0.6),
-            Tool::Pencil6B => Some(1.),
-            Tool::Pen | Tool::Gel => {
-                return Err("a .png takes --tool ballpoint or a pencil so far".into())
-            }
-        };
-        let colour = match (&self.colour, soft) {
-            (None, Some(_)) => Pencil::GRAPHITE,
-            _ => rgb(&options.color)?,
-        };
+        let said = self.colour.as_deref().map(rgb).transpose()?;
         let page = live.page();
         // Tails and sweeps may leave the field.
         let edge = page.size / 2.;
@@ -93,11 +86,32 @@ impl Real {
             .map(Iterator::collect)
             .collect();
         let strokes = strokes.iter().map(Vec::as_slice);
-        match soft {
-            Some(soft) => Pencil::new(soft, self.grit, colour).write(&mut sheet, strokes),
-            None => Ballpoint::new(colour, self.refill, options.seed).write(&mut sheet, strokes),
+        let mut graphite = |soft| {
+            let colour = said.unwrap_or(Pencil::GRAPHITE);
+            Pencil::new(soft, self.grit, colour).write(&mut sheet, strokes.clone());
+        };
+        let flowing = |ink: Ink| Ink {
+            colour: said.unwrap_or(ink.colour),
+            ..ink
+        };
+        let seed = options.seed;
+        match options.tool {
+            Tool::Pencil2H => graphite(0.),
+            Tool::PencilHB => graphite(0.3),
+            Tool::Pencil2B => graphite(0.6),
+            Tool::Pencil6B => graphite(1.),
+            Tool::Ballpoint => {
+                let colour = said.unwrap_or([38, 58, 150]);
+                Ballpoint::new(colour, self.refill, seed).write(&mut sheet, strokes);
+            }
+            Tool::Pen => {
+                Nib::new(flowing(self.ink), self.point, seed).write(&mut sheet, strokes);
+            }
+            Tool::Gel => {
+                Nib::new(flowing(Ink::GEL), Point::GEL, seed).write(&mut sheet, strokes);
+            }
         }
-        png(&sheet)
+        png(&sheet, self.dpi)
     }
 }
 fn rgb(colour: &str) -> Result<[u8; 3], String> {
@@ -107,13 +121,25 @@ fn rgb(colour: &str) -> Result<[u8; 3], String> {
         _ => Err("color must look like #1f2a5a".into()),
     }
 }
-fn png(sheet: &Sheet) -> Result<Vec<u8>, String> {
+/// Prints in its true size, for the file says how many points there are to a metre.
+fn png(sheet: &Sheet, dpi: f32) -> Result<Vec<u8>, String> {
     let [width, height] = sheet.size().map(|v| v as u32);
-    let size = tiny_skia::IntSize::from_wh(width, height).ok_or("an empty sheet")?;
-    let picture = sheet.picture();
-    let points = picture
-        .chunks_exact(3)
-        .flat_map(|p| [p[0], p[1], p[2], 255]);
-    let map = tiny_skia::Pixmap::from_vec(points.collect(), size).ok_or("an empty sheet")?;
-    map.encode_png().map_err(|e| e.to_string())
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    // Packing harder saves a quarter of the file and takes four times as long as the rest.
+    encoder.set_compression(png::Compression::Fast);
+    let metre = (dpi / 0.0254).round() as u32;
+    encoder.set_pixel_dims(Some(png::PixelDimensions {
+        xppu: metre,
+        yppu: metre,
+        unit: png::Unit::Meter,
+    }));
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer
+        .write_image_data(&sheet.picture())
+        .and_then(|()| writer.finish())
+        .map_err(|e| e.to_string())?;
+    Ok(file)
 }

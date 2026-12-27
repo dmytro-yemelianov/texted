@@ -1,5 +1,8 @@
 //! A sheet of paper and how it looks.
-use crate::{plane::Plane, random::Random};
+use crate::{
+    plane::{rows, Plane},
+    random::Random,
+};
 
 /// What a sheet is made of.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -14,6 +17,9 @@ pub struct Stock {
     pub clouds: f32,
     /// How deep a pen presses into it: 0 is a glass table, 1 a soft pad.
     pub soft: f32,
+    /// How fast ink soaks into it and creeps along its fibres: 0 for paper with much size, 1
+    /// for blotting paper.
+    pub thirst: f32,
     /// Specks of wood left in the pulp, to a square centimetre.
     pub specks: f32,
     pub colour: [u8; 3],
@@ -26,6 +32,7 @@ impl Stock {
         fibres: 0.6,
         clouds: 0.5,
         soft: 0.6,
+        thirst: 0.2,
         specks: 0.,
         colour: [250, 248, 241],
     };
@@ -36,6 +43,7 @@ impl Stock {
         fibres: 0.5,
         clouds: 0.3,
         soft: 0.45,
+        thirst: 0.3,
         specks: 0.,
         colour: [252, 252, 253],
     };
@@ -46,6 +54,7 @@ impl Stock {
         fibres: 0.05,
         clouds: 0.1,
         soft: 0.25,
+        thirst: 0.04,
         specks: 0.,
         colour: [253, 253, 251],
     };
@@ -56,6 +65,7 @@ impl Stock {
         fibres: 0.25,
         clouds: 0.4,
         soft: 0.8,
+        thirst: 0.35,
         specks: 0.,
         colour: [248, 245, 235],
     };
@@ -66,6 +76,7 @@ impl Stock {
         fibres: 1.,
         clouds: 1.,
         soft: 1.,
+        thirst: 0.95,
         specks: 5.,
         colour: [226, 219, 203],
     };
@@ -76,6 +87,7 @@ impl Stock {
         fibres: 1.,
         clouds: 0.8,
         soft: 0.6,
+        thirst: 0.6,
         specks: 9.,
         colour: [196, 160, 118],
     };
@@ -130,7 +142,13 @@ impl Sheet {
         if !(width > 0. && height > 0. && (200. ..=2400.).contains(&dpi)) {
             return Err("a sheet needs a size and 200 to 2400 dpi".into());
         }
-        let shares = [stock.rough, stock.fibres, stock.clouds, stock.soft];
+        let shares = [
+            stock.rough,
+            stock.fibres,
+            stock.clouds,
+            stock.soft,
+            stock.thirst,
+        ];
         if !shares.iter().all(|s| (0. ..=1.).contains(s))
             || !(0.02..=0.5).contains(&stock.tooth)
             || !(0. ..=100.).contains(&stock.specks)
@@ -215,8 +233,8 @@ impl Sheet {
             let way = [(to_x - x) / long, (to_y - y) / long];
             let (left, right) = (x.min(to_x) - half - 1., x.max(to_x) + half + 1.);
             let (top, foot) = (y.min(to_y) - half - 1., y.max(to_y) + half + 1.);
-            let rows = top.max(0.) as usize..(foot.max(0.) as usize + 1).min(plane.height);
-            for j in rows {
+            let lines = top.max(0.) as usize..(foot.max(0.) as usize + 1).min(plane.height);
+            for j in lines {
                 for i in left.max(0.) as usize..(right.max(0.) as usize + 1).min(plane.width) {
                     let (dx, dy) = (i as f32 + 0.5 - x, j as f32 + 0.5 - y);
                     let along = dx * way[0] + dy * way[1];
@@ -246,10 +264,10 @@ impl Sheet {
             let at = y * width + x;
             self.relief.at[at] * steep - 0.75 * self.stock.soft * self.pressed.at[at]
         };
-        let mut out = Vec::with_capacity(width * height * 3);
-        for y in 0..height {
+        let mut out = vec![0; width * height * 3];
+        rows(&mut out, width * 3, |y, row| {
             let (above, below) = (y.saturating_sub(1), (y + 1).min(height - 1));
-            for x in 0..width {
+            for (x, out) in row.chunks_exact_mut(3).enumerate() {
                 let (left, right) = (x.saturating_sub(1), (x + 1).min(width - 1));
                 let slope = high(right, y) - high(left, y) + high(x, below) - high(x, above);
                 let light = (1. + 0.5 * slope).clamp(0.72, 1.02);
@@ -262,12 +280,14 @@ impl Sheet {
                         shine += layer.sheen * ink.min(1.3) * (0.5 + 1.5 * slope).clamp(0., 1.);
                     }
                 }
-                for (paper, through) in self.stock.colour.iter().zip(through) {
+                let clean = through == [0.; 3];
+                for ((out, paper), through) in out.iter_mut().zip(&self.stock.colour).zip(through) {
                     let paper = f32::from(*paper) * light;
-                    out.push((paper * (-through).exp() + 34. * shine).clamp(0., 255.) as u8);
+                    let ink = if clean { 1. } else { (-through).exp() };
+                    *out = (paper * ink + 34. * shine).clamp(0., 255.) as u8;
                 }
             }
-        }
+        });
         out
     }
 }
@@ -275,37 +295,50 @@ impl Sheet {
 fn relief(width: usize, height: usize, scale: f32, stock: Stock, seed: u32) -> Plane {
     /// Fibres to a square millimetre.
     const FIBRES: f32 = 22.;
-    let mut chance = Random::new(u64::from(seed) << 8 | 1);
+    /// Rows laid by one core at a time; a fibre is laid by all whose rows it may cross.
+    const BAND: usize = 256;
+    let seed = u64::from(seed) << 8;
     let mut all = Plane::new(width, height);
-    let count = (FIBRES * (width * height) as f32 / (scale * scale)).ceil() as usize;
-    for _ in 0..count {
-        let long = chance.within(0.8, 2.5) * scale;
-        // More of them lie the way the paper ran through the machine.
-        let mut way = 0.9 * chance.normal();
-        let (mut x, mut y) = (
-            chance.within(-long, width as f32 + long),
-            chance.within(-long, height as f32 + long),
-        );
-        let high = chance.within(0.5, 1.) * scale / 47.;
-        let bend = 0.004 * chance.normal() / scale * 47.;
-        for _ in 0..(long / 0.7) as usize {
-            way += bend + 0.006 * chance.normal();
-            x += 0.7 * way.cos();
-            y += 0.7 * way.sin();
-            if x >= 0. && y >= 0. && x < width as f32 && y < height as f32 {
-                all.at[y as usize * width + x as usize] += high;
+    let count = (FIBRES * (width * height) as f32 / (scale * scale)).ceil() as u64;
+    // The last band is short, but bands must be alike.
+    all.at.resize(width * height.next_multiple_of(BAND), 0.);
+    rows(&mut all.at, width * BAND, |band, part| {
+        let top = (band * BAND) as f32;
+        let foot = top + BAND as f32;
+        for one in 0..count {
+            let mut chance = Random::of(seed | 1, one);
+            let long = chance.within(0.8, 2.5) * scale;
+            let mut y = chance.within(-long, height as f32 + long) - top;
+            if y + long < 0. || y - long > foot - top {
+                continue;
+            }
+            let mut x = chance.within(-long, width as f32 + long);
+            // More of them lie the way the paper ran through the machine.
+            let mut way = 0.9 * chance.normal();
+            let high = chance.within(0.5, 1.) * scale / 47.;
+            let bend = 0.004 * chance.normal() / scale * 47.;
+            for _ in 0..(long / 0.7) as usize {
+                way += bend + 0.006 * chance.normal();
+                x += 0.7 * way.cos();
+                y += 0.7 * way.sin();
+                if x >= 0. && y >= 0. && x < width as f32 && y < BAND as f32 {
+                    part[y as usize * width + x as usize] += high;
+                }
             }
         }
-    }
+    });
+    all.at.truncate(width * height);
     all.blur((0.016 * scale).max(0.5));
     all.level(0., 0.25 + 1.2 * stock.fibres);
     let (fine, tooth) = ((0.026, 0.4), (stock.tooth, 0.8));
-    for (sigma, share) in [fine, tooth, (0.3, 0.8 * stock.clouds)] {
-        let mut noise = Plane::new(width, height);
-        noise.at.iter_mut().for_each(|v| *v = chance.normal());
-        noise.blur((sigma * scale).max(0.5));
+    for (i, (sigma, share)) in [fine, tooth, (0.3, 0.8 * stock.clouds)]
+        .into_iter()
+        .enumerate()
+    {
+        let sigma = (sigma * scale).max(0.5);
+        let mut noise = Plane::noise(width, height, sigma, seed | (4 + i as u64));
         noise.level(0., share);
-        all.at.iter_mut().zip(noise.at).for_each(|(a, n)| *a += n);
+        all.add(&noise);
     }
     all.level(0.5, stock.spread());
     all

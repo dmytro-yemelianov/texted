@@ -2026,6 +2026,7 @@ dependencies = [
 name = "suviy-hand-tool"
 version = "0.5.0"
 dependencies = [
+ "png 0.18.1",
  "serde_json",
  "suviy-hand",
  "suviy-ink",

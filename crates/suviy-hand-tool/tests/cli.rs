@@ -121,7 +121,51 @@ fn a_text_becomes_a_picture_of_handwriting() {
     assert_eq!(std::fs::read_to_string(&out).unwrap(), built_in);
     std::fs::remove_file(&out).unwrap();
     assert!(!write("nobody", &out).status.success());
-    assert!(!write("chancery", &out.with_extension("png"))
+    assert!(!write("chancery", &out.with_extension("jpg"))
         .status
         .success());
+}
+#[test]
+fn a_text_becomes_a_picture_of_real_paper() {
+    let out = std::env::temp_dir().join(format!("suviy-paper-{}.png", std::process::id()));
+    let write = |options: &str| {
+        let made = std::process::Command::new(env!("CARGO_BIN_EXE_hand"))
+            .args(["write", "cursive", "Ой"])
+            .arg(&out)
+            .args(options.split_whitespace())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&made.stderr).into_owned();
+        (made.status.success(), said)
+    };
+    let mut files = Vec::new();
+    for options in [
+        "",
+        "--ink india --stock newsprint",
+        "--tool gel",
+        "--tool ballpoint --quality dying",
+        "--tool pencil_2b --paper grid",
+    ] {
+        let (done, said) = write(&format!("--dpi 300 {options}"));
+        assert!(done, "{options}: {said}");
+        let file = std::fs::read(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        assert!(file.starts_with(b"\x89PNG"));
+        // 300 points to an inch are 11811 to a metre.
+        let metre = 11811u32.to_be_bytes();
+        let size = file.windows(4).position(|w| w == b"pHYs").unwrap() + 4;
+        assert_eq!(file[size..size + 9], [&metre[..], &metre, &[1]].concat());
+        assert!(!files.contains(&file), "{options}");
+        files.push(file);
+    }
+    for (options, why) in [
+        ("--stock silk", "no paper \"silk\""),
+        ("--ink milk", "no ink \"milk\""),
+        ("--quality odd", "no quality \"odd\""),
+        ("--dpi 5", "dpi"),
+    ] {
+        let (done, said) = write(options);
+        assert!(!done && said.contains(why), "{options}: {said}");
+        assert!(!out.exists());
+    }
 }

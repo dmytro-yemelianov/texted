@@ -1,6 +1,6 @@
 # Paper and what writes on it
 
-A sheet with a relief of fibres, and tools that rub, press and roll over it. No dependencies; strokes in, a picture out.
+A sheet with a relief of fibres, and tools that rub, press, roll and flow over it. No dependencies; strokes in, a picture out.
 
 ```rust
 let mut sheet = Sheet::new(148., 105., 1200., Stock::NOTEBOOK, seed)?;   // millimetres, dpi
@@ -22,10 +22,20 @@ A stroke is a list of `x`, `y` and the width of the line there. Strokes come in 
 
 `Stock` has their properties one by one, for a paper of your own. `Refill` does the same for a ballpoint: `GOOD`, `PLAIN`, `CHEAP` and `DYING` differ in gaps, clots, colour and shine. A pencil has its softness and how much sand is in its lead.
 
+`Nib` writes with ink that wets the paper, creeps along the fibres and dries. Paper and nib change each other: wet fibres soften and rise, the point catches in them on the way up, a catch drops a blot and flicks ink ahead, and a nib that is not fed fast enough splits its line in two. `Point` has the same four qualities, and `GEL` for a gel pen.
+
+| Ink | |
+|---|---|
+| `school` | blue, thin and clear, paler where the pen was quick |
+| `india` | black, thick and shining; stays where it is |
+| `gall` | iron-gall ink of old letters, browned by time |
+| `watery` | more water than dye: pale, with a dark edge |
+
 From a terminal, with `hand` of `suviy-hand-tool`:
 
 ```sh
 hand write cursive "Люба Маріє!" letter.png --tool ballpoint --paper grid --stock notebook --quality cheap
+hand write bastarda "Люба Маріє!" letter.png --ink gall --width 120
 ```
 
 A letter there is as high as people write: 3 mm, or 5 mm on ruled paper; `--size` changes it.
@@ -33,5 +43,12 @@ A letter there is as high as people write: 3 mm, or 5 mm on ruled paper; `--size
 ## Limits
 
 - The numbers are chosen by eye, not measured on real writing.
-- Only pencils and ballpoints so far. Ink that flows, soaks and spreads comes next.
+- Strokes of one `write` dry together: a line that crosses another is not darker there.
+- No smudges, no waves in a sheet that was wet, nothing on its back.
 - A sheet has at most 40 million points: an A4 page at 600 dpi.
+
+## Speed
+
+Everything runs on the processor. Paper, creeping ink and light are shared out among the cores by rows; the picture does not depend on how many there are. Strokes go one after another, since each depends on what was there before.
+
+`cargo run --release -p suviy-ink --example speed` measures each part and prints a sum over the picture, which must stay the same when something is only made faster.
