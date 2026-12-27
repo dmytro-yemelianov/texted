@@ -236,11 +236,13 @@ final class WritingTests: XCTestCase {
     /// A finger writes two letters, and they are a hand the text can be set in.
     func testLettersWrittenOnTheScreenBecomeAHand() {
         app.launchEnvironment["SUVIY_WRITE"] = "own"
-        open("баба")
-        let glass = app.descendants(matching: .any)["glass"], letter = app.staticTexts["letter"]
+        app.launchEnvironment["SUVIY_TEXT"] = "баба"
+        app.launch()
+        let part = { (name: String) in self.app.descendants(matching: .any)[name].firstMatch }
+        let glass = part("glass"), letter = app.staticTexts["letter"]
         XCTAssertTrue(glass.waitForExistence(timeout: 10), app.debugDescription)
         // Tests before this one may have left letters.
-        app.cells["а, ще немає"].firstMatch.tap()
+        part("а, ще немає").tap()
         for name in ["а", "б"] {
             wait { letter.label == "Напиши «\(name)»" }
             let at = { (x: Double, y: Double) in glass.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
@@ -249,15 +251,15 @@ final class WritingTests: XCTestCase {
             app.buttons["Далі"].tap()
         }
         wait { letter.label == "Напиши «в»" }
-        XCTAssertTrue(app.cells["б, написано 1"].exists)
-        XCTAssertEqual(app.images["own-words"].label, "Твій почерк")
+        XCTAssertTrue(part("б, написано 1").exists)
+        XCTAssertEqual(part("own-words").label, "Твій почерк")
         keep("own-hand")
         // They are taken back, for the tests that follow.
         for name in ["а", "б"] {
-            app.cells["\(name), написано 1"].tap()
+            part("\(name), написано 1").tap()
             wait { letter.label == "Напиши «\(name)»" }
             app.buttons["Забрати останню"].tap()
-            wait { self.app.cells["\(name), ще немає"].exists }
+            wait { part("\(name), ще немає").exists }
         }
         app.buttons["Готово"].tap()
         wait { !glass.exists }
