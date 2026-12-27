@@ -138,6 +138,7 @@ extension Paper: UITextInput {
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardMoved), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         accessibilityTraits = []
+        if !phone { fillShortcuts() }
         #if DEBUG
         if ProcessInfo.processInfo.environment["SUVIY_WRITE"] == "now" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -165,6 +166,7 @@ extension Paper: UITextInput {
         guard let reader else { return }
         _ = suviy_reveal(reader)
         if suviy_unsaved(reader) { changed() }
+        if phone { bar.follow() }
         start()
     }
 
@@ -402,16 +404,35 @@ extension Paper: UITextInput {
     // MARK: Menu and hardware keys
 
     /// Lines drawn by hand, in the order the editor keeps them.
-    func styles() -> UIMenu {
+    func styleNames() -> [String] {
         var names: [String] = []
         while let reader, let name = message(suviy_style_name(reader, UInt(names.count))) { names.append(name) }
-        return UIMenu(title: "Від руки", image: UIImage(systemName: "pencil.and.outline"), children: names.enumerated().map {
+        return names
+    }
+
+    func styles() -> UIMenu {
+        UIMenu(title: "Від руки", image: UIImage(systemName: "pencil.and.outline"), children: styleNames().enumerated().map {
             let style = $0.offset
-            return UIAction(title: $0.element) { [weak self] _ in self?.style(style) }
+            return UIAction(title: $0.element, image: Bar.picture(style)) { [weak self] _ in self?.style(style) }
         })
     }
 
-    private func style(_ style: Int) {
+    private var phone: Bool { traitCollection.userInterfaceIdiom == .phone }
+    override var inputAccessoryView: UIView? { writes && reader != nil && phone ? bar : nil }
+
+    /// The usual styles in the row iPad has above its keyboard; the button above the page has all.
+    private func fillShortcuts() {
+        let names = styleNames()
+        inputAssistantItem.trailingBarButtonGroups = [UIBarButtonItemGroup(
+            barButtonItems: [0, 3, 4, 6].filter { $0 < names.count }.map { style in
+                let act = UIAction(image: Bar.picture(style)) { [weak self] _ in self?.style(style) }
+                let item = UIBarButtonItem(primaryAction: act)
+                item.accessibilityLabel = names[style]
+                return item
+            }, representativeItem: nil)]
+    }
+
+    func style(_ style: Int) {
         guard writes else { return }
         unmarkText()
         change { suviy_style($0, UInt(style)) }

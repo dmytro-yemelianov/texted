@@ -36,6 +36,7 @@ final class Paper: UIView {
     var marked: Range<Int>?
     lazy var tokenizer: UITextInputTokenizer = Words(paper: self)
     lazy var history = History(paper: self)
+    private(set) lazy var bar = Bar(paper: self)
     var markedTextStyle: [NSAttributedString.Key: Any]?
     var autocapitalizationType: UITextAutocapitalizationType = .sentences
     var autocorrectionType: UITextAutocorrectionType = .default

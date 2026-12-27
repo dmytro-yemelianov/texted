@@ -83,12 +83,18 @@ jobs:
           xcrun simctl shutdown "$device"
           xcodebuild -project Suviy.xcodeproj -scheme Suviy -destination "id=$device" \
             -derivedDataPath build -resultBundlePath build/tests.xcresult test
+          # The row above the keyboard is only on iPhone.
+          xcrun simctl shutdown "$device"
+          phone=$(xcrun simctl list devices available | grep -m1 'iPhone 16 (' | grep -oE '[0-9A-F-]{36}')
+          xcodebuild -project Suviy.xcodeproj -scheme Suviy -destination "id=$phone" \
+            -derivedDataPath build -resultBundlePath build/phone.xcresult \
+            -only-testing:SuviyTests/WritingTests/testTheRowAboveTheKeyboardOfAPhone test
       - name: Keep the test pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: iPad-tests
-          path: apps/ios/build/tests.xcresult
+          path: apps/ios/build/*.xcresult
           if-no-files-found: ignore
 
   package:
