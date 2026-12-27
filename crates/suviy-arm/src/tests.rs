@@ -91,53 +91,94 @@ fn the_pen_is_lifted_between_words_and_pressed_within_them() {
     let middle = &motion.strokes[1].points[100..200];
     assert!(middle.iter().all(|p| (0.25..0.55).contains(&p[2])));
 }
+fn far(a: V, b: V) -> f32 {
+    space::long(space::sub(a, b))
+}
 #[test]
-fn bones_keep_their_length_and_the_hand_its_reach() {
+fn bones_keep_their_length_and_joints_their_limits() {
     for (_, hold) in Hold::ALL {
         let motion = write(&Writer { hold, ..CALM }, &loops(96., 2));
-        let upper = hold.upper();
-        for f in &motion.frames {
-            let far = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
-            assert!((far(f.elbow, f.wrist) - FOREARM).abs() < 0.5);
-            let long = far(f.elbow, motion.shoulder);
-            assert!((long - upper[0].hypot(upper[1])).abs() < 0.5, "{long}");
-            if f.force > 0. {
-                assert!(f.turn.abs() < 2. * TURN, "{hold:?} {}", f.turn);
-                assert!(f.reach.abs() < 2. * REACH, "{hold:?} {}", f.reach);
+        let upper = far(motion.pose(&motion.frames[0]).elbow, motion.shoulder());
+        for f in motion.frames.iter().step_by(7) {
+            let pose = motion.pose(f);
+            assert!((far(pose.elbow, pose.wrist) - FOREARM).abs() < 0.1);
+            assert!((far(pose.elbow, motion.shoulder()) - upper).abs() < 0.1);
+            assert!((far(pose.tip, pose.tail) - PEN).abs() < 0.1);
+            let bones =
+                |i: usize| [0, 1, 2].map(|n| far(pose.fingers[i][n], pose.fingers[i][n + 1]));
+            for (got, own) in bones(1).into_iter().zip([42., 24., 18.]) {
+                assert!((got - own).abs() < 0.1);
+            }
+            assert!(!f.joints.iter().any(|v| !v.is_finite()));
+            assert!(pose.wrist[2] > 15., "{hold:?} {:?}", pose.wrist);
+            // A pen in the air may lie lower.
+            let least = if f.force > 0. { 0.7 } else { 0.6 };
+            assert!((least..1.2).contains(&f.steep()), "{hold:?} {}", f.steep());
+        }
+    }
+}
+#[test]
+fn three_fingers_hold_the_pen() {
+    for (_, hold) in Hold::ALL {
+        let motion = write(&Writer { hold, ..CALM }, &loops(48., 1));
+        for f in motion.frames.iter().step_by(7).filter(|f| f.force > 0.) {
+            let pose = motion.pose(f);
+            for finger in pose.fingers {
+                let to = space::sub(finger[3], pose.tip);
+                let along = space::dot(to, f.pen);
+                let off = space::long(space::sub(to, space::by(f.pen, along)));
+                assert!((14. ..40.).contains(&along), "{hold:?} {along}");
+                assert!((off - 9.5).abs() < 1., "{hold:?} {off}");
             }
         }
     }
 }
 #[test]
-fn the_zone_lies_around_a_pen_at_ease() {
-    let motion = write(&CALM, &loops(16., 1));
-    let zone = motion.zone([0., 0.]);
-    let ease = place(Hold::Right, [0., 0.], 0., 0.);
-    for side in [0, 1] {
-        let least = zone.iter().map(|p| p[side]).fold(f32::MAX, f32::min);
-        let most = zone.iter().map(|p| p[side]).fold(f32::MIN, f32::max);
-        assert!(least < ease[side] - 8. && ease[side] + 8. < most);
+fn joints_and_the_pen_agree() {
+    for (_, hold) in Hold::ALL {
+        let [way, fore] = hold.ways();
+        let body = Body::new([10., 20.], way, fore);
+        for tip in [
+            [10., 20., 0.],
+            [16., 17., 0.],
+            [3., 24., 2.],
+            [10., 28., -1.],
+        ] {
+            let mut all = [0.; JOINTS];
+            all[..CARRY].copy_from_slice(&body.reach(body.wrist([10., 20.], 0.)));
+            body.hold(&mut all, tip);
+            let made = body.pen(&all).tip;
+            assert!(far(made, tip) < 0.03, "{hold:?} {tip:?} {made:?}");
+        }
     }
 }
 #[test]
-fn place_and_solve_undo_each_other() {
+fn the_zone_lies_around_a_pen_at_ease() {
     for (_, hold) in Hold::ALL {
-        let [turn, reach] = solve(hold, [3., 4.], place(hold, [3., 4.], 0.1, -5.));
-        assert!((turn - 0.1).abs() < 1e-3 && (reach + 5.).abs() < 1e-3);
+        let motion = write(&Writer { hold, ..CALM }, &loops(16., 1));
+        let frame = &motion.frames[motion.frames.len() / 2];
+        let zone = motion.zone(frame);
+        for side in [0, 1] {
+            let least = zone.iter().map(|p| p[side]).fold(f32::MAX, f32::min);
+            let most = zone.iter().map(|p| p[side]).fold(f32::MIN, f32::max);
+            assert!(
+                (12. ..70.).contains(&(most - least)),
+                "{hold:?} {least} {most}"
+            );
+        }
     }
 }
 #[test]
 fn muscles_take_turns() {
     let motion = write(&CALM, &loops(48., 1));
-    let pairs = |f: &Frame| [f.fingers, f.sides, f.grip, f.arm];
     for f in &motion.frames {
-        assert!(pairs(f).iter().flatten().all(|v| (0. ..=1.).contains(v)));
+        assert!(f.muscles.iter().flatten().all(|v| (0. ..=1.).contains(v)));
     }
     let [out, drawn] = [0, 1].map(|n| {
         let all = motion
             .frames
             .iter()
-            .filter(|f| f.fingers[n] > f.fingers[1 - n] + 0.05);
+            .filter(|f| f.muscles[6][n] > f.muscles[6][1 - n] + 0.05);
         all.count()
     });
     assert!(out > 100 && drawn > 100, "{out} {drawn}");

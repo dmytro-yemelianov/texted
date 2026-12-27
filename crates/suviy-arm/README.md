@@ -1,21 +1,28 @@
 # An arm that writes
 
-Strokes in, a movement out: where each bone is, which muscles pull, how high the pen is and how hard it presses, five hundred times a second. No dependencies.
+Strokes in, a movement in space out: the angle of each joint, which muscles pull, how high the pen is, how steep it stands and how hard it presses, five hundred times a second. No dependencies.
 
 ```rust
 let motion = suviy_arm::write(&Writer { pace: 1.4, ..Writer::default() }, &strokes);  // millimetres
-motion.strokes;            // what the pen left where it touched, with its own times
-motion.zone(frame.wrist);  // what the pen reaches while the hand stays
+motion.strokes;                      // what the pen left where it touched, with its own times
+let frame = &motion.frames[600];
+frame.steep();                       // the pen over the page, in radians
+let bones = motion.pose(frame);      // where every bone is
+motion.zone(frame);                  // what the pen reaches while the hand stays
 ```
 
-| Part | Moves | Muscles |
-|---|---|---|
-| shoulder and elbow | the wrist along the line, and to the next one | on, back |
-| wrist | the hand around its heel, 9° to a side | to either side |
-| three fingers | the pen out and in, 11 mm each way | extensors, flexors |
-| three fingers | the pen down to the paper and up | press, lift |
+| Joints | Move |
+|---|---|
+| shoulder 3, elbow 1 | the wrist along the line, and to the next one |
+| forearm 1 | the palm down and up |
+| wrist 2 | the hand to its back and to its side |
+| thumb, index, middle finger, 3 each | the pen in and out, down and up |
 
-Each is a mass between two muscles and follows its aim only as fast as they can. So nobody draws hurried letters: at twice the pace they become round, then flat, for the fingers are late. The heel of the hand lies still while the pen is in its zone, is dragged when it leaves it, and is lifted for a new line.
+The pen is a stiff rod. It touches the pads of three fingers and lies on the hand behind them; its tip is where the joints bring it, not where the letter is. Each joint is a mass between two muscles and follows its aim only as fast as they can. So nobody draws hurried letters: at twice the pace they become round, then flat, for the fingers are late.
+
+The heel of the hand lies still while the pen is in its zone, is dragged when it leaves it, and is lifted for a new line. The zone is what the pen reaches before a joint of the wrist or of a finger is strained, 22 mm back and 17 mm on for a right hand.
+
+A left hand is worked out as the mirror image of a right one.
 
 | `Writer` | |
 |---|---|
@@ -36,6 +43,7 @@ hand write cursive "Мамо, я пишу рукою!" arm.html --width 90 --pac
 ## Limits
 
 - The numbers are chosen to look right. They are not measured on people.
-- The arm is seen from above. Fingers have one reach between them, not a joint each; the page draws their bones to fit. Forearm rotation and the tilt of the pen are missing.
+- Pulls are what moves a joint by itself. Weight, and how one bone's movement pulls at the next, are left out.
+- The far joint of a finger bends with the one before it. The shoulder stays where it is. Ring and little finger are only drawn.
 - Muscles do not tire, and the hand slides without friction.
 - `suviy-ink` and live forms do not use it yet: they have a simpler hand of their own.

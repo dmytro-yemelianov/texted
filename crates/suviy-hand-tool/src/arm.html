@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Рука, що пише</title>
 <style>
-  :root { color-scheme: light dark; --back: #e9ecea; --paper: #fdfcf7; --text: #20302c; --dim: #62716c; --line: #c3ccc8; --flesh: #b98c74; --bone: #54463f; --pull: #c2412d; --ink: #22367f; --zone: #2c8a70; }
+  :root { color-scheme: light dark; --back: #e9ecea; --paper: #fdfcf7; --text: #20302c; --dim: #62716c; --line: #c3ccc8; --flesh: #d9a488; --flesh-deep: #7d4038; --bone-lit: #efe6d2; --pull: #c2412d; --ink: #22367f; --zone: #2c8a70; }
   @media (prefers-color-scheme: dark) { :root { --back: #18201e; --paper: #f3f1e8; --text: #e3eae7; --dim: #93a39d; --line: #38443f; --zone: #1f7a61; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--back); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
@@ -12,7 +12,8 @@
   h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
   p { margin: 0; color: var(--dim); }
   canvas { display: block; width: 100%; }
-  #scene { height: min(74vh, 820px); }
+  #scene { height: min(74vh, 820px); touch-action: none; cursor: grab; }
+  .views { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .play { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
   .play input[type=range] { flex: 1; min-width: 0; accent-color: var(--zone); }
   button, select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
@@ -34,8 +35,14 @@
 <main>
   <section>
     <h1>Рука, що пише</h1>
-    <p>Кожен суглоб тягнуть два м’язи. Перо йде туди, куди вони встигають.</p>
-    <canvas id="scene" role="img" aria-label="Рука згори: передпліччя, кисть, три пальці й перо над аркушем"></canvas>
+    <p>Кожен суглоб тягнуть два м’язи. Перо йде туди, куди вони встигають. Крути пальцем, наближай двома.</p>
+    <canvas id="scene" role="img" aria-label="Рука в просторі: плече, передпліччя, кисть, пальці й перо над аркушем"></canvas>
+    <div class="views">
+      <button type="button" data-view="side">Збоку</button>
+      <button type="button" data-view="top">Згори</button>
+      <button type="button" data-view="close">Пальці</button>
+      <button type="button" data-view="arm">Уся рука</button>
+    </div>
     <div class="play">
       <button id="play" type="button">Пауза</button>
       <input id="time" type="range" min="0" max="1000" value="0" aria-label="Мить письма">
@@ -55,20 +62,21 @@
     <div>
       <label class="check"><input type="checkbox" id="zone" checked> Зона письма, поки кисть лежить</label>
       <label class="check"><input type="checkbox" id="air"> Шлях пера в повітрі</label>
-      <label class="check"><input type="checkbox" id="close"> Зблизька</label>
+      <label class="check"><input type="checkbox" id="flesh" checked> Тіло поверх кісток</label>
     </div>
   </aside>
 </main>
 <script>
 const DATA = /*DATA*/null;
 const by = (id) => document.getElementById(id);
-const F = DATA.frames, side = DATA.left ? -1 : 1;
-const [T, X, Y, H, N, WX, WY, EX, EY, TURN, REACH, UP, OUT, IN, R, L, DOWN, LIFT, ON, BACK] = Array(20).keys();
+const F = DATA.frames, M = 7, B = M + 16;
+const [T, X, Y, H, N, STEEP, UP] = Array(7).keys();
+const [ELBOW, WRIST, TIP, TAIL, RING, LITTLE, THUMB, INDEX, MIDDLE] = [0, 1, 2, 3, 4, 5, 6, 10, 14];
 const NAMES = [
-  ['Розгиначі пальців', 'Згиначі пальців', OUT, IN],
-  ['Зап’ясток ліворуч', 'Зап’ясток праворуч', L, R],
-  ['Притискає перо', 'Піднімає перо', DOWN, LIFT],
-  ['Плече й лікоть: далі', 'Плече й лікоть: назад', ON, BACK],
+  ['Плече: далі', 'Плече: назад'], ['Лікоть: розгинає', 'Лікоть: згинає'],
+  ['Передпліччя: догори', 'Передпліччя: донизу'], ['Зап’ясток: назад', 'Зап’ясток: вниз'],
+  ['Кисть: до мізинця', 'Кисть: до великого'], ['Великий: розгинає', 'Великий: згинає'],
+  ['Вказівний: розгинає', 'Вказівний: згинає'], ['Середній: розгинає', 'Середній: згинає'],
 ];
 const bars = NAMES.map(([a, b]) => {
   const box = document.createElement('div');
@@ -78,133 +86,243 @@ const bars = NAMES.map(([a, b]) => {
   return box.querySelectorAll('i');
 });
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-function fit(canvas) {
-  const k = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) { canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); }
-  const c = canvas.getContext('2d');
-  c.setTransform(k, 0, 0, k, 0, 0);
-  c.clearRect(0, 0, w, h);
-  return [c, w, h];
+const rgb = (name) => { const v = parseInt(css(name).slice(1), 16); return [v >> 16, v >> 8 & 255, v & 255].map((c) => c / 255); };
+function size(canvas) {
+  const k = Math.min(2, devicePixelRatio || 1), w = canvas.clientWidth, h = canvas.clientHeight;
+  const [a, b] = [Math.round(w * k), Math.round(h * k)];
+  if (canvas.width !== a || canvas.height !== b) { canvas.width = a; canvas.height = b; }
+  return [k, w, h];
 }
-/** The joint between two bones that begin at `a` and end at `b`, bent to `bend`. */
-function joint(a, b, first, second, bend) {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const far = Math.max(Math.abs(first - second) + .1, Math.min(first + second - .1, Math.hypot(dx, dy)));
-  const along = (first * first - second * second + far * far) / (2 * far), off = Math.sqrt(Math.max(0, first * first - along * along));
-  const d = Math.hypot(dx, dy) || 1, u = [dx / d, dy / d];
-  return [a[0] + u[0] * along - u[1] * off * bend, a[1] + u[1] * along + u[0] * off * bend];
+// Vectors.
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const sub = (a, b) => add(a, b, -1);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+
+const gl = by('scene').getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false });
+const shader = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s); return s; };
+const program = gl.createProgram();
+gl.attachShader(program, shader(gl.VERTEX_SHADER, `attribute vec3 p, n; attribute vec4 c; uniform mat4 m; varying vec3 vn, vp; varying vec4 vc;
+  void main() { vn = n; vp = p; vc = c; gl_Position = m * vec4(p, 1.); }`));
+gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vn, vp; varying vec4 vc; uniform vec3 eye; uniform float flat_;
+  void main() { if (flat_ > .5) { gl_FragColor = vc; return; }
+    vec3 n = normalize(vn), v = normalize(eye - vp), l = normalize(vec3(-.45, -.35, 1.));
+    float d = .5 + .5 * dot(n, l), rim = pow(1. - abs(dot(n, v)), 2.5), s = pow(max(0., dot(n, normalize(l + v))), 30.);
+    gl_FragColor = vec4(vc.rgb * (.35 + .75 * d) + .10 * s, min(1., vc.a + (1. - vc.a) * rim * .8)); }`));
+gl.linkProgram(program); gl.useProgram(program);
+const place = ['p', 'n', 'c'].map((name) => gl.getAttribLocation(program, name));
+place.forEach((at) => gl.enableVertexAttribArray(at));
+const uniform = (name) => gl.getUniformLocation(program, name);
+const [uM, uEye, uFlat] = [uniform('m'), uniform('eye'), uniform('flat_')];
+const moving = gl.createBuffer(), still = gl.createBuffer();
+function show(buffer, from, count) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  [[3, 0], [3, 12], [4, 24]].forEach(([n, off], i) => gl.vertexAttribPointer(place[i], n, gl.FLOAT, false, 40, off));
+  if (count > 0) gl.drawArrays(gl.TRIANGLES, from, count);
+}
+/** Triangles that are being gathered. */
+let out = [];
+const corner = (p, n, c) => out.push(p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2], c[3] ?? 1);
+/** A smooth way through points, with what else they carry. */
+function smooth(points, parts = 5) {
+  const all = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, b, c, d] = [points[Math.max(0, i - 1)], points[i], points[i + 1], points[Math.min(points.length - 1, i + 2)]];
+    for (let j = 0; j < parts; j++) {
+      const t = j / parts;
+      all.push(b.map((v, n) => v + .5 * t * (c[n] - a[n] + t * (2 * a[n] - 5 * v + 4 * c[n] - d[n] + t * (3 * (v - c[n]) + d[n] - a[n])))));
+    }
+  }
+  all.push(points.at(-1));
+  return all;
+}
+/** A tube through `[x, y, z, wide, high]`; `wide` lies along `across`. Its ends are round. */
+function tube(path, colour, across, sides = 14) {
+  const rings = [];
+  const ring = (p, along, w, h, lean) => {
+    const a = unit(sub(across, along.map((v) => v * dot(across, along)))), b = cross(along, a), all = [];
+    for (let i = 0; i <= sides; i++) {
+      const t = 2 * Math.PI * i / sides, x = Math.cos(t), y = Math.sin(t);
+      const n = unit(add(add(a.map((v) => v * x / Math.max(w, .01)), b, y / Math.max(h, .01)), along, lean / Math.max(w, h, .01)));
+      all.push([add(add(p, a, x * w), b, y * h), n]);
+    }
+    rings.push(all);
+  };
+  const way = (i) => unit(sub(path[Math.min(path.length - 1, i + 1)], path[Math.max(0, i - 1)]));
+  const cap = (i, sign) => {
+    const p = path[i], d = way(i), r = Math.min(p[3], p[4]);
+    for (let s = 0; s < 4; s++) {
+      const t = (sign < 0 ? 4 - s : s + 1) / 4 * Math.PI / 2, k = Math.cos(t);
+      ring(add(p, d, sign * r * Math.sin(t)), d, Math.max(.01, p[3] * k), Math.max(.01, p[4] * k), sign * Math.tan(Math.min(1.5, t)));
+    }
+  };
+  cap(0, -1);
+  path.forEach((p, i) => ring(p, way(i), p[3], p[4], 0));
+  cap(path.length - 1, 1);
+  for (let i = 0; i + 1 < rings.length; i++) for (let j = 0; j < sides; j++) {
+    const [a, b, c, d] = [rings[i][j], rings[i][j + 1], rings[i + 1][j], rings[i + 1][j + 1]];
+    for (const [p, n] of [a, b, c, b, d, c]) corner(p, n, colour);
+  }
+}
+const thick = (points, r, r2 = r) => points.map((p, i) => { const w = r + (r2 - r) * i / (points.length - 1); return [...p.slice(0, 3), w, w]; });
+const flat = (points, z, colour) => { for (let i = 1; i + 1 < points.length; i++) for (const p of [points[0], points[i], points[i + 1]]) corner([p[0], p[1], z], [0, 0, 1], colour); };
+
+// What stays: the page and the ink, which is shown as far as it is written.
+const [pw, ph] = DATA.page, inkUntil = [];
+flat([[0, 0], [pw, 0], [pw, ph], [0, ph]], 0, [...rgb('--paper'), 1]);
+const inkFrom = out.length / 10, ink = rgb('--ink');
+F.forEach((b, i) => {
+  const a = F[i - 1];
+  if (a && a[N] > .06 && b[N] > .06) {
+    const w = DATA.width / 2 * Math.min(1.5, Math.max(.5, (b[N] / DATA.press) ** .5)), d = unit([b[X] - a[X], b[Y] - a[Y], 0]), n = [-d[1] * w, d[0] * w];
+    const [p, q] = [[a[X] - d[0] * w * .6, a[Y] - d[1] * w * .6], [b[X] + d[0] * w * .6, b[Y] + d[1] * w * .6]];
+    flat([[p[0] + n[0], p[1] + n[1]], [q[0] + n[0], q[1] + n[1]], [q[0] - n[0], q[1] - n[1]], [p[0] - n[0], p[1] - n[1]]], .15, [...ink, 1]);
+  }
+  inkUntil.push(out.length / 10 - inkFrom);
+});
+gl.bindBuffer(gl.ARRAY_BUFFER, still); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW);
+
+// The eye: around `at`, turned by `turn`, raised by `rise`, `far` away.
+const side = DATA.left ? -1 : 1;
+const VIEWS = {
+  side: { turn: side * -.55, rise: DATA.hook ? .75 : .6, far: 330, on: 'hand' },
+  top: { turn: 0, rise: 1.5, far: 380, on: 'hand' },
+  close: { turn: side * -.75, rise: .42, far: 170, on: 'tip' },
+  arm: { turn: side * -.35, rise: .5, far: 820, on: 'arm' },
+};
+const asked = /t=([\d.]+)/.exec(location.hash), named = /(side|top|close|arm)\b/.exec(location.hash);
+let eye = { ...VIEWS[named ? named[1] : 'side'] };
+document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { eye = { ...VIEWS[b.dataset.view] }; }; });
+const touches = new Map();
+by('scene').onpointerdown = (e) => { by('scene').setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]); };
+by('scene').onpointerup = by('scene').onpointercancel = (e) => touches.delete(e.pointerId);
+by('scene').onpointermove = (e) => {
+  const old = touches.get(e.pointerId);
+  if (!old) return;
+  const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
+  const before = touches.size > 1 ? spread() : 0;
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (before) zoom(before / spread());
+  else { eye.turn -= (e.clientX - old[0]) * .008; eye.rise = Math.min(1.54, Math.max(.03, eye.rise + (e.clientY - old[1]) * .008)); }
+};
+const zoom = (k) => { eye.far = Math.min(1600, Math.max(70, eye.far * k)); };
+by('scene').addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * .001)); }, { passive: false });
+function matrix(from, at, wide) {
+  const back = unit(sub(from, at)), right = unit(cross([0, 0, 1], back)), up = cross(back, right);
+  // The page's y points down, which makes a mirror of the usual world.
+  const f = 1 / Math.tan(.32), near = 20, far = 4000, a = (far + near) / (near - far), b = 2 * far * near / (near - far);
+  const rows = [right.map((v) => -v * f / wide), up.map((v) => v * f), back.map((v) => v * a), back.map((v) => -v)];
+  const move = [-dot(rows[0], from), -dot(rows[1], from), -dot(rows[2], from) + b, dot(back, from)];
+  return new Float32Array([0, 1, 2].flatMap((i) => rows.map((r) => r[i])).concat(move));
 }
 function draw(now) {
-  const at = Math.min(F.length - 1, Math.max(0, Math.round(now / DATA.step)));
-  const f = F[at];
-  const [c, w, h] = fit(by('scene'));
-  const near = by('close').checked, [pw, ph] = DATA.page;
-  // The page and the hand below it, or only the pen.
-  const box = near ? [f[X] - 34, f[Y] - 26, f[X] + 66, f[Y] + 62] : [-12, -12, pw + 70, ph + 105];
-  if (!near && side < 0) { box[0] = -80; box[2] = pw + 14; }
-  if (!near && DATA.hook) { box[1] = -110; box[3] = ph + 12; }
-  const k = Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]));
-  c.translate(w / 2 - k * (box[0] + box[2]) / 2, h / 2 - k * (box[1] + box[3]) / 2);
-  c.scale(k, k);
-  c.lineCap = c.lineJoin = 'round';
-  c.fillStyle = css('--paper');
-  c.shadowColor = '#0003'; c.shadowBlur = 8 * k / 4;
-  c.fillRect(0, 0, pw, ph);
-  c.shadowColor = 'transparent';
-  if (by('zone').checked) {
-    const [sin, cos] = [Math.sin(f[TURN] * 0), 1];
-    c.beginPath();
-    DATA.zone.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](f[WX] + x * cos - y * sin, f[WY] + x * sin + y * cos));
-    c.closePath();
-    c.globalAlpha = f[UP] ? .06 : .16; c.fillStyle = css('--zone'); c.fill();
-    c.globalAlpha = f[UP] ? .25 : .8; c.strokeStyle = css('--zone'); c.lineWidth = 1.2 / k; c.stroke();
-    c.globalAlpha = 1;
+  const at = Math.min(F.length - 1, Math.max(0, Math.round(now / DATA.step))), f = F[at];
+  const bone = (i) => f.slice(B + 3 * i, B + 3 * i + 3), power = (i, j) => f[M + 2 * i + j];
+  const [k, w, h] = size(by('scene'));
+  gl.viewport(0, 0, w * k, h * k); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  const [E, W, tip, tail, S] = [bone(ELBOW), bone(WRIST), bone(TIP), bone(TAIL), DATA.shoulder];
+  const middle = eye.on === 'tip' ? [tip[0], tip[1], 14] : eye.on === 'arm' ? mix(mix(tip, S, .45), E, .3) : mix([tip[0], tip[1], 10], W, .45);
+  const far = eye.far * Math.max(1, 1.15 * h / w), flatly = Math.cos(eye.rise) * far;
+  const from = add(middle, [Math.sin(eye.turn) * flatly, Math.cos(eye.turn) * flatly, Math.sin(eye.rise) * far]);
+  gl.uniformMatrix4fv(uM, false, matrix(from, middle, w / h)); gl.uniform3fv(uEye, from);
+
+  gl.uniform1f(uFlat, 1);
+  show(still, 0, inkFrom); show(still, inkFrom, inkUntil[at]);
+  // On the page: the zone, the shadow, the way through the air.
+  out = [];
+  const zone = rgb('--zone');
+  if (by('zone').checked && !f[UP]) flat(DATA.zone.map((p) => [p[0] + W[0], p[1] + W[1]]), .1, [...zone, .2]);
+  const shade = (a, b, r) => { const d = unit(sub([b[0], b[1], 0], [a[0], a[1], 0])), all = []; for (let i = 0; i < 20; i++) { const t = Math.PI * i / 10, e = Math.cos(t) > 0 ? b : a; all.push([e[0] + (d[0] * Math.cos(t) - d[1] * Math.sin(t)) * r + e[2] * .25, e[1] + (d[1] * Math.cos(t) + d[0] * Math.sin(t)) * r + e[2] * .2]); } flat(all, .2, [0, 0, 0, .13]); };
+  shade(W, bone(RING), 22); shade(tip, tail, 2.5);
+  if (by('air').checked) for (let i = Math.max(1, at - 250); i <= at; i++) if (F[i][H] > 0) tube(thick([[F[i - 1][X], F[i - 1][Y], F[i - 1][H]], [F[i][X], F[i][Y], F[i][H] + .01]], .25), [...rgb('--pull'), .8], [0, 0, 1], 4);
+  const lying = out.length / 10;
+
+  // The hand's own directions.
+  const thumb = unit(sub(bone(INDEX), bone(LITTLE))), ahead = unit(sub(mix(bone(INDEX), bone(LITTLE), .5), W));
+  const palmUp = cross(ahead, thumb), backside = palmUp.map((v) => v * (palmUp[2] < 0 ? -1 : 1));
+  const boneC = [...rgb('--bone-lit'), 1], pull = rgb('--pull'), rest = rgb('--flesh-deep');
+  const fore = unit(sub(W, E)), over = unit(sub([0, 0, 1], fore.map((v) => v * fore[2]))), out_ = cross(fore, over).map((v) => v * -side);
+  const turned = unit(sub(thumb, fore.map((v) => v * dot(thumb, fore))));
+  const strand = (points, r, p) => { const c = mix(rest, pull, Math.min(1, p * 1.3)); tube(smooth(points.map((q, i) => [...q, ...Array(2).fill(r * [.35, .9, 1, .6, .3][i] * (1 + .35 * p))])), [...c, 1], [0, 0, 1], 8); };
+  const limb = (t, a, b) => add(add(add(E, sub(W, E), t), out_, a), over, b);
+  // Bones: two in the forearm, which cross as it turns, and those of the hand.
+  tube(thick([S, E], 11, 10), boneC, [1, 0, 0]);
+  tube(smooth([[...add(E, out_, -8), 9, 9], [...add(limb(.5, -7, 0), turned, -2), 5, 5], [...add(W, turned, -11), 5.5, 5.5]]), boneC, over);
+  tube(smooth([[...add(E, out_, 8), 7, 7], [...add(limb(.5, 6, 0), turned, 4), 5.5, 5.5], [...add(W, turned, 9), 8, 8]]), boneC, over);
+  const chain = (i) => [0, 1, 2, 3].map((j) => bone(i + j));
+  const phalanx = (a, b, r) => tube([[...a, r * 1.35, r * 1.35], ...[.2, .8].map((t) => [...mix(a, b, t), r * .8, r * .8]), [...b, r * 1.25, r * 1.25]], boneC, over, 10);
+  // Ring and little finger are curled under the hand.
+  const curled = [RING, LITTLE].map((i) => { const r = bone(i), s = i === RING ? 1 : .82; const down = backside.map((v) => -v);
+    return [r, add(add(r, ahead, 30 * s), down, 13 * s), add(add(r, ahead, 26 * s), down, 32 * s), add(add(r, ahead, 9 * s), down, 32 * s)].map((p) => [p[0], p[1], Math.max(7, p[2])]); });
+  const fingers = [chain(THUMB), chain(INDEX), chain(MIDDLE), ...curled];
+  fingers.forEach((c, i) => {
+    phalanx(i ? add(W, thumb, [0, 8, 3, -3, -8][i]) : add(W, thumb, 10), c[0], 3.6);
+    for (let j = 0; j < 3; j++) phalanx(c[j], j === 2 ? mix(c[2], c[3], .85) : c[j + 1], [3.6, 3, 2.6][j]);
+  });
+  // Muscles: each pair on its own sides of the bone it moves.
+  const upper = unit(sub(E, S)), front = unit(sub(W, add(S, upper, dot(sub(W, S), upper))));
+  const along = (t, d, b) => add(add(S, sub(E, S), t), d, b);
+  strand([along(.05, front, 14), along(.3, front, 24), along(.55, front, 26), along(.8, front, 17), limb(.08, 0, 6)], 17, power(1, 1));
+  strand([along(.02, front, -14), along(.3, front, -24), along(.55, front, -23), along(.8, front, -14), add(E, front, -11)], 16, power(1, 0));
+  strand([along(-.12, front, 6), along(-.03, front, 24), along(.08, front, 26), along(.2, front, 20), along(.3, front, 13)], 15, Math.max(power(0, 0), power(0, 1)));
+  const lane = (a, b, end, r, p) => strand([limb(.02, a * 1.1, b * .7), limb(.22, a * 1.5, b * 1.5), limb(.42, a * 1.3, b * 1.4), limb(.7, a * .8, b), end], r, p);
+  const back = (d) => add(add(W, thumb, d), backside, 12), palm = (d) => add(add(W, thumb, d), backside, -12);
+  lane(-4, 13, back(-3), 8, power(6, 0)); lane(4, 13, back(3), 7, power(7, 0)); lane(14, 9, back(12), 8, power(3, 0));
+  lane(-3, -12, palm(-2), 9, power(6, 1)); lane(5, -12, palm(4), 8, power(7, 1)); lane(13, -8, palm(10), 8, power(3, 1));
+  lane(-17, 2, add(W, thumb, -17), 8, power(4, 0)); lane(19, 1, add(W, thumb, 17), 8, power(4, 1));
+  strand([limb(.05, -8, -6), limb(.12, -2, -9), limb(.2, 5, -9), limb(.28, 11, -6), limb(.35, 13, 0)], 7, power(2, 1));
+  strand([limb(.72, 14, 4), limb(.78, 14, 9), limb(.85, 13, 11), limb(.92, 13, 11), add(W, thumb, 14)], 5, power(5, 0));
+  strand([add(add(W, thumb, 8), backside, -9), ...[.3, .55, .8].map((t) => add(mix(W, bone(THUMB + 1), t), backside, -9)), bone(THUMB + 1)], 9, power(5, 1));
+  // The pen.
+  const pen = (t) => mix(tip, tail, t), dark = [.16, .18, .21, 1];
+  tube([[...tip, .35, .35], [...pen(.03), 1, 1]], [.79, .64, .29, 1], [0, 1, 0]);
+  tube([[...pen(.035), 1.6, 1.6], [...pen(.1), 3.4, 3.4], [...pen(.96), 3.8, 3.8]], dark, [0, 1, 0], 18);
+  tube([[...pen(.62), 4.1, 4.1], [...pen(.64), 4.1, 4.1]], [.79, .64, .29, 1], [0, 1, 0], 18);
+  const solid = out.length / 10;
+
+  // Flesh. It is laid into the depth first, so that only its nearest side is seen.
+  const flesh = [...rgb('--flesh'), by('flesh').checked ? .55 : 0], nail = [.93, .8, .74, .8];
+  if (by('flesh').checked) {
+    tube(smooth([[...S, 47, 47], [...along(.3, front, 2), 45, 43], [...along(.7, front, 1), 39, 37], [...E, 36, 35]]), flesh, front, 20);
+    const roll = (t) => unit(mix(out_, turned, t));
+    tube(smooth([[...E, 37, 35], [...limb(.2, 1, 0), 42, 37], [...limb(.45, 1, 0), 37, 32], [...limb(.75, 0, 0), 28, 23], [...W, 27, 18.5], [...add(W, ahead, 18), 30, 17]]), flesh, roll(.6), 20);
+    const mid = (t) => add(mix(W, mix(bone(INDEX), bone(LITTLE), .5), t), backside, -4);
+    tube(smooth([[...mid(.12), 28, 16], [...mid(.45), 34, 16.5], [...mid(.8), 38, 14], [...mid(1.), 35, 10.5]]), flesh, thumb, 20);
+    const wide = [[12.5, 11.5, 10.8, 9], [10.8, 9.6, 8.6, 6.8], [10.8, 9.6, 8.6, 6.8], [10.2, 9.2, 8.2, 6.6], [9.2, 8, 7.2, 6]];
+    fingers.forEach((c, i) => tube(smooth(c.map((p, j) => [...p, wide[i][j], wide[i][j] * .93]), 6), flesh, thumb, 16));
+    tube(smooth([[...add(W, thumb, 10), 14, 13], [...add(mix(W, bone(THUMB + 1), .5), backside, -3), 17, 14], [...bone(THUMB + 1), 12, 11.5]]), flesh, thumb, 16);
+    fingers.slice(0, 3).forEach((c, i) => { const d = unit(sub(c[3], c[2])), up = unit(sub(add(c[1], c[2]).map((v) => v / 2), mix(c[0], c[3], .5))), o = unit(sub(up, d.map((v) => v * dot(up, d))));
+      tube([[...add(mix(c[2], c[3], .72), o, wide[i][3] * .78), 4.6, 1.6], [...add(c[3], o, wide[i][3] * .62), 4.2, 1.4]], nail, cross(d, o), 10); });
   }
-  const ink = css('--ink');
-  for (let i = 1; i <= at; i++) {
-    const [a, b] = [F[i - 1], F[i]];
-    if (b[N] > .06 && a[N] > .06) {
-      c.strokeStyle = ink; c.lineWidth = DATA.width * Math.min(1.5, Math.max(.4, (b[N] / DATA.press) ** .5));
-    } else if (by('air').checked) {
-      c.strokeStyle = '#c2412d66'; c.lineWidth = .8 / k;
-    } else continue;
-    c.beginPath(); c.moveTo(a[X], a[Y]); c.lineTo(b[X], b[Y]); c.stroke();
-  }
-  hand(c, f, k);
-  bars.forEach((pair, i) => pair.forEach((bar, j) => { bar.style.width = `${100 * f[NAMES[i][2 + j]]}%`; }));
+  gl.bindBuffer(gl.ARRAY_BUFFER, moving); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW);
+  gl.depthMask(false); show(moving, 0, lying); gl.depthMask(true);
+  gl.uniform1f(uFlat, 0);
+  show(moving, lying, solid - lying);
+  const count = out.length / 10 - solid;
+  gl.colorMask(false, false, false, false); show(moving, solid, count); gl.colorMask(true, true, true, true);
+  gl.depthFunc(gl.LEQUAL); show(moving, solid, count); gl.depthFunc(gl.LESS);
+
+  bars.forEach((pair, i) => pair.forEach((bar, j) => { bar.style.width = `${100 * power(i, j)}%`; }));
   trace(at);
   const point = (v, n) => v.toFixed(n).replace('.', ',');
-  by('numbers').textContent = f[N] > 0 ? `${point(f[T], 2)} с · тисне ${point(f[N], 2)} Н` : `${point(f[T], 2)} с · у повітрі ${point(f[H], 1)} мм`;
-}
-function hand(c, f, k) {
-  const W = [f[WX], f[WY]], E = [f[EX], f[EY]], tip = [f[X], f[Y]];
-  const d = Math.hypot(tip[0] - W[0], tip[1] - W[1]), u = [(tip[0] - W[0]) / d, (tip[1] - W[1]) / d];
-  const n = [u[1] * side, -u[0] * side];
-  const at = (a, b) => [W[0] + u[0] * a + n[0] * b, W[1] + u[1] * a + n[1] * b];
-  const flesh = css('--flesh'), bone = css('--bone'), pull = css('--pull');
-  const line = (points, width, colour, alpha = 1) => {
-    c.globalAlpha = alpha; c.strokeStyle = colour; c.lineWidth = width; c.beginPath();
-    points.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](p[0], p[1])); c.stroke(); c.globalAlpha = 1;
-  };
-  // The pen leans back between thumb and finger; its lower part is held.
-  const lean = [at(d - 60, 26), at(d - 17, 7)];
-  const grip = lean[1];
-  const parts = [
-    // from, to, lengths of two bones, which way they bend, width
-    [at(46, 0), at(d - 20, 1), 30, 27, -.55 * side, 12],
-    [at(20, 22), at(d - 25, 13), 38, 27, .7 * side, 14],
-    [at(50, 13), grip, 32, 25, .25 * side, 12.5],
-  ];
-  // The shadow is far from the hand when the hand is high.
-  c.save();
-  c.translate(f[H] * .5 + 1, f[H] * .7 + 1); c.globalAlpha = f[UP] ? .07 : .14; c.fillStyle = '#000';
-  c.beginPath(); c.ellipse(...at(30, -6), 32, 21, Math.atan2(u[1], u[0]), 0, 7); c.fill(); c.restore();
-  // Forearm and palm.
-  c.globalAlpha = .5; c.fillStyle = flesh; c.beginPath();
-  const v = [W[0] - E[0], W[1] - E[1]], long = Math.hypot(...v), q = [v[1] / long * side, -v[0] / long * side];
-  const arm = (t, b) => [E[0] + v[0] * t + q[0] * b, E[1] + v[1] * t + q[1] * b];
-  const shape = [arm(0, 40), arm(.45, 38), arm(.95, 25), at(14, 27), at(32, 29), at(52, 21), at(58, 4), at(50, -17), at(28, -24), at(6, -22), arm(.95, -24), arm(.45, -40), arm(0, -42)];
-  shape.forEach((p, i) => { const o = shape[(i + 1) % shape.length], m = [(p[0] + o[0]) / 2, (p[1] + o[1]) / 2]; i ? c.quadraticCurveTo(...p, ...m) : c.moveTo(...m); });
-  c.closePath(); c.fill(); c.globalAlpha = 1;
-  // Muscles of the forearm, redder the harder they pull.
-  const strand = (points, power) => { line(points, 7, pull, .08 + .8 * power); };
-  strand([arm(.3, 24), arm(.7, 15), arm(.97, 9)], f[OUT]);
-  strand([arm(.3, 8), arm(.7, 4), arm(.97, 2)], f[IN]);
-  strand([arm(.3, -9), arm(.7, -6), arm(.97, -5)], side > 0 ? f[R] : f[L]);
-  strand([arm(.3, 34), arm(.65, 23), arm(.96, 17)], side > 0 ? f[L] : f[R]);
-  // Bones.
-  line([E, arm(.97, 0)], 1.6, bone, .55);
-  line([arm(.02, -9), arm(.97, -8)], 1.6, bone, .55);
-  // Two fingers lie curled under the hand.
-  for (const b of [-9, -18]) line([at(42, b), at(56, b + 3)], 12, flesh, .75);
-  // Where the hand rests.
-  if (!f[UP]) { c.globalAlpha = .3; c.fillStyle = css('--zone'); c.beginPath(); c.ellipse(...at(24, -15), 26, 9, Math.atan2(u[1], u[0]), 0, 7); c.fill(); c.globalAlpha = 1; }
-  parts.forEach(([a, b, first, second, bend, width], i) => {
-    if (i === 2) {
-      line([tip, lean[1]], 2.2, '#2b2f36'); line([lean[1], lean[0]], 6.5, '#2b2f36', .92);
-      c.fillStyle = '#c9a24a'; c.beginPath(); c.arc(...tip, .5, 0, 7); c.fill();
-    }
-    const m = joint(a, b, first, second, bend);
-    line([a, m, b], width, flesh, .9);
-    line([a, m, b], 1.4, bone, .6);
-    line([a, m], 3, pull, .7 * (i === 1 ? f[DOWN] : Math.max(f[OUT], f[IN])) ** 1.2);
-    for (const p of [a, m]) { c.globalAlpha = .7; c.fillStyle = bone; c.beginPath(); c.arc(...p, 1.9, 0, 7); c.fill(); c.globalAlpha = 1; }
-  });
-  c.fillStyle = bone; c.beginPath(); c.arc(...W, 3, 0, 7); c.fill();
+  by('numbers').textContent = `${point(f[T], 2)} с · ${f[N] > 0 ? `тисне ${point(f[N], 2)} Н` : `у повітрі ${point(f[H], 1)} мм`} · нахил ${Math.round(f[STEEP])}°`;
 }
 function trace(at) {
-  const [c, w, h] = fit(by('trace')), span = Math.round(1.6 / DATA.step), zero = h * .55;
+  const [k, w, h] = size(by('trace')), c = by('trace').getContext('2d'), span = Math.round(1.6 / DATA.step), zero = h * .55;
+  c.setTransform(k, 0, 0, k, 0, 0); c.clearRect(0, 0, w, h);
   c.strokeStyle = css('--line'); c.beginPath(); c.moveTo(0, zero); c.lineTo(w, zero); c.stroke();
-  const from = Math.max(0, at - span);
   for (const [n, colour, high] of [[H, '--zone', -h * .5 / 7], [N, '--pull', h * .42 / Math.max(2, 2 * DATA.press)]]) {
     c.beginPath(); c.moveTo(0, zero);
-    for (let i = from; i <= at; i++) c.lineTo((i - at + span) / span * w, zero + F[i][n] * high);
+    for (let i = Math.max(0, at - span); i <= at; i++) c.lineTo((i - at + span) / span * w, zero + F[i][n] * high);
     c.lineTo(w, zero); c.fillStyle = css(colour); c.globalAlpha = .75; c.fill(); c.globalAlpha = 1;
   }
 }
-const end = F.length ? F.at(-1)[T] : 0, asked = /t=([\d.]+)/.exec(location.hash);
+const end = F.length ? F.at(-1)[T] : 0;
 let now = asked ? +asked[1] : 0, running = !asked && !matchMedia('(prefers-reduced-motion: reduce)').matches, last = 0;
-if (/close/.test(location.hash)) by('close').checked = true;
 by('time').value = end ? 1000 * now / end : 0;
 const label = () => { by('play').textContent = running ? 'Пауза' : 'Писати'; };
 by('play').onclick = () => { running = !running; if (running && now >= end) now = 0; label(); };
