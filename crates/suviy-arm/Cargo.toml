@@ -1,0 +1,8 @@
+[package]
+name = "suviy-arm"
+description = "An arm that writes: bones, joints and pairs of muscles that carry a pen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -26,9 +26,8 @@ pub fn take(said: &mut Said) -> Result<Real, String> {
     }
     serde_json::from_value(own.into()).map_err(|e| e.to_string())
 }
-/// The file. Lengths are in millimetres; unless the letters are `sized`, they are as high as
-/// people write them.
-pub fn draw(real: &Real, live: &mut Live, sized: bool, file: File) -> Result<Vec<u8>, String> {
+/// Makes letters as high as people write them, in millimetres, unless they are `sized`.
+pub fn natural(live: &mut Live, sized: bool) -> Result<(), String> {
     if !sized {
         let mut options: Options = live.options().clone();
         // Notebooks have squares of 5 mm, and a letter fills one.
@@ -40,6 +39,11 @@ pub fn draw(real: &Real, live: &mut Live, sized: bool, file: File) -> Result<Vec
         options.size = small / live.x_height();
         live.set(options)?;
     }
+    Ok(())
+}
+/// The file. Lengths are in millimetres.
+pub fn draw(real: &Real, live: &mut Live, sized: bool, file: File) -> Result<Vec<u8>, String> {
+    natural(live, sized)?;
     let sheet = live.on_paper(real)?.sheet;
     // Either prints in its true size.
     match file {

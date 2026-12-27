@@ -184,3 +184,23 @@ fn a_text_becomes_a_picture_of_real_paper() {
     let head = file.windows(5).position(|w| w == b"JFIF\0").unwrap() + 7;
     assert_eq!(file[head..head + 5], [1, 1, 44, 1, 44]);
 }
+#[test]
+fn an_arm_writes_on_a_page() {
+    let out = std::env::temp_dir().join(format!("suviy-arm-{}.html", std::process::id()));
+    let write = |more: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_hand"))
+            .args(["write", "cursive", "Мамо"])
+            .arg(&out)
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    assert!(write(&["--side", "left_hook", "--pace", "1.5"])
+        .status
+        .success());
+    let page = std::fs::read_to_string(&out).unwrap();
+    assert!(page.contains("\"hook\":true") && !page.contains("/*DATA*/"));
+    std::fs::remove_file(&out).unwrap();
+    assert!(!write(&["--side", "third"]).status.success());
+    assert!(!write(&["--pace", "quick"]).status.success());
+}

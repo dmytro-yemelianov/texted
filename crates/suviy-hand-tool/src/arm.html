@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Рука, що пише</title>
+<style>
+  :root { color-scheme: light dark; --back: #e9ecea; --paper: #fdfcf7; --text: #20302c; --dim: #62716c; --line: #c3ccc8; --flesh: #b98c74; --bone: #54463f; --pull: #c2412d; --ink: #22367f; --zone: #2c8a70; }
+  @media (prefers-color-scheme: dark) { :root { --back: #18201e; --paper: #f3f1e8; --text: #e3eae7; --dim: #93a39d; --line: #38443f; --zone: #1f7a61; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--back); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 20px; max-width: 1500px; margin: auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  p { margin: 0; color: var(--dim); }
+  canvas { display: block; width: 100%; }
+  #scene { height: min(74vh, 820px); }
+  .play { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+  .play input[type=range] { flex: 1; min-width: 0; accent-color: var(--zone); }
+  button, select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
+  button { min-width: 84px; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--zone); outline-offset: 2px; }
+  aside { display: grid; gap: 18px; align-content: start; }
+  h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-bottom: 10px; }
+  .pair span { font-size: 13px; color: var(--dim); }
+  .pair span:nth-child(2) { text-align: right; }
+  .bar { height: 7px; background: var(--line); border-radius: 4px; overflow: hidden; display: flex; }
+  .bar i { display: block; background: var(--pull); height: 100%; }
+  .bar.left { justify-content: flex-end; }
+  output { font-variant-numeric: tabular-nums; }
+  #trace { height: 130px; }
+  label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); padding: 14px; } #scene { height: 58vh; } }
+</style>
+<main>
+  <section>
+    <h1>Рука, що пише</h1>
+    <p>Кожен суглоб тягнуть два м’язи. Перо йде туди, куди вони встигають.</p>
+    <canvas id="scene" role="img" aria-label="Рука згори: передпліччя, кисть, три пальці й перо над аркушем"></canvas>
+    <div class="play">
+      <button id="play" type="button">Пауза</button>
+      <input id="time" type="range" min="0" max="1000" value="0" aria-label="Мить письма">
+      <select id="rate" aria-label="Швидкість показу"><option value="0.1">0,1×</option><option value="0.3">0,3×</option><option value="1" selected>1×</option></select>
+    </div>
+  </section>
+  <aside>
+    <div>
+      <h2>М’язи</h2>
+      <div id="muscles"></div>
+    </div>
+    <div>
+      <h2>Сила і висота пера</h2>
+      <canvas id="trace" role="img" aria-label="Сила натиску вниз від лінії паперу, висота пера вгору"></canvas>
+      <p><output id="numbers"></output></p>
+    </div>
+    <div>
+      <label class="check"><input type="checkbox" id="zone" checked> Зона письма, поки кисть лежить</label>
+      <label class="check"><input type="checkbox" id="air"> Шлях пера в повітрі</label>
+      <label class="check"><input type="checkbox" id="close"> Зблизька</label>
+    </div>
+  </aside>
+</main>
+<script>
+const DATA = /*DATA*/null;
+const by = (id) => document.getElementById(id);
+const F = DATA.frames, side = DATA.left ? -1 : 1;
+const [T, X, Y, H, N, WX, WY, EX, EY, TURN, REACH, UP, OUT, IN, R, L, DOWN, LIFT, ON, BACK] = Array(20).keys();
+const NAMES = [
+  ['Розгиначі пальців', 'Згиначі пальців', OUT, IN],
+  ['Зап’ясток ліворуч', 'Зап’ясток праворуч', L, R],
+  ['Притискає перо', 'Піднімає перо', DOWN, LIFT],
+  ['Плече й лікоть: далі', 'Плече й лікоть: назад', ON, BACK],
+];
+const bars = NAMES.map(([a, b]) => {
+  const box = document.createElement('div');
+  box.className = 'pair';
+  box.innerHTML = `<span>${a}</span><span>${b}</span><div class="bar left"><i></i></div><div class="bar"><i></i></div>`;
+  by('muscles').append(box);
+  return box.querySelectorAll('i');
+});
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+function fit(canvas) {
+  const k = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) { canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); }
+  const c = canvas.getContext('2d');
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.clearRect(0, 0, w, h);
+  return [c, w, h];
+}
+/** The joint between two bones that begin at `a` and end at `b`, bent to `bend`. */
+function joint(a, b, first, second, bend) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const far = Math.max(Math.abs(first - second) + .1, Math.min(first + second - .1, Math.hypot(dx, dy)));
+  const along = (first * first - second * second + far * far) / (2 * far), off = Math.sqrt(Math.max(0, first * first - along * along));
+  const d = Math.hypot(dx, dy) || 1, u = [dx / d, dy / d];
+  return [a[0] + u[0] * along - u[1] * off * bend, a[1] + u[1] * along + u[0] * off * bend];
+}
+function draw(now) {
+  const at = Math.min(F.length - 1, Math.max(0, Math.round(now / DATA.step)));
+  const f = F[at];
+  const [c, w, h] = fit(by('scene'));
+  const near = by('close').checked, [pw, ph] = DATA.page;
+  // The page and the hand below it, or only the pen.
+  const box = near ? [f[X] - 34, f[Y] - 26, f[X] + 66, f[Y] + 62] : [-12, -12, pw + 70, ph + 105];
+  if (!near && side < 0) { box[0] = -80; box[2] = pw + 14; }
+  if (!near && DATA.hook) { box[1] = -110; box[3] = ph + 12; }
+  const k = Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]));
+  c.translate(w / 2 - k * (box[0] + box[2]) / 2, h / 2 - k * (box[1] + box[3]) / 2);
+  c.scale(k, k);
+  c.lineCap = c.lineJoin = 'round';
+  c.fillStyle = css('--paper');
+  c.shadowColor = '#0003'; c.shadowBlur = 8 * k / 4;
+  c.fillRect(0, 0, pw, ph);
+  c.shadowColor = 'transparent';
+  if (by('zone').checked) {
+    const [sin, cos] = [Math.sin(f[TURN] * 0), 1];
+    c.beginPath();
+    DATA.zone.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](f[WX] + x * cos - y * sin, f[WY] + x * sin + y * cos));
+    c.closePath();
+    c.globalAlpha = f[UP] ? .06 : .16; c.fillStyle = css('--zone'); c.fill();
+    c.globalAlpha = f[UP] ? .25 : .8; c.strokeStyle = css('--zone'); c.lineWidth = 1.2 / k; c.stroke();
+    c.globalAlpha = 1;
+  }
+  const ink = css('--ink');
+  for (let i = 1; i <= at; i++) {
+    const [a, b] = [F[i - 1], F[i]];
+    if (b[N] > .06 && a[N] > .06) {
+      c.strokeStyle = ink; c.lineWidth = DATA.width * Math.min(1.5, Math.max(.4, (b[N] / DATA.press) ** .5));
+    } else if (by('air').checked) {
+      c.strokeStyle = '#c2412d66'; c.lineWidth = .8 / k;
+    } else continue;
+    c.beginPath(); c.moveTo(a[X], a[Y]); c.lineTo(b[X], b[Y]); c.stroke();
+  }
+  hand(c, f, k);
+  bars.forEach((pair, i) => pair.forEach((bar, j) => { bar.style.width = `${100 * f[NAMES[i][2 + j]]}%`; }));
+  trace(at);
+  const point = (v, n) => v.toFixed(n).replace('.', ',');
+  by('numbers').textContent = f[N] > 0 ? `${point(f[T], 2)} с · тисне ${point(f[N], 2)} Н` : `${point(f[T], 2)} с · у повітрі ${point(f[H], 1)} мм`;
+}
+function hand(c, f, k) {
+  const W = [f[WX], f[WY]], E = [f[EX], f[EY]], tip = [f[X], f[Y]];
+  const d = Math.hypot(tip[0] - W[0], tip[1] - W[1]), u = [(tip[0] - W[0]) / d, (tip[1] - W[1]) / d];
+  const n = [u[1] * side, -u[0] * side];
+  const at = (a, b) => [W[0] + u[0] * a + n[0] * b, W[1] + u[1] * a + n[1] * b];
+  const flesh = css('--flesh'), bone = css('--bone'), pull = css('--pull');
+  const line = (points, width, colour, alpha = 1) => {
+    c.globalAlpha = alpha; c.strokeStyle = colour; c.lineWidth = width; c.beginPath();
+    points.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](p[0], p[1])); c.stroke(); c.globalAlpha = 1;
+  };
+  // The pen leans back between thumb and finger; its lower part is held.
+  const lean = [at(d - 60, 26), at(d - 17, 7)];
+  const grip = lean[1];
+  const parts = [
+    // from, to, lengths of two bones, which way they bend, width
+    [at(46, 0), at(d - 20, 1), 30, 27, -.55 * side, 12],
+    [at(20, 22), at(d - 25, 13), 38, 27, .7 * side, 14],
+    [at(50, 13), grip, 32, 25, .25 * side, 12.5],
+  ];
+  // The shadow is far from the hand when the hand is high.
+  c.save();
+  c.translate(f[H] * .5 + 1, f[H] * .7 + 1); c.globalAlpha = f[UP] ? .07 : .14; c.fillStyle = '#000';
+  c.beginPath(); c.ellipse(...at(30, -6), 32, 21, Math.atan2(u[1], u[0]), 0, 7); c.fill(); c.restore();
+  // Forearm and palm.
+  c.globalAlpha = .5; c.fillStyle = flesh; c.beginPath();
+  const v = [W[0] - E[0], W[1] - E[1]], long = Math.hypot(...v), q = [v[1] / long * side, -v[0] / long * side];
+  const arm = (t, b) => [E[0] + v[0] * t + q[0] * b, E[1] + v[1] * t + q[1] * b];
+  const shape = [arm(0, 40), arm(.45, 38), arm(.95, 25), at(14, 27), at(32, 29), at(52, 21), at(58, 4), at(50, -17), at(28, -24), at(6, -22), arm(.95, -24), arm(.45, -40), arm(0, -42)];
+  shape.forEach((p, i) => { const o = shape[(i + 1) % shape.length], m = [(p[0] + o[0]) / 2, (p[1] + o[1]) / 2]; i ? c.quadraticCurveTo(...p, ...m) : c.moveTo(...m); });
+  c.closePath(); c.fill(); c.globalAlpha = 1;
+  // Muscles of the forearm, redder the harder they pull.
+  const strand = (points, power) => { line(points, 7, pull, .08 + .8 * power); };
+  strand([arm(.3, 24), arm(.7, 15), arm(.97, 9)], f[OUT]);
+  strand([arm(.3, 8), arm(.7, 4), arm(.97, 2)], f[IN]);
+  strand([arm(.3, -9), arm(.7, -6), arm(.97, -5)], side > 0 ? f[R] : f[L]);
+  strand([arm(.3, 34), arm(.65, 23), arm(.96, 17)], side > 0 ? f[L] : f[R]);
+  // Bones.
+  line([E, arm(.97, 0)], 1.6, bone, .55);
+  line([arm(.02, -9), arm(.97, -8)], 1.6, bone, .55);
+  // Two fingers lie curled under the hand.
+  for (const b of [-9, -18]) line([at(42, b), at(56, b + 3)], 12, flesh, .75);
+  // Where the hand rests.
+  if (!f[UP]) { c.globalAlpha = .3; c.fillStyle = css('--zone'); c.beginPath(); c.ellipse(...at(24, -15), 26, 9, Math.atan2(u[1], u[0]), 0, 7); c.fill(); c.globalAlpha = 1; }
+  parts.forEach(([a, b, first, second, bend, width], i) => {
+    if (i === 2) {
+      line([tip, lean[1]], 2.2, '#2b2f36'); line([lean[1], lean[0]], 6.5, '#2b2f36', .92);
+      c.fillStyle = '#c9a24a'; c.beginPath(); c.arc(...tip, .5, 0, 7); c.fill();
+    }
+    const m = joint(a, b, first, second, bend);
+    line([a, m, b], width, flesh, .9);
+    line([a, m, b], 1.4, bone, .6);
+    line([a, m], 3, pull, .7 * (i === 1 ? f[DOWN] : Math.max(f[OUT], f[IN])) ** 1.2);
+    for (const p of [a, m]) { c.globalAlpha = .7; c.fillStyle = bone; c.beginPath(); c.arc(...p, 1.9, 0, 7); c.fill(); c.globalAlpha = 1; }
+  });
+  c.fillStyle = bone; c.beginPath(); c.arc(...W, 3, 0, 7); c.fill();
+}
+function trace(at) {
+  const [c, w, h] = fit(by('trace')), span = Math.round(1.6 / DATA.step), zero = h * .55;
+  c.strokeStyle = css('--line'); c.beginPath(); c.moveTo(0, zero); c.lineTo(w, zero); c.stroke();
+  const from = Math.max(0, at - span);
+  for (const [n, colour, high] of [[H, '--zone', -h * .5 / 7], [N, '--pull', h * .42 / Math.max(2, 2 * DATA.press)]]) {
+    c.beginPath(); c.moveTo(0, zero);
+    for (let i = from; i <= at; i++) c.lineTo((i - at + span) / span * w, zero + F[i][n] * high);
+    c.lineTo(w, zero); c.fillStyle = css(colour); c.globalAlpha = .75; c.fill(); c.globalAlpha = 1;
+  }
+}
+const end = F.length ? F.at(-1)[T] : 0, asked = /t=([\d.]+)/.exec(location.hash);
+let now = asked ? +asked[1] : 0, running = !asked && !matchMedia('(prefers-reduced-motion: reduce)').matches, last = 0;
+if (/close/.test(location.hash)) by('close').checked = true;
+by('time').value = end ? 1000 * now / end : 0;
+const label = () => { by('play').textContent = running ? 'Пауза' : 'Писати'; };
+by('play').onclick = () => { running = !running; if (running && now >= end) now = 0; label(); };
+by('time').oninput = (e) => { now = end * e.target.value / 1000; running = false; label(); };
+label();
+requestAnimationFrame(function tick(ms) {
+  if (running) { now += Math.min(.1, (ms - last) / 1000) * by('rate').value; if (now >= end) { now = end; running = false; label(); } by('time').value = 1000 * now / end; }
+  last = ms; if (F.length) draw(now);
+  requestAnimationFrame(tick);
+});
+</script>
+</html>

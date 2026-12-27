@@ -1,4 +1,5 @@
 //! What the author of a face needs besides a text editor, and `hand write` for everybody else.
+mod arm;
 mod letter;
 mod sheet;
 mod trace;
@@ -16,6 +17,8 @@ hand sheet FOLDER [OUT.png]  draw its letters, joins and words
 hand trace INDEX [OUT.txt]    read letters off scanned pages
 hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda
     --tool pencil_2b --paper grid --size 24 …   the options in crates/suviy-live/README.md
+hand write HAND TEXT OUT.html  a page where an arm writes it
+    --pace 1 --press 1.2 --skill 0.8 --tremor 0.1 --tone 0.2 --side right
 hand write HAND TEXT OUT.jpg  the same as a picture of real paper, in millimetres; or .png
     --stock notebook | office | glossy | drawing | newsprint | kraft
     --under sheets | pad | table | glass | cloth  what the sheet lies on
@@ -73,13 +76,15 @@ fn options(words: &[&str]) -> Result<Said, String> {
     Ok(all)
 }
 fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Result<bool, String> {
-    let real = match out.extension().and_then(|e| e.to_str()) {
-        Some("svg") => None,
-        Some("png") => Some((letter::take(&mut said)?, letter::File::Png)),
-        Some("jpg" | "jpeg") => Some((letter::take(&mut said)?, letter::File::Jpeg)),
+    let (mut real, mut arm) = (None, None);
+    match out.extension().and_then(|e| e.to_str()) {
+        Some("svg") => {}
+        Some("html") => arm = Some(arm::take(&mut said)?),
+        Some("png") => real = Some((letter::take(&mut said)?, letter::File::Png)),
+        Some("jpg" | "jpeg") => real = Some((letter::take(&mut said)?, letter::File::Jpeg)),
         _ => {
             return Err(format!(
-                "{}: a writing is a .svg, a .jpg or a .png",
+                "{}: a writing is a .svg, a .html, a .jpg or a .png",
                 out.display()
             ))
         }
@@ -98,9 +103,13 @@ fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Resu
         None => live.set_face(Face::open(Path::new(hand)).map_err(|e| e.to_string())?),
     }
     live.set_marked(text);
-    let made = match real {
-        None => live.svg().into_bytes(),
-        Some((real, file)) => letter::draw(&real, &mut live, sized, file)?,
+    let made = match (real, arm) {
+        (Some((real, file)), _) => letter::draw(&real, &mut live, sized, file)?,
+        (None, Some(writer)) => {
+            letter::natural(&mut live, sized)?;
+            arm::show(&writer, &mut live)?
+        }
+        (None, None) => live.svg().into_bytes(),
     };
     let missing = &live.page().missing;
     if !missing.is_empty() {
