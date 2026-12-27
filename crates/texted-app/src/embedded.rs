@@ -102,7 +102,17 @@ pub fn tool_sample(index: usize, size: f32) -> Option<(u32, u32, Vec<u8>)> {
     let tool = *Tool::ALL.get(index)?;
     let (face, style) = (suviy_hand::hands::cursive(), Default::default());
     let look = Default::default();
-    let ink = crate::hands::render(face, 'в', Default::default(), 3, size, style, look, tool);
+    let ink = crate::hands::render(
+        face,
+        'в',
+        Default::default(),
+        3,
+        size,
+        style,
+        look,
+        tool,
+        1.,
+    );
     let ink = ink.first()?;
     Some((ink.width, ink.height, ink.coverage.clone()))
 }

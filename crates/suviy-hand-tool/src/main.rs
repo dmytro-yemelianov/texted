@@ -16,7 +16,7 @@ hand sheet FOLDER [OUT.png]  draw its letters, joins and words
 hand trace INDEX [OUT.txt]    read letters off scanned pages
 hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda
     --tool pencil_2b --paper grid --size 24 …   the options in crates/suviy-live/README.md
-hand write HAND TEXT OUT.png  the same as a picture of real paper, in millimetres
+hand write HAND TEXT OUT.jpg  the same as a picture of real paper, in millimetres; or .png
     --stock notebook | office | glossy | drawing | newsprint | kraft
     --quality good | plain | cheap | dying      of the pen or the pencil
     --ink school | india | gall | watery        for --tool pen
@@ -72,8 +72,14 @@ fn options(words: &[&str]) -> Result<Said, String> {
 fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Result<bool, String> {
     let real = match out.extension().and_then(|e| e.to_str()) {
         Some("svg") => None,
-        Some("png") => Some(letter::Real::take(&mut said)?),
-        _ => return Err(format!("{}: a writing is a .svg or a .png", out.display())),
+        Some("png") => Some((letter::take(&mut said)?, letter::File::Png)),
+        Some("jpg" | "jpeg") => Some((letter::take(&mut said)?, letter::File::Jpeg)),
+        _ => {
+            return Err(format!(
+                "{}: a writing is a .svg, a .jpg or a .png",
+                out.display()
+            ))
+        }
     };
     let sized = said.contains_key("size");
     let options: Options = serde_json::from_value(said.into()).map_err(|e| e.to_string())?;
@@ -91,7 +97,7 @@ fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Resu
     live.set_marked(text);
     let made = match real {
         None => live.svg().into_bytes(),
-        Some(real) => real.draw(&mut live, sized)?,
+        Some((real, file)) => letter::draw(&real, &mut live, sized, file)?,
     };
     let missing = &live.page().missing;
     if !missing.is_empty() {

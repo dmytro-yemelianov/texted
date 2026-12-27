@@ -129,6 +129,7 @@ pub(crate) mod tests {
             style,
             Default::default(),
             Default::default(),
+            1.,
         )
     }
 
@@ -271,6 +272,7 @@ pub(crate) mod tests {
                 96.,
                 Default::default(),
                 Default::default(),
+                1.,
             )
             .unwrap();
             (amount(&render('/', 3, 96., style)[0]), amount(&join))

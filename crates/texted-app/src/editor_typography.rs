@@ -10,7 +10,7 @@ use crate::{
 use std::{cell::RefCell, sync::Arc};
 use suviy_hand::{
     signs::{self, Marked, Style},
-    Over,
+    small, Over,
 };
 use texted_layout::{
     measured::{Measurement, TextMeasurer},
@@ -58,8 +58,11 @@ pub(crate) struct VectorFont {
     crosses: BoundedCache<CrossKey, Option<Arc<CachedGlyph>>>,
     /// The same hand for words above the line, by its zoom.
     small: Vec<VectorFont>,
-    /// This one writes such words, so they are its line.
-    above: bool,
+    /// The size of its letters against those of the line. Under 1 it writes such words, so
+    /// they are its line.
+    share: f32,
+    /// How far apart the rows are, in pixels.
+    rows: Option<f32>,
     /// Where those words were drawn since the document was bound, and where their end is in it.
     pub(crate) lifted: Vec<([f32; 4], (usize, usize))>,
 }
@@ -97,7 +100,8 @@ impl VectorFont {
             settings,
             face: hands::face(settings.family),
             small: Vec::new(),
-            above: false,
+            share: 1.,
+            rows: None,
             lifted: Vec::new(),
             source: None,
             editing: true,
@@ -109,10 +113,25 @@ impl VectorFont {
             crosses: BoundedCache::new(256, 16 * 1024 * 1024),
         }
     }
+    /// Tells how far apart its rows are, in pixels.
+    pub(crate) fn with_rows(mut self, rows: f32) -> Self {
+        self.rows = Some(rows);
+        self
+    }
+    fn above(&self) -> bool {
+        self.share < 1.
+    }
     /// The width in ems of a letter the pen writes, or `None` for one set from the font.
     fn written_advance(&self, chars: &[char], at: usize) -> Option<f32> {
         match writer(&self.face, &self.settings, chars, at) {
-            Some(w) => Some(w.face.advance(chars[at], w.context)? * w.size),
+            Some(w) => {
+                let wide = if self.above() {
+                    suviy_hand::small::WIDE
+                } else {
+                    1.
+                };
+                Some(w.face.advance(chars[at], w.context)? * w.size * wide)
+            }
             // A face may set its own space.
             None => self.face.as_ref()?.advance(chars[at], Default::default()),
         }
@@ -290,7 +309,7 @@ impl VectorFont {
         let caret = snap.offset_to_line_col(snap.cursor_offset);
         let edited = |range: &std::ops::Range<usize>| {
             self.editing
-                && !self.above
+                && !self.above()
                 && caret.0 == place.0
                 && (range.start..=range.end).contains(&caret.1)
         };
@@ -309,7 +328,7 @@ impl VectorFont {
         };
         for (style, range) in &signs.1 {
             let above = *style == Style::Insert;
-            if edited(range) || above && (self.above || range.len() - 4 > ABOVE) {
+            if edited(range) || above && (self.above() || range.len() - 4 > ABOVE) {
                 continue;
             }
             if !above {
@@ -394,6 +413,7 @@ impl VectorFont {
                         em,
                         owner,
                         self.settings.tool,
+                        self.share,
                     );
                     let cost = mask.as_ref().map_or(0, |mask| {
                         mask.coverage.capacity() + mask.pen.as_ref().map_or(0, |p| p.plan.bytes())
@@ -497,6 +517,7 @@ impl VectorFont {
                         style(pace),
                         look(at),
                         tool,
+                        self.share,
                     );
                     let cost = layers
                         .iter()
@@ -530,7 +551,7 @@ impl VectorFont {
                         let this = (seed, style(pace));
                         let next = (other.0, style(other.1));
                         if let Some(mask) =
-                            hands::connection(&writer, this, next, size, look(at), tool)
+                            hands::connection(&writer, this, next, size, look(at), tool, self.share)
                         {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
@@ -646,7 +667,7 @@ impl VectorFont {
         color: u32,
         place: (usize, usize),
     ) {
-        if self.above || hidden.is_empty() {
+        if self.above() || hidden.is_empty() {
             return;
         }
         let (signs, Some(col)) = self.signs(text, place) else {
@@ -655,7 +676,7 @@ impl VectorFont {
         let (Some(snap), Some(face)) = (self.source.clone(), &self.face) else {
             return;
         };
-        let (em, own) = (self.settings.pixels(), face.baseline());
+        let (em, own, x_height) = (self.settings.pixels(), face.baseline(), face.x_height());
         let line: Vec<char> = snap.content.line(place.0).chars().collect();
         let mut free = f32::MIN;
         for (_, range) in signs.1.iter().filter(|p| p.0 == Style::Insert) {
@@ -694,8 +715,26 @@ impl VectorFont {
             let written: String = line[words.clone()].iter().collect();
             let there = (place.0, words.start);
             let room = area[2] - area[0];
+            let first = place.0 == 0 && col == 0;
+            let rows = self.rows.filter(|_| !first).map(|rows| rows / em);
+            let ragged = old
+                .as_ref()
+                .is_some_and(|o| o.0 != Style::Over(Over::Strike));
+            let [clear, most] = if ragged { [0.34, 0.92] } else { [0.05, 0.8] };
+            // Tall letters under it, or all it stands over, once its place is known.
+            let tallest = |from: f32, to: f32| {
+                let under = |at: &usize| carets[*at] < to && carets[*at + 1] > from;
+                let tall = (0..tops.len()).filter(under).map(|at| tops[at]);
+                (tall.fold(0., f32::max) / em + clear).min(most)
+            };
+            let set = |cover: f32| {
+                // Between close rows words may touch tall letters, but not what covers them.
+                let close = rows.is_some_and(|rows| rows < 2.4 * x_height);
+                let cover = if close && !ragged { 0. } else { cover };
+                small::above(x_height, rows, cover)
+            };
             // Never wider than the page.
-            let mut share = signs::SMALL;
+            let (_, mut share) = set(0.);
             let mut small = self.small(share);
             let width = |small: &Self| {
                 let shaped = small.shape_at(&written, there);
@@ -712,17 +751,8 @@ impl VectorFont {
                 .min(area[2] - wide)
                 .max(area[0])
                 .max(free);
-            // Clear of tall letters under them and of what covers the old words, but still in
-            // this row.
-            let under = |at: &usize| {
-                carets[*at] < left - origin[0] + wide && carets[*at + 1] > left - origin[0]
-            };
-            let tall = (0..tops.len()).filter(under).map(|at| tops[at]);
-            let ragged = old
-                .as_ref()
-                .is_some_and(|o| o.0 != Style::Over(Over::Strike));
-            let [clear, most] = if ragged { [0.34, 0.92] } else { [0.05, 0.8] };
-            let high = (tall.fold(0., f32::max) + clear * em).clamp(signs::RAISED * em, most * em);
+            let from = left - origin[0];
+            let high = set(tallest(from, from + wide)).0 * em;
             let size = small.settings.pixels();
             free = left + wide + 0.25 * em;
             let mut y = origin[1] + own * em - high - own * size;
@@ -738,7 +768,7 @@ impl VectorFont {
                 .push(([left, y, wide, size], (place.0, range.end - 2)));
             if old.is_none() {
                 let (seed, _) = self.writing(place.0, range.start, 0, '{');
-                let top = (signs::RAISED - 0.07) * em;
+                let top = high - 0.07 * em;
                 let key = (Over::Caret, [0, (top * 10.) as i32, 0], seed);
                 if self.crosses.get(&key).is_none() {
                     let Some(face) = &self.face else { return };
@@ -750,6 +780,7 @@ impl VectorFont {
                         em,
                         0.,
                         self.settings.tool,
+                        1.,
                     );
                     let cost = mask.as_ref().map_or(0, |mask| {
                         mask.coverage.capacity() + mask.pen.as_ref().map_or(0, |p| p.plan.bytes())
@@ -766,7 +797,8 @@ impl VectorFont {
     }
     /// The same hand at a share of its size, taken out of `self` while it writes.
     fn small(&mut self, share: f32) -> Self {
-        let zoom = (f32::from(self.settings.zoom_percent) * share).round() as u16;
+        // Rounded up, words that must fit the page might not.
+        let zoom = (f32::from(self.settings.zoom_percent) * share + 0.01) as u16;
         let settings = VectorTypography {
             zoom_percent: zoom.max(10),
             ..self.settings
@@ -777,7 +809,7 @@ impl VectorFont {
         // Words too long for the page are rare, so few sizes are kept.
         self.small.truncate(2);
         Self {
-            above: true,
+            share: share.min(0.99),
             ..Self::new(settings)
         }
     }

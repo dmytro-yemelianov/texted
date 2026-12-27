@@ -46,6 +46,18 @@ for (const hand of engine.hands) {
   assert.throws(() => live.set({ tool: 'crayon' }), /crayon/);
   live.free();
 }
+// A real pen.
+{
+  const live = engine.begin({ size: 8, width: 60 }, 'Мамо');
+  const { image, place } = live.picture({ dpi: 300, ink: 'gall', quality: 'good' });
+  assert.equal(image.data.length, image.width * image.height * 4);
+  assert.ok(Math.abs(place[2] / 25.4 * 300 - image.width) <= 1);
+  assert.equal(image.data[3], 0);
+  assert.ok(image.data.some((v, i) => i % 4 === 3 && v > 150));
+  assert.equal(live.picture({ dpi: 200, sheet: true }).image.data[3], 255);
+  assert.throws(() => live.picture({ stock: 'silk' }), /silk/);
+  live.free();
+}
 // Memory given back is used again.
 const live = engine.begin({}, 'Мамо');
 live.svg;

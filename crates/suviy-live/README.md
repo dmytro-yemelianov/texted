@@ -60,7 +60,7 @@ A pen marks words that are already written, each time a little differently. The 
 | `ring` | `((text))` | a ring around them |
 | `frame` | `[[text]]` | four lines around them |
 | `press` | `**text**` | the letters themselves, with a heavy hand |
-| `insert` | `{{text}}` | small words above the line: over the words struck out before them, or over a tick |
+| `insert` | `{{text}}` | small words above the line: over the words struck out before them, or over a tick. The pen is the same, so their line is as wide; the letters are wider and have shorter tails |
 
 ```js
 live.marked = 'Чекай ~~у четвер~~ {{у п’ятницю}}';  // a text with signs
@@ -81,7 +81,19 @@ live.play(path);
 live.page.ruling;                                   // the printed lines, if you draw them yourself
 ```
 
-In C, `live_grain` gives the `<pattern>`. From a terminal: `hand write cursive "Люба Маріє!" letter.svg --tool pencil_2b --paper grid --width 300`. Forms with lines of their own leave `paper` out and set `line`. A name that ends in `.png` gives a picture of [real paper](../suviy-ink/README.md) instead.
+In C, `live_grain` gives the `<pattern>`. From a terminal: `hand write cursive "Люба Маріє!" letter.svg --tool pencil_2b --paper grid --width 300`. Forms with lines of their own leave `paper` out and set `line`. A name that ends in `.jpg` or `.png` gives a picture of [real paper](../suviy-ink/README.md) instead.
+
+## A real pen
+
+`picture` computes what the pen does to the paper: ink soaks in, creeps along the fibres and dries, a nib catches and drops blots, a ballpoint skips. It gives points, not vectors, and takes about a second for a field, so use it for print and PDF, not while someone types.
+
+```js
+const { image, place } = live.picture({ dpi: 600, ink: 'gall', quality: 'cheap' });
+context.putImageData(image, 0, 0);  // only the ink, to lay over a form at `place`
+live.picture({ stock: 'newsprint', sheet: true });  // the paper as well
+```
+
+`unit` tells how many millimetres your unit is. Papers and qualities are listed in [suviy-ink](../suviy-ink/README.md). In Rust it is `Live::on_paper`, in C `live_picture`.
 
 ## Options
 

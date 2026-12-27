@@ -34,9 +34,11 @@ A stroke is a list of `x`, `y` and the width of the line there. Strokes come in 
 From a terminal, with `hand` of `suviy-hand-tool`:
 
 ```sh
-hand write cursive "Люба Маріє!" letter.png --tool ballpoint --paper grid --stock notebook --quality cheap
-hand write bastarda "Люба Маріє!" letter.png --ink gall --width 120
+hand write cursive "Люба Маріє!" letter.jpg --tool ballpoint --paper grid --stock notebook --quality cheap
+hand write bastarda "Люба Маріє!" letter.jpg --ink gall --width 120
 ```
+
+A `.jpg` is about a tenth of a `.png` and sooner done; a `.png` loses nothing.
 
 A letter there is as high as people write: 3 mm, or 5 mm on ruled paper; `--size` changes it.
 

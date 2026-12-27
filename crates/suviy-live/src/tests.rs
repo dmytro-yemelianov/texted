@@ -261,6 +261,25 @@ fn a_program_in_c_can_write() {
             c("{\"face\": \"\", \"letters\": []}").as_ptr()
         ))
         .is_some());
+        let mut picture = std::mem::MaybeUninit::<LivePicture>::uninit();
+        let real = c("{\"dpi\": 200, \"unit\": 0.5}");
+        let out = picture.as_mut_ptr();
+        assert_eq!(text(live_picture(live, real.as_ptr(), false, out)), None);
+        let picture = picture.assume_init();
+        assert_eq!(picture.length as u32, picture.width * picture.height * 4);
+        let data = std::slice::from_raw_parts(picture.data, picture.length);
+        assert_eq!(data[3], 0);
+        assert!(data.chunks_exact(4).any(|p| p[3] > 150));
+        assert!((picture.place[2] * 0.5 / 25.4 * 200. - picture.width as f32).abs() <= 1.);
+        live_take_back(picture.data, picture.length);
+        for wrong in [
+            "{\"stock\": \"silk\"}",
+            "{\"unit\": 0}",
+            "{\"dpi\": 9}",
+            "{\"color\": \"é\"}",
+        ] {
+            assert!(text(live_picture(live, c(wrong).as_ptr(), true, out)).is_some());
+        }
         live_free(live);
     }
 }
@@ -411,6 +430,35 @@ fn words_are_put_in_above_the_line() {
         .fold(f32::MAX, |y, p| y.min(p[1]));
     assert!(xs(&page, 9, 13)[2] < top);
     assert!(xs(&page, 13, 14)[0] - xs(&page, 4, 8)[1] < 0.3 * page.size);
+    // The pen is the same: its line is as wide above as in the text.
+    let wide = |page: &Page, from: usize, to: usize| {
+        let own = page.strokes.iter();
+        let own = own.filter(|s| (from..to).contains(&s.letter) && s.part == Part::Body);
+        let all: Vec<f32> = own.flat_map(|s| &s.points).map(|p| p[2]).collect();
+        all.iter().sum::<f32>() / all.len() as f32
+    };
+    let mut same = marked("мама {{мама}} мама");
+    let page = same.page();
+    let ratio = wide(page, 5, 9) / wide(page, 10, 14);
+    assert!((ratio - 1.).abs() < 0.05, "{ratio}");
+    // Between the close rows of a notebook they keep off the letters of the row before.
+    let mut ruled = live("", |o| {
+        (o.life, o.width) = (0., Some(500.));
+        o.paper = Paper::Lines;
+    });
+    ruled.set_marked("нам\nнам ~~нам~~ {{сам}}");
+    let page = ruled.page();
+    let top = page.strokes.iter().filter(|s| s.letter >= 12);
+    let top = top.flat_map(|s| &s.points);
+    let top = top.fold(f32::MAX, |top, p| top.min(p[1]));
+    assert!(top > page.rows[0].baseline);
+    // Over the last word of a row, although the gap after it is where the row ends.
+    let mut wrapped = live("", |o| (o.life, o.width) = (0., Some(95.)));
+    wrapped.set_marked("тут ~~синє~~ {{тихе}} море");
+    let page = wrapped.page().clone();
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(ticks(&page), 1);
+    assert!(xs(&page, 9, 13)[2] < page.rows[0].baseline);
     // Alone, first, last, in a box, too low for its field: always a page.
     for text in [
         "{{а}}",

@@ -254,7 +254,7 @@ impl FontEngine {
             if let Some(row) = vector.row(settings.paper) {
                 font.line_height_px = row;
             }
-            font.vector = Some(vector);
+            font.vector = Some(vector.with_rows(font.line_height_px));
         }
         font.paper = settings.paper;
         font

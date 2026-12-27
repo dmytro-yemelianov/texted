@@ -121,7 +121,7 @@ fn a_text_becomes_a_picture_of_handwriting() {
     assert_eq!(std::fs::read_to_string(&out).unwrap(), built_in);
     std::fs::remove_file(&out).unwrap();
     assert!(!write("nobody", &out).status.success());
-    assert!(!write("chancery", &out.with_extension("jpg"))
+    assert!(!write("chancery", &out.with_extension("gif"))
         .status
         .success());
 }
@@ -168,4 +168,19 @@ fn a_text_becomes_a_picture_of_real_paper() {
         assert!(!done && said.contains(why), "{options}: {said}");
         assert!(!out.exists());
     }
+    // A JPEG file knows its size in print too.
+    let out = out.with_extension("jpg");
+    let made = std::process::Command::new(env!("CARGO_BIN_EXE_hand"))
+        .args(["write", "cursive", "Ой"])
+        .arg(&out)
+        .args(["--dpi", "300"])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let file = std::fs::read(&out).unwrap();
+    std::fs::remove_file(&out).unwrap();
+    assert!(file.starts_with(b"\xff\xd8\xff"));
+    // One point to an inch is 1, then 300 across and down.
+    let head = file.windows(5).position(|w| w == b"JFIF\0").unwrap() + 7;
+    assert_eq!(file[head..head + 5], [1, 1, 44, 1, 44]);
 }
