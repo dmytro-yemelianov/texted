@@ -31,6 +31,8 @@ texted-kernel = { path = "../texted-kernel" }
 crossbeam-channel.workspace = true
 texted-buffer = { path = "../texted-buffer" }
 suviy-hand = { path = "../suviy-hand" }
+suviy-live = { path = "../suviy-live" }
+jpeg-encoder = "0.7"
 texted-layout = { path = "../texted-layout" }
 texted-io = { path = "../texted-io" }
 wgpu = { version = "27.0.1", default-features = false, features = ["std", "metal", "wgsl"] }

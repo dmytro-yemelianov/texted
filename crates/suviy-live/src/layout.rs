@@ -35,6 +35,12 @@ struct Cell<'a> {
 fn seed(options: &Options, id: u32, salt: u32) -> u32 {
     (options.seed ^ salt.wrapping_mul(0x9e37_79b9)).wrapping_add(id.wrapping_mul(0x85eb_ca6b))
 }
+/// The id with which `seed(…, id, 0)` gives `own`.
+pub(crate) fn id_of(options_seed: u32, own: u32) -> u32 {
+    // 1 / 0x85eb_ca6b among numbers of 32 bits.
+    own.wrapping_sub(options_seed).wrapping_mul(INVERSE)
+}
+const INVERSE: u32 = 0xa5cb_9243;
 impl<'a> Writer<'a> {
     fn cell(&self, letters: &[Letter], chars: &[char], at: usize) -> Cell<'a> {
         let ch = chars[at];
@@ -517,9 +523,12 @@ impl Writer<'_> {
                     places.push(pen);
                     continue;
                 }
-                let style = Style {
-                    nib: options.nib,
-                    speed: options.speed,
+                let style = |letter: &Letter| {
+                    let plain = Style {
+                        nib: options.nib,
+                        speed: options.speed,
+                    };
+                    plain.hurried(letter.hurry)
                 };
                 let own = seed(options, letter.id, 0);
                 let (start, first) = *word.get_or_insert((pen, own));
@@ -563,7 +572,9 @@ impl Writer<'_> {
                     part,
                     id,
                 };
-                let written = cell.face.render(letter.ch, cell.context, own, EM, style);
+                let written = cell
+                    .face
+                    .render(letter.ch, cell.context, own, EM, style(letter));
                 for layer in written {
                     let layer = &self.shrink(layer.with(options.tool, unit, own), &cell);
                     if layer.mark {
@@ -579,8 +590,8 @@ impl Writer<'_> {
                             &chars,
                             at,
                             cell.context,
-                            (own, style),
-                            (other, style),
+                            (own, style(letter)),
+                            (other, style(next)),
                             EM,
                         );
                         // A join belongs to the letter that made it necessary.

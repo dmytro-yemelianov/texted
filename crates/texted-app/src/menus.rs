@@ -59,6 +59,7 @@ pub enum MenuCommand {
     OpenPublicationProject,
     SavePublicationProjectAs,
     ExportPdf,
+    ExportHandwriting,
     Print,
     ZoomIn,
     ZoomOut,
@@ -118,6 +119,7 @@ impl MenuCommand {
             OpenPublicationProject => Intent::PublicationProject { save_as: false },
             SavePublicationProjectAs => Intent::PublicationProject { save_as: true },
             ExportPdf => Intent::ExportPdf,
+            ExportHandwriting => Intent::ExportHandwriting,
             Print => Intent::Print,
             ZoomIn | ZoomOut => Intent::Zoom(if self == ZoomIn { 1 } else { -1 }),
             ResetSize => Intent::ResetFontSize,
@@ -161,7 +163,7 @@ impl MenuState {
             | DiaryPrevious | DiaryNext | Typewriter => true, // FileFlow owns lifecycle barriers.
             OpenPublicationProject => self.page_available,
             SavePublicationProjectAs => self.page_available && self.editable,
-            ExportPdf => {
+            ExportPdf | ExportHandwriting => {
                 self.page_available
                     && !self.publication_busy
                     && (self.editable || self.page_preview)
@@ -315,6 +317,7 @@ mod mac {
                 None,
             )?;
             add(&file, ExportPdf, "Експортувати PDF…", None)?;
+            add(&file, ExportHandwriting, "Зберегти рукопис як PDF…", None)?;
             add(&file, Print, "Друкувати…", Some((cmd, Code::KeyP)))?;
             file.append(&sep()).map_err(|e| e.to_string())?;
             add(&file, Close, "Закрити", Some((cmd, Code::KeyW)))?;

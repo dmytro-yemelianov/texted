@@ -49,6 +49,7 @@ pub enum Intent {
         save_as: bool,
     },
     ExportPdf,
+    ExportHandwriting,
     Print,
     DocumentInfo,
     Zoom(i32),

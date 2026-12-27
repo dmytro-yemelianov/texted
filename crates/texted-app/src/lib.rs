@@ -55,6 +55,7 @@ pub(crate) mod gpu;
 pub(crate) mod graphics;
 pub(crate) mod hands;
 pub(crate) mod handwriting_store;
+pub(crate) mod handwritten_pdf;
 pub(crate) mod horizontal_scroll;
 pub(crate) mod ink_path;
 pub mod keys;

@@ -45,6 +45,8 @@ C and everything that can call it use `live.h` with the static or dynamic librar
 cargo run -p suviy-hand-tool -- write chancery "Люба Маріє!" letter.svg
 ```
 
+A program that wrote the letters before, such as an editor, gives them to `Live::set_written` with their own shapes.
+
 ## Underlined, struck out, scribbled over
 
 A pen marks words that are already written, each time a little differently. The stroke comes after the words are done and stays with them while the text around changes.

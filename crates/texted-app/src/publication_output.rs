@@ -19,10 +19,17 @@ pub(crate) enum Done {
     Print(crate::publication_print::Prepared),
     Cancelled,
 }
+/// What is made of the document.
+#[derive(Clone, Copy)]
+pub(crate) enum Job {
+    Print(Settings),
+    Pdf(Settings),
+    Handwriting(crate::handwritten_pdf::Letter),
+}
 pub(crate) struct Controller {
     client: Client,
     wake: Wake,
-    dialog: Option<(BufferSnapshot, Settings, Ticket)>,
+    dialog: Option<(BufferSnapshot, Job, Ticket)>,
     worker: Option<mpsc::Receiver<Result<Done, String>>>,
     cancel: Arc<AtomicBool>,
 }
@@ -39,35 +46,32 @@ impl Controller {
     pub fn busy(&self) -> bool {
         self.dialog.is_some() || self.worker.is_some()
     }
-    pub fn start(
-        &mut self,
-        snapshot: BufferSnapshot,
-        settings: Settings,
-        print: bool,
-    ) -> Result<(), String> {
+    pub fn start(&mut self, snapshot: BufferSnapshot, job: Job) -> Result<(), String> {
         if self.busy() {
             return Err("An export or print job is already running".into());
         }
         if snapshot.content.len_bytes() > publication_pdf::MAX_TEXT {
             return Err("PDF export is limited to 8 MiB of UTF-8 text".into());
         }
-        let settings = settings.validated()?;
-        if print {
-            self.spawn(snapshot, settings, None)
-        } else {
-            let path = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("publication.pdf");
-            let ticket = self.client.request(Kind::PdfSave { path })?;
-            self.dialog = Some((snapshot, settings, ticket));
-            Ok(())
-        }
+        let (job, name) = match job {
+            Job::Print(settings) => {
+                return self.spawn(snapshot, Job::Print(settings.validated()?), None)
+            }
+            Job::Pdf(settings) => (Job::Pdf(settings.validated()?), "publication.pdf"),
+            Job::Handwriting(_) => (job, "handwriting.pdf"),
+        };
+        let path = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(name);
+        let ticket = self.client.request(Kind::PdfSave { path })?;
+        self.dialog = Some((snapshot, job, ticket));
+        Ok(())
     }
     fn spawn(
         &mut self,
         snapshot: BufferSnapshot,
-        settings: Settings,
+        job: Job,
         path: Option<PathBuf>,
     ) -> Result<(), String> {
         let (send, receive) = mpsc::sync_channel(1);
@@ -78,12 +82,20 @@ impl Controller {
             .spawn(move || {
                 let result = {
                     let cancelled = || cancel.load(Ordering::Relaxed);
-                    if let Some(path) = path {
-                        publication_pdf::export_snapshot(&path, &snapshot, settings, &cancelled)
-                            .map(Done::Saved)
-                    } else {
-                        crate::publication_print::prepare(&snapshot, settings, &cancelled)
-                            .map(Done::Print)
+                    match (job, path) {
+                        (Job::Handwriting(letter), Some(path)) => {
+                            crate::handwritten_pdf::export(&path, &snapshot, letter, &cancelled)
+                                .map(Done::Saved)
+                        }
+                        (Job::Pdf(settings), Some(path)) => {
+                            publication_pdf::export_snapshot(&path, &snapshot, settings, &cancelled)
+                                .map(Done::Saved)
+                        }
+                        (Job::Print(settings), _) => {
+                            crate::publication_print::prepare(&snapshot, settings, &cancelled)
+                                .map(Done::Print)
+                        }
+                        (_, None) => Err("Choose a PDF file name".into()),
                     }
                 };
                 let _ = send.send(result);
@@ -99,9 +111,9 @@ impl Controller {
             .as_ref()
             .and_then(|(_, _, ticket)| ticket.poll())
         {
-            let (snapshot, settings, _) = self.dialog.take()?;
+            let (snapshot, job, _) = self.dialog.take()?;
             if let Answer::Path(path) = answer {
-                if let Err(error) = self.spawn(snapshot, settings, Some(path)) {
+                if let Err(error) = self.spawn(snapshot, job, Some(path)) {
                     return Some(Err(error));
                 }
             } else {
@@ -137,10 +149,12 @@ mod tests {
         let mut output = Controller::new(client, wake);
         let snapshot = texted_buffer::TextBuffer::from_string("Їжак".into()).create_snapshot();
         output
-            .start(snapshot.clone(), Settings::default(), false)
+            .start(snapshot.clone(), Job::Pdf(Settings::default()))
             .unwrap();
         assert!(output.busy());
-        assert!(output.start(snapshot, Settings::default(), false).is_err());
+        assert!(output
+            .start(snapshot, Job::Pdf(Settings::default()))
+            .is_err());
         assert!(dialogs.poll());
         assert_eq!(dialogs.title(), "Експортувати PDF");
         dialogs.cancel();
@@ -163,11 +177,10 @@ mod tests {
         assert!(output
             .start(
                 snapshot,
-                Settings {
+                Job::Pdf(Settings {
                     version: 99,
                     ..Default::default()
-                },
-                false
+                })
             )
             .is_err());
         assert!(!output.busy() && !dialogs.poll());

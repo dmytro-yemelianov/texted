@@ -1704,7 +1704,10 @@ impl App {
             self.window.request_redraw();
             return;
         }
-        if matches!(intent, Intent::ExportPdf | Intent::Print) {
+        if matches!(
+            intent,
+            Intent::ExportPdf | Intent::ExportHandwriting | Intent::Print
+        ) {
             if self.failed
                 || self.window.is_cells()
                 || !self.session.settled()
@@ -1719,10 +1722,15 @@ impl App {
                     settings.font = Some(crate::publication::DEFAULT_FONT);
                 }
                 let snapshot = self.session.buffer.client.latest().snapshot.clone();
-                match self
-                    .output
-                    .start(snapshot, settings, matches!(intent, Intent::Print))
-                {
+                use crate::publication_output::Job;
+                let job = match intent {
+                    Intent::Print => Ok(Job::Print(settings)),
+                    Intent::ExportPdf => Ok(Job::Pdf(settings)),
+                    _ => crate::handwritten_pdf::Letter::new(&self.appearance.settings)
+                        .map(Job::Handwriting)
+                        .ok_or("Спершу вибери рукописний шрифт у «Вигляд» (F9)".to_owned()),
+                };
+                match job.and_then(|job| self.output.start(snapshot, job)) {
                     Ok(()) => self.session.message = Some("Підготовка видання…".into()),
                     Err(error) => self.session.message = Some(error),
                 }
