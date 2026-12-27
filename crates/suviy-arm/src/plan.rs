@@ -1,6 +1,6 @@
 //! What the writer wants: where the pen should be at each moment, how high, and where the hand
 //! should lie for that.
-use crate::{Writer, REACH};
+use crate::Writer;
 
 /// The moments are so far apart, in seconds.
 pub const STEP: f32 = 0.002;
@@ -110,7 +110,12 @@ fn speeds(points: &[[f32; 3]], pace: f32) -> Vec<f32> {
     }
     all
 }
-pub fn plan(writer: &Writer, strokes: &[Stroke]) -> Vec<Goal> {
+/// `room` is how far the pen may go from its ease to either side of the page. The text goes on
+/// to where `on` points.
+pub fn plan(writer: &Writer, strokes: &[Stroke], room: [f32; 2], on: f32) -> Vec<Goal> {
+    // How far the pen goes on, and falls back, before the hand follows.
+    let [back, ahead] = if on > 0. { room } else { [room[1], room[0]] };
+    let off = |x: f32, ease: f32| (x - ease) * on;
     let mut all: Vec<Goal> = Vec::new();
     let moves = joined(strokes);
     let deep = writer.press / SPRING;
@@ -126,16 +131,16 @@ pub fn plan(writer: &Writer, strokes: &[Stroke]) -> Vec<Goal> {
         let first = points[0];
         // Where the hand lies for this stroke.
         let old = ease;
-        let fresh = [first[0] + 0.7 * REACH, first[1]];
+        let fresh = [first[0] + 0.7 * back * on, first[1]];
         let line = old.is_none_or(|e| (first[1] - e[1]).abs() > 7.);
-        let ahead = old.is_none_or(|e| !(-REACH..0.6 * REACH).contains(&(first[0] - e[0])));
-        let mut now = if line || ahead {
+        let out = old.is_none_or(|e| !(-back..0.6 * ahead).contains(&off(first[0], e[0])));
+        let mut now = if line || out {
             fresh
         } else {
             old.unwrap_or(fresh)
         };
         // The way through the air: longer ways take longer, but not as much longer.
-        let from = last.unwrap_or([first[0] - 4., first[1] - 4., first[2]]);
+        let from = last.unwrap_or([first[0] - 4. * on, first[1] - 4., first[2]]);
         let long = far(from, first);
         let flies = long > 25.;
         let seconds = (0.08 + 0.045 * long.sqrt() + 0.1 * f32::from(flies)) / writer.pace;
@@ -172,8 +177,7 @@ pub fn plan(writer: &Writer, strokes: &[Stroke]) -> Vec<Goal> {
             let long = far(a, b).max(1e-4);
             let t = (part / long).min(1.);
             let p = [0, 1, 2].map(|n| a[n] + (b[n] - a[n]) * t);
-            let away = p[0] - now[0];
-            now[0] = p[0] - away.clamp(-REACH, REACH);
+            now[0] = p[0] - on * off(p[0], now[0]).clamp(-back, ahead);
             now[1] += (p[1] - now[1]).clamp(-0.02, 0.02) * f32::from((p[1] - now[1]).abs() > 5.);
             let down = (b[1] - a[1]) / long;
             add(

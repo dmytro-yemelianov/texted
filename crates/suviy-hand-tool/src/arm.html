@@ -4,38 +4,66 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Рука, що пише</title>
 <style>
-  :root { color-scheme: light dark; --back: #e9ecea; --paper: #fdfcf7; --text: #20302c; --dim: #62716c; --line: #c3ccc8; --flesh: #b98c74; --bone: #54463f; --pull: #c2412d; --ink: #22367f; --zone: #2c8a70; }
-  @media (prefers-color-scheme: dark) { :root { --back: #18201e; --paper: #f3f1e8; --text: #e3eae7; --dim: #93a39d; --line: #38443f; --zone: #1f7a61; } }
+  :root { color-scheme: dark; --blue: #4db4f5; --pale: #c4e8ff; --edge: #1d5f92; --dim: #7db4d8; --green: #5fe88a; --red: #ff6a4a; --pink: #ff7fd0; --amber: #ffbe55; --white: #f2f8ff; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--back); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 20px; max-width: 1500px; margin: auto; }
-  h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
-  p { margin: 0; color: var(--dim); }
+  body { margin: 0; background: #000; color: var(--pale); font: 400 12px/1.4 "Avenir Next", "Segoe UI", system-ui, sans-serif; letter-spacing: .09em; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; padding: 14px; max-width: 1500px; margin: auto; }
+  header { grid-column: 1 / -1; }
+  h1 { font-size: 19px; margin: 0; font-weight: 400; letter-spacing: .24em; text-transform: uppercase; }
+  section { border: 1px solid var(--edge); padding: 12px; min-width: 0; }
+  h2 { font-size: 12px; margin: 0 0 8px; font-weight: 500; text-transform: uppercase; }
   canvas { display: block; width: 100%; }
-  #scene { height: min(74vh, 820px); }
+  #scene { height: min(72vh, 780px); touch-action: none; cursor: grab; }
+  .stage { position: relative; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button, select { font: inherit; font-size: 11px; letter-spacing: inherit; text-transform: uppercase; color: var(--dim); background: #000; border: 1px solid var(--edge); border-radius: 0; padding: 8px 11px; cursor: pointer; }
+  button[aria-pressed=true] { color: var(--white); border-color: var(--blue); box-shadow: 0 0 8px #4db4f566; }
+  #play { color: var(--amber); border-color: var(--amber); min-width: 88px; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
   .play { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
-  .play input[type=range] { flex: 1; min-width: 0; accent-color: var(--zone); }
-  button, select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
-  button { min-width: 84px; }
-  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--zone); outline-offset: 2px; }
-  aside { display: grid; gap: 18px; align-content: start; }
-  h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
-  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-bottom: 10px; }
-  .pair span { font-size: 13px; color: var(--dim); }
-  .pair span:nth-child(2) { text-align: right; }
-  .bar { height: 7px; background: var(--line); border-radius: 4px; overflow: hidden; display: flex; }
-  .bar i { display: block; background: var(--pull); height: 100%; }
-  .bar.left { justify-content: flex-end; }
-  output { font-variant-numeric: tabular-nums; }
+  input[type=range] { flex: 1; min-width: 0; accent-color: var(--blue); }
+  .marks { position: absolute; top: 4px; right: 0; margin: 0; display: grid; grid-template-columns: auto auto; gap: 0 14px; color: var(--amber); text-align: right; pointer-events: none; background: #000b; padding: 0 2px 2px 8px; }
+  .marks dt, .marks dd, .reads dd { margin: 0; }
+  .marks dt { align-self: center; font-size: 11px; }
+  .marks dd { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .reads { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 4px 14px; margin: 8px 0 0; }
+  .reads dt { font-size: 11px; text-transform: uppercase; }
+  .reads dt::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 7px; }
+  .reads dd { font-size: 27px; font-weight: 300; line-height: 1.15; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+  aside { display: grid; gap: 12px; align-content: start; min-width: 0; }
   #trace { height: 130px; }
-  label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
-  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); padding: 14px; } #scene { height: 58vh; } }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 6px; margin-bottom: 9px; font-size: 11px; letter-spacing: .04em; color: var(--dim); }
+  .pair span:nth-child(2) { text-align: right; }
+  .bar { height: 3px; background: #0d2c44; display: flex; }
+  .bar i { display: block; background: var(--red); height: 100%; box-shadow: 0 0 6px var(--red); }
+  .bar.left { justify-content: flex-end; }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); padding: 10px; } #scene { height: 50vh; } .reads { grid-template-columns: repeat(2, 1fr); } h1 { font-size: 16px; } }
 </style>
 <main>
+  <header><h1>Рука, що пише</h1></header>
   <section>
-    <h1>Рука, що пише</h1>
-    <p>Кожен суглоб тягнуть два м’язи. Перо йде туди, куди вони встигають.</p>
-    <canvas id="scene" role="img" aria-label="Рука згори: передпліччя, кисть, три пальці й перо над аркушем"></canvas>
+    <div class="row" id="views">
+      <button type="button" data-view="side">Збоку</button>
+      <button type="button" data-view="top">Згори</button>
+      <button type="button" data-view="close">Пальці</button>
+      <button type="button" data-view="arm">Уся рука</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button type="button" class="layer" id="bones" aria-pressed="true">Кістки</button>
+      <button type="button" class="layer" id="strands" aria-pressed="false">М’язи</button>
+      <button type="button" class="layer" id="zone" aria-pressed="true">Зона</button>
+      <button type="button" class="layer" id="air" aria-pressed="false">Повітря</button>
+    </div>
+    <div class="stage">
+      <canvas id="scene" role="img" aria-label="Контур руки в просторі: кістки, суглоби, перо й аркуш. Крутиться пальцем, наближається двома."></canvas>
+      <dl class="marks"><dt>СИЛА, Н</dt><dd id="force"></dd><dt>НАХИЛ, °</dt><dd id="steep"></dd><dt>ВИСОТА, ММ</dt><dd id="high"></dd></dl>
+    </div>
+    <dl class="reads">
+      <div style="color:var(--green)"><dt>Великий</dt><dd id="bend0"></dd></div>
+      <div style="color:var(--red)"><dt>Вказівний</dt><dd id="bend1"></dd></div>
+      <div style="color:var(--pink)"><dt>Середній</dt><dd id="bend2"></dd></div>
+      <div style="color:var(--white)"><dt>Лікоть</dt><dd id="bend3"></dd></div>
+    </dl>
     <div class="play">
       <button id="play" type="button">Пауза</button>
       <input id="time" type="range" min="0" max="1000" value="0" aria-label="Мить письма">
@@ -43,32 +71,19 @@
     </div>
   </section>
   <aside>
-    <div>
-      <h2>М’язи</h2>
-      <div id="muscles"></div>
-    </div>
-    <div>
-      <h2>Сила і висота пера</h2>
-      <canvas id="trace" role="img" aria-label="Сила натиску вниз від лінії паперу, висота пера вгору"></canvas>
-      <p><output id="numbers"></output></p>
-    </div>
-    <div>
-      <label class="check"><input type="checkbox" id="zone" checked> Зона письма, поки кисть лежить</label>
-      <label class="check"><input type="checkbox" id="air"> Шлях пера в повітрі</label>
-      <label class="check"><input type="checkbox" id="close"> Зблизька</label>
-    </div>
+    <section><h2>Сила і висота</h2><canvas id="trace" role="img" aria-label="Сила натиску вниз від лінії паперу, висота пера вгору"></canvas></section>
+    <section><h2>М’язи</h2><div id="muscles"></div></section>
   </aside>
 </main>
 <script>
 const DATA = /*DATA*/null;
 const by = (id) => document.getElementById(id);
-const F = DATA.frames, side = DATA.left ? -1 : 1;
-const [T, X, Y, H, N, WX, WY, EX, EY, TURN, REACH, UP, OUT, IN, R, L, DOWN, LIFT, ON, BACK] = Array(20).keys();
+const F = DATA.frames, M = 7, B = M + 16;
+const [T, X, Y, H, N, STEEP, UP] = Array(7).keys();
+const [ELBOW, WRIST, TIP, TAIL, RING, LITTLE, THUMB, INDEX, MIDDLE] = [0, 1, 2, 3, 4, 5, 6, 10, 14];
 const NAMES = [
-  ['Розгиначі пальців', 'Згиначі пальців', OUT, IN],
-  ['Зап’ясток ліворуч', 'Зап’ясток праворуч', L, R],
-  ['Притискає перо', 'Піднімає перо', DOWN, LIFT],
-  ['Плече й лікоть: далі', 'Плече й лікоть: назад', ON, BACK],
+  ['Плече: далі', 'назад'], ['Лікоть: розгинає', 'згинає'], ['Передпліччя: догори', 'донизу'], ['Зап’ясток: назад', 'вниз'],
+  ['Кисть: до мізинця', 'до великого'], ['Великий: розгинає', 'згинає'], ['Вказівний: розгинає', 'згинає'], ['Середній: розгинає', 'згинає'],
 ];
 const bars = NAMES.map(([a, b]) => {
   const box = document.createElement('div');
@@ -77,142 +92,218 @@ const bars = NAMES.map(([a, b]) => {
   by('muscles').append(box);
   return box.querySelectorAll('i');
 });
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-function fit(canvas) {
-  const k = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) { canvas.width = Math.round(w * k); canvas.height = Math.round(h * k); }
+const [BLUE, PALE, EDGE, GREEN, RED, PINK, AMBER, WHITE] = ['blue', 'pale', 'edge', 'green', 'red', 'pink', 'amber', 'white'].map((n) => getComputedStyle(document.documentElement).getPropertyValue(`--${n}`).trim());
+const shows = (id) => by(id).getAttribute('aria-pressed') === 'true';
+
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const sub = (a, b) => add(a, b, -1);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+/** A smooth way through points, with what else they carry. */
+function smooth(points, parts = 6) {
+  const all = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, b, c, d] = [points[Math.max(0, i - 1)], points[i], points[i + 1], points[Math.min(points.length - 1, i + 2)]];
+    for (let j = 0; j < parts; j++) {
+      const t = j / parts;
+      all.push(b.map((v, n) => v + .5 * t * (c[n] - a[n] + t * (2 * a[n] - 5 * v + 4 * c[n] - d[n] + t * (3 * (v - c[n]) + d[n] - a[n])))));
+    }
+  }
+  all.push(points.at(-1));
+  return all;
+}
+
+const layer = () => document.createElement('canvas').getContext('2d');
+const lines = layer(), shapes = layer(), glows = [layer(), layer(), layer(), layer()];
+function size(canvas, k = Math.min(2, devicePixelRatio || 1), w = canvas.clientWidth, h = canvas.clientHeight) {
+  const [a, b] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
+  if (canvas.width !== a || canvas.height !== b) { canvas.width = a; canvas.height = b; }
   const c = canvas.getContext('2d');
-  c.setTransform(k, 0, 0, k, 0, 0);
-  c.clearRect(0, 0, w, h);
+  c.setTransform(k, 0, 0, k, 0, 0); c.clearRect(0, 0, w, h); c.lineCap = c.lineJoin = 'round';
   return [c, w, h];
 }
-/** The joint between two bones that begin at `a` and end at `b`, bent to `bend`. */
-function joint(a, b, first, second, bend) {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const far = Math.max(Math.abs(first - second) + .1, Math.min(first + second - .1, Math.hypot(dx, dy)));
-  const along = (first * first - second * second + far * far) / (2 * far), off = Math.sqrt(Math.max(0, first * first - along * along));
-  const d = Math.hypot(dx, dy) || 1, u = [dx / d, dy / d];
-  return [a[0] + u[0] * along - u[1] * off * bend, a[1] + u[1] * along + u[0] * off * bend];
-}
+
+// The eye: turned by `turn`, raised by `rise`, `far` away.
+const side = DATA.left ? -1 : 1;
+const VIEWS = {
+  side: { turn: side * -.55, rise: DATA.hook ? .75 : .5, far: 330, on: 'hand' },
+  top: { turn: 0, rise: 1.5, far: 400, on: 'hand' },
+  close: { turn: side * -.75, rise: .36, far: 210, on: 'tip' },
+  arm: { turn: side * -.35, rise: .45, far: 900, on: 'arm' },
+};
+const asked = /t=([\d.]+)/.exec(location.hash), named = /(side|top|close|arm)\b/.exec(location.hash);
+let eye = {}, still = false;
+const look = (name) => { eye = { ...VIEWS[name] }; still = false; document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.view === name)); };
+document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => look(b.dataset.view); });
+document.querySelectorAll('.layer').forEach((b) => { b.onclick = () => { b.setAttribute('aria-pressed', !shows(b.id)); still = false; }; });
+look(named ? named[1] : 'side');
+if (/muscles/.test(location.hash)) by('strands').setAttribute('aria-pressed', true);
+const touches = new Map();
+by('scene').onpointerdown = (e) => { by('scene').setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]); };
+by('scene').onpointerup = by('scene').onpointercancel = (e) => touches.delete(e.pointerId);
+by('scene').onpointermove = (e) => {
+  const old = touches.get(e.pointerId);
+  if (!old) return;
+  const spread = () => { const [a, b] = [...touches.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; };
+  const before = touches.size > 1 ? spread() : 0;
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (before) zoom(before / spread());
+  else { eye.turn -= (e.clientX - old[0]) * .008; eye.rise = Math.min(1.54, Math.max(.03, eye.rise + (e.clientY - old[1]) * .008)); }
+  still = false;
+};
+const zoom = (k) => { eye.far = Math.min(1600, Math.max(90, eye.far * k)); still = false; };
+by('scene').addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * .001)); }, { passive: false });
+
 function draw(now) {
-  const at = Math.min(F.length - 1, Math.max(0, Math.round(now / DATA.step)));
-  const f = F[at];
-  const [c, w, h] = fit(by('scene'));
-  const near = by('close').checked, [pw, ph] = DATA.page;
-  // The page and the hand below it, or only the pen.
-  const box = near ? [f[X] - 34, f[Y] - 26, f[X] + 66, f[Y] + 62] : [-12, -12, pw + 70, ph + 105];
-  if (!near && side < 0) { box[0] = -80; box[2] = pw + 14; }
-  if (!near && DATA.hook) { box[1] = -110; box[3] = ph + 12; }
-  const k = Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]));
-  c.translate(w / 2 - k * (box[0] + box[2]) / 2, h / 2 - k * (box[1] + box[3]) / 2);
-  c.scale(k, k);
-  c.lineCap = c.lineJoin = 'round';
-  c.fillStyle = css('--paper');
-  c.shadowColor = '#0003'; c.shadowBlur = 8 * k / 4;
-  c.fillRect(0, 0, pw, ph);
-  c.shadowColor = 'transparent';
-  if (by('zone').checked) {
-    const [sin, cos] = [Math.sin(f[TURN] * 0), 1];
-    c.beginPath();
-    DATA.zone.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo'](f[WX] + x * cos - y * sin, f[WY] + x * sin + y * cos));
-    c.closePath();
-    c.globalAlpha = f[UP] ? .06 : .16; c.fillStyle = css('--zone'); c.fill();
-    c.globalAlpha = f[UP] ? .25 : .8; c.strokeStyle = css('--zone'); c.lineWidth = 1.2 / k; c.stroke();
-    c.globalAlpha = 1;
+  const at = Math.min(F.length - 1, Math.max(0, Math.round(now / DATA.step))), f = F[at];
+  const bone = (i) => f.slice(B + 3 * i, B + 3 * i + 3), power = (i, j) => f[M + 2 * i + j];
+  const [out, w, h] = size(by('scene')), k = Math.min(2, devicePixelRatio || 1);
+  const [c] = size(lines.canvas, k, w, h);
+  const [E, W, tip, tail, S] = [bone(ELBOW), bone(WRIST), bone(TIP), bone(TAIL), DATA.shoulder];
+  // Where a place in space is seen, and how large a millimetre is there.
+  const middle = eye.on === 'tip' ? [tip[0], tip[1], 22] : eye.on === 'arm' ? mix(mix(tip, S, .45), E, .3) : mix([tip[0], tip[1], 14], W, .45);
+  const far = eye.far * Math.max(1, 1.1 * h / w), flatly = Math.cos(eye.rise) * far;
+  const from = add(middle, [Math.sin(eye.turn) * flatly, Math.cos(eye.turn) * flatly, Math.sin(eye.rise) * far]);
+  const back = unit(sub(from, middle)), right = unit(cross(back, [0, 0, 1])), up = cross(right, back), lens = 1.5 * h;
+  const see = (p) => { const d = sub(p, from), deep = Math.max(12, -dot(d, back)), s = lens / deep; return [w / 2 + dot(d, right) * s, h / 2 - dot(d, up) * s, s]; };
+  const line = (points, colour, wide = 1.3, alpha = 1, dash = []) => {
+    c.globalAlpha = alpha; c.strokeStyle = colour; c.lineWidth = wide; c.setLineDash(dash); c.beginPath();
+    points.forEach((p, i) => { const [x, y] = see(p); c[i ? 'lineTo' : 'moveTo'](x, y); }); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+  };
+  /** The outline of round limbs, `[x, y, z, radius]` along each; together, or each before the last. */
+  const outline = (limbs, colours, wide, alpha, together) => {
+    const [s] = size(shapes.canvas, k, w, h);
+    const seen = limbs.map((limb) => limb.map((p) => { const [x, y, z] = see(p); return [x, y, p[3] * z]; }));
+    const fill = (limb, more) => {
+      limb.forEach(([x, y, r], i) => {
+        s.beginPath(); s.arc(x, y, r + more, 0, 7); s.fill();
+        if (!i) return;
+        const [a, b, q] = limb[i - 1], far = Math.hypot(x - a, y - b);
+        if (far < Math.abs(r - q) + .01) return;
+        // The sides touch both rounds.
+        const way = Math.atan2(y - b, x - a), lean = Math.acos((q - r) / far);
+        const edge = (x, y, r, turn) => [x + (r + more) * Math.cos(way + turn), y + (r + more) * Math.sin(way + turn)];
+        s.beginPath(); s.moveTo(...edge(a, b, q, lean)); s.lineTo(...edge(x, y, r, lean)); s.lineTo(...edge(x, y, r, -lean)); s.lineTo(...edge(a, b, q, -lean)); s.fill();
+      });
+    };
+    const both = (some) => {
+      s.globalCompositeOperation = 'source-over';
+      some.forEach((i) => { s.fillStyle = colours[i] ?? colours[0]; fill(seen[i], wide); });
+      s.globalCompositeOperation = 'destination-out'; some.forEach((i) => fill(seen[i], 0));
+    };
+    const all = [...seen.keys()];
+    // The larger a millimetre is, the nearer the limb.
+    const near = limbs.map((limb) => see(limb[limb.length >> 1])[2]);
+    together ? both(all) : all.sort((a, b) => near[a] - near[b]).forEach((i) => both([i]));
+    c.globalAlpha = alpha; c.drawImage(shapes.canvas, 0, 0, w, h); c.globalAlpha = 1;
+  };
+  const target = (p, colour, r = 6) => {
+    const [x, y] = see(p); c.strokeStyle = colour; c.lineWidth = 1.2; c.beginPath(); c.arc(x, y, r, 0, 7);
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { c.moveTo(x + a * r * .45, y + b * r * .45); c.lineTo(x + a * r * 1.55, y + b * r * 1.55); }
+    c.stroke();
+  };
+
+  // The page, its lines and what is written.
+  const [pw, ph] = DATA.page;
+  for (let y = 5; y < ph; y += 5) line([[0, y, 0], [pw, y, 0]], EDGE, 1, .45, [2, 5]);
+  line([[0, 0, 0], [pw, 0, 0], [pw, ph, 0], [0, ph, 0], [0, 0, 0]], BLUE, 1.2, .8);
+  if (shows('zone') && DATA.zone.length) line([...DATA.zone, DATA.zone[0]].map((p) => [p[0] + W[0], p[1] + W[1], 0]), GREEN, 1.2, f[UP] ? .15 : .8, [5, 4]);
+  let run = [];
+  const inked = () => { if (run.length > 1) line(run, WHITE, Math.max(1.1, DATA.width * .65 * see([f[X], f[Y], 0])[2])); run = []; };
+  for (let i = 0; i <= at; i++) F[i][N] > .06 ? run.push([F[i][X], F[i][Y], 0]) : inked();
+  inked();
+  if (shows('air')) for (let i = Math.max(1, at - 260); i <= at; i++) if (F[i][H] > 0) line([F[i - 1], F[i]].map((g) => [g[X], g[Y], g[H]]), AMBER, 1.1, .8);
+  if (f[H] > 0) line([[tip[0], tip[1], 0], tip], AMBER, 1, .8, [2, 3]);
+
+  // The hand's own directions.
+  const thumb = unit(sub(bone(INDEX), bone(LITTLE))), ahead = unit(sub(mix(bone(INDEX), bone(LITTLE), .5), W));
+  const palmUp = cross(ahead, thumb), backside = palmUp.map((v) => v * (palmUp[2] < 0 ? -1 : 1));
+  const fore = unit(sub(W, E)), out_ = unit(cross(fore, [0, 0, 1])).map((v) => v * side), over = unit(sub([0, 0, 1], fore.map((v) => v * fore[2])));
+  const chain = (i) => [0, 1, 2, 3].map((j) => bone(i + j));
+  // Ring and little finger are curled under the hand.
+  const curled = [RING, LITTLE].map((i) => { const r = bone(i), s = i === RING ? 1 : .82; const down = backside.map((v) => -v);
+    return [r, add(add(r, ahead, 30 * s), down, 13 * s), add(add(r, ahead, 26 * s), down, 32 * s), add(add(r, ahead, 9 * s), down, 32 * s)].map((p) => [p[0], p[1], Math.max(7, p[2])]); });
+  const fingers = [chain(THUMB), chain(INDEX), chain(MIDDLE), ...curled], root = [10, 8, 3, -3, -8].map((d) => add(W, thumb, d));
+
+  // The body as one outline.
+  const body = fingers.map((g, i) => { const r = [10.5, 9.4, 9.4, 8.8, 7.8][i]; return smooth([[...add(root[i], ahead, 6), 12], [...mix(root[i], g[0], .6), 12.5], ...g.map((p, j) => [...p, r * (1 - .1 * j)])]); });
+  body.push(smooth([[...mix(root[0], fingers[0][1], .3), 13], [...mix(W, fingers[0][1], .75), 13], [...mix(fingers[0][1], bone(INDEX), .3), 9]]));
+  body.push(smooth([[...S, 42], [...mix(S, E, .5), 40], [...E, 35], [...mix(E, W, .3), 35], [...mix(E, W, .75), 24], [...mix(E, W, .96), 19], [...add(W, ahead, 10), 18]]));
+  outline(body, [PALE], 1.5, .95, true);
+
+  // Bones, each before those behind it.
+  const COLOURS = [GREEN, RED, PINK, BLUE, BLUE];
+  if (shows('bones')) {
+    const long = (a, b, r) => [[...a, r * 1.3], [...mix(a, b, .14), r * .8], [...mix(a, b, .86), r * .75], [...b, r * 1.2]];
+    const turned = unit(sub(thumb, fore.map((v) => v * dot(thumb, fore)))), parts = [], colours = [];
+    const put = (part, colour) => { parts.push(part); colours.push(colour); };
+    put(long(S, E, 11), BLUE); put(long(add(E, out_, -8), add(W, turned, -10), 5.5), BLUE); put(long(add(E, out_, 8), add(W, turned, 8), 6), BLUE);
+    fingers.forEach((g, i) => {
+      put(long(add(root[i], ahead, 8), mix(root[i], g[0], .95), 3.6), i ? BLUE : GREEN);
+      for (let j = 0; j < 3; j++) put(long(mix(g[j], g[j + 1], .07), mix(g[j], g[j + 1], j === 2 ? .8 : .93), [3.7, 3.1, 2.6][j]), COLOURS[i]);
+    });
+    outline(parts, colours, 1.1, .85, false);
   }
-  const ink = css('--ink');
-  for (let i = 1; i <= at; i++) {
-    const [a, b] = [F[i - 1], F[i]];
-    if (b[N] > .06 && a[N] > .06) {
-      c.strokeStyle = ink; c.lineWidth = DATA.width * Math.min(1.5, Math.max(.4, (b[N] / DATA.press) ** .5));
-    } else if (by('air').checked) {
-      c.strokeStyle = '#c2412d66'; c.lineWidth = .8 / k;
-    } else continue;
-    c.beginPath(); c.moveTo(a[X], a[Y]); c.lineTo(b[X], b[Y]); c.stroke();
+  if (shows('strands')) {
+    const limb = (t, a, b) => add(add(mix(E, W, t), out_, a), over, b);
+    const fan = (a, b, end, p, ups) => { for (let n = -2; n <= 2; n++) line(smooth([limb(.04, a + n, b * .5), limb(.25, a * 1.4 + n * 2.6, b + ups * Math.abs(n) * -.8), limb(.5, a * 1.2 + n * 2.1, b), limb(.8, a * .8 + n, b * .8), add(end, thumb, n * .5)]), RED, 1, .12 + .85 * p); };
+    const top = (d) => add(add(W, thumb, d), backside, 10), low = (d) => add(add(W, thumb, d), backside, -10);
+    fan(-4, 13, top(-3), power(6, 0), 1); fan(12, 11, top(10), power(3, 0), 1); fan(-15, 3, add(W, thumb, -15), power(4, 0), 1);
+    fan(-3, -12, low(-2), power(6, 1), -1); fan(11, -10, low(9), power(3, 1), -1); fan(18, 1, add(W, thumb, 15), power(4, 1), 1);
+    for (let n = 0; n < 9; n++) line(smooth([add(root[0], ahead, 8 + n * 5), add(add(mix(W, bone(THUMB + 1), .5), ahead, n * 2.5), backside, -8), bone(THUMB + 1)]), GREEN, 1, .15 + .8 * power(5, 1));
   }
-  hand(c, f, k);
-  bars.forEach((pair, i) => pair.forEach((bar, j) => { bar.style.width = `${100 * f[NAMES[i][2 + j]]}%`; }));
+
+  // The pen and the places that matter.
+  const pen = (t) => mix(tip, tail, t);
+  outline([[[...tip, .3], [...pen(.1), 3.3], [...pen(.98), 3.6]]], [AMBER], 1.3, 1, true);
+  line([pen(.1), pen(.98)], AMBER, 1, .3);
+  [[bone(THUMB + 3), GREEN], [bone(INDEX + 3), RED], [bone(MIDDLE + 3), PINK]].forEach(([p, colour]) => target(p, colour));
+  target(W, WHITE, 7); target(E, WHITE, 7);
+  if (f[N] > 0) target([tip[0], tip[1], 0], AMBER, 4 + 5 * f[N] / DATA.press);
+
+  // Light spreads around the lines: ever smaller copies laid under them, each of the one before
+  // so that no line is lost.
+  let light = lines.canvas;
+  out.globalCompositeOperation = 'lighter'; out.imageSmoothingQuality = 'high';
+  glows.forEach((g, i) => {
+    size(g.canvas, k / 2 ** (i + 1), w, h);
+    g.imageSmoothingQuality = 'high'; g.drawImage(light, 0, 0, w, h); light = g.canvas;
+    if (i) { out.globalAlpha = [0, .5, .6, .7][i]; out.drawImage(light, 0, 0, w, h); }
+  });
+  out.globalAlpha = 1; out.drawImage(lines.canvas, 0, 0, w, h);
+
+  bars.forEach((pair, i) => pair.forEach((bar, j) => { bar.style.width = `${100 * power(i, j)}%`; }));
   trace(at);
   const point = (v, n) => v.toFixed(n).replace('.', ',');
-  by('numbers').textContent = f[N] > 0 ? `${point(f[T], 2)} с · тисне ${point(f[N], 2)} Н` : `${point(f[T], 2)} с · у повітрі ${point(f[H], 1)} мм`;
-}
-function hand(c, f, k) {
-  const W = [f[WX], f[WY]], E = [f[EX], f[EY]], tip = [f[X], f[Y]];
-  const d = Math.hypot(tip[0] - W[0], tip[1] - W[1]), u = [(tip[0] - W[0]) / d, (tip[1] - W[1]) / d];
-  const n = [u[1] * side, -u[0] * side];
-  const at = (a, b) => [W[0] + u[0] * a + n[0] * b, W[1] + u[1] * a + n[1] * b];
-  const flesh = css('--flesh'), bone = css('--bone'), pull = css('--pull');
-  const line = (points, width, colour, alpha = 1) => {
-    c.globalAlpha = alpha; c.strokeStyle = colour; c.lineWidth = width; c.beginPath();
-    points.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](p[0], p[1])); c.stroke(); c.globalAlpha = 1;
-  };
-  // The pen leans back between thumb and finger; its lower part is held.
-  const lean = [at(d - 60, 26), at(d - 17, 7)];
-  const grip = lean[1];
-  const parts = [
-    // from, to, lengths of two bones, which way they bend, width
-    [at(46, 0), at(d - 20, 1), 30, 27, -.55 * side, 12],
-    [at(20, 22), at(d - 25, 13), 38, 27, .7 * side, 14],
-    [at(50, 13), grip, 32, 25, .25 * side, 12.5],
-  ];
-  // The shadow is far from the hand when the hand is high.
-  c.save();
-  c.translate(f[H] * .5 + 1, f[H] * .7 + 1); c.globalAlpha = f[UP] ? .07 : .14; c.fillStyle = '#000';
-  c.beginPath(); c.ellipse(...at(30, -6), 32, 21, Math.atan2(u[1], u[0]), 0, 7); c.fill(); c.restore();
-  // Forearm and palm.
-  c.globalAlpha = .5; c.fillStyle = flesh; c.beginPath();
-  const v = [W[0] - E[0], W[1] - E[1]], long = Math.hypot(...v), q = [v[1] / long * side, -v[0] / long * side];
-  const arm = (t, b) => [E[0] + v[0] * t + q[0] * b, E[1] + v[1] * t + q[1] * b];
-  const shape = [arm(0, 40), arm(.45, 38), arm(.95, 25), at(14, 27), at(32, 29), at(52, 21), at(58, 4), at(50, -17), at(28, -24), at(6, -22), arm(.95, -24), arm(.45, -40), arm(0, -42)];
-  shape.forEach((p, i) => { const o = shape[(i + 1) % shape.length], m = [(p[0] + o[0]) / 2, (p[1] + o[1]) / 2]; i ? c.quadraticCurveTo(...p, ...m) : c.moveTo(...m); });
-  c.closePath(); c.fill(); c.globalAlpha = 1;
-  // Muscles of the forearm, redder the harder they pull.
-  const strand = (points, power) => { line(points, 7, pull, .08 + .8 * power); };
-  strand([arm(.3, 24), arm(.7, 15), arm(.97, 9)], f[OUT]);
-  strand([arm(.3, 8), arm(.7, 4), arm(.97, 2)], f[IN]);
-  strand([arm(.3, -9), arm(.7, -6), arm(.97, -5)], side > 0 ? f[R] : f[L]);
-  strand([arm(.3, 34), arm(.65, 23), arm(.96, 17)], side > 0 ? f[L] : f[R]);
-  // Bones.
-  line([E, arm(.97, 0)], 1.6, bone, .55);
-  line([arm(.02, -9), arm(.97, -8)], 1.6, bone, .55);
-  // Two fingers lie curled under the hand.
-  for (const b of [-9, -18]) line([at(42, b), at(56, b + 3)], 12, flesh, .75);
-  // Where the hand rests.
-  if (!f[UP]) { c.globalAlpha = .3; c.fillStyle = css('--zone'); c.beginPath(); c.ellipse(...at(24, -15), 26, 9, Math.atan2(u[1], u[0]), 0, 7); c.fill(); c.globalAlpha = 1; }
-  parts.forEach(([a, b, first, second, bend, width], i) => {
-    if (i === 2) {
-      line([tip, lean[1]], 2.2, '#2b2f36'); line([lean[1], lean[0]], 6.5, '#2b2f36', .92);
-      c.fillStyle = '#c9a24a'; c.beginPath(); c.arc(...tip, .5, 0, 7); c.fill();
-    }
-    const m = joint(a, b, first, second, bend);
-    line([a, m, b], width, flesh, .9);
-    line([a, m, b], 1.4, bone, .6);
-    line([a, m], 3, pull, .7 * (i === 1 ? f[DOWN] : Math.max(f[OUT], f[IN])) ** 1.2);
-    for (const p of [a, m]) { c.globalAlpha = .7; c.fillStyle = bone; c.beginPath(); c.arc(...p, 1.9, 0, 7); c.fill(); c.globalAlpha = 1; }
-  });
-  c.fillStyle = bone; c.beginPath(); c.arc(...W, 3, 0, 7); c.fill();
+  by('force').textContent = point(f[N], 2); by('steep').textContent = Math.round(f[STEEP]); by('high').textContent = point(f[H], 1);
+  const bend = (a, b, d) => `${Math.round(Math.acos(Math.max(-1, Math.min(1, dot(unit(sub(b, a)), unit(sub(d, b)))))) * 180 / Math.PI)}°`;
+  fingers.slice(0, 3).forEach((g, i) => { by(`bend${i}`).textContent = bend(g[0], g[1], g[2]); });
+  by('bend3').textContent = bend(S, E, W);
 }
 function trace(at) {
-  const [c, w, h] = fit(by('trace')), span = Math.round(1.6 / DATA.step), zero = h * .55;
-  c.strokeStyle = css('--line'); c.beginPath(); c.moveTo(0, zero); c.lineTo(w, zero); c.stroke();
-  const from = Math.max(0, at - span);
-  for (const [n, colour, high] of [[H, '--zone', -h * .5 / 7], [N, '--pull', h * .42 / Math.max(2, 2 * DATA.press)]]) {
-    c.beginPath(); c.moveTo(0, zero);
-    for (let i = from; i <= at; i++) c.lineTo((i - at + span) / span * w, zero + F[i][n] * high);
-    c.lineTo(w, zero); c.fillStyle = css(colour); c.globalAlpha = .75; c.fill(); c.globalAlpha = 1;
+  const [c, w, h] = size(by('trace')), span = Math.round(1.6 / DATA.step), zero = h * .5;
+  c.strokeStyle = EDGE; c.setLineDash([2, 5]);
+  for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(0, h * (.08 + .21 * i)); c.lineTo(w, h * (.08 + .21 * i)); c.stroke(); }
+  c.setLineDash([]);
+  for (const [n, colour, high] of [[H, BLUE, -h * .42 / 7], [N, AMBER, h * .42 / Math.max(2, 1.6 * DATA.press)]]) for (const [wide, alpha] of [[5, .22], [1.5, 1]]) {
+    c.strokeStyle = colour; c.lineWidth = wide; c.globalAlpha = alpha; c.beginPath();
+    for (let i = Math.max(0, at - span), first = i; i <= at; i++) c[i > first ? 'lineTo' : 'moveTo']((i - at + span) / span * w, zero + F[i][n] * high);
+    c.stroke(); c.globalAlpha = 1;
   }
 }
-const end = F.length ? F.at(-1)[T] : 0, asked = /t=([\d.]+)/.exec(location.hash);
+const end = F.length ? F.at(-1)[T] : 0;
 let now = asked ? +asked[1] : 0, running = !asked && !matchMedia('(prefers-reduced-motion: reduce)').matches, last = 0;
-if (/close/.test(location.hash)) by('close').checked = true;
 by('time').value = end ? 1000 * now / end : 0;
 const label = () => { by('play').textContent = running ? 'Пауза' : 'Писати'; };
-by('play').onclick = () => { running = !running; if (running && now >= end) now = 0; label(); };
-by('time').oninput = (e) => { now = end * e.target.value / 1000; running = false; label(); };
+by('play').onclick = () => { running = !running; if (running && now >= end) now = 0; still = false; label(); };
+by('time').oninput = (e) => { now = end * e.target.value / 1000; running = still = false; label(); };
+addEventListener('resize', () => { still = false; });
 label();
 requestAnimationFrame(function tick(ms) {
-  if (running) { now += Math.min(.1, (ms - last) / 1000) * by('rate').value; if (now >= end) { now = end; running = false; label(); } by('time').value = 1000 * now / end; }
-  last = ms; if (F.length) draw(now);
+  if (running) { still = false; now += Math.min(.1, (ms - last) / 1000) * by('rate').value; if (now >= end) { now = end; running = false; label(); } by('time').value = 1000 * now / end; }
+  last = ms; if (F.length && !still) { still = true; draw(now); }
   requestAnimationFrame(tick);
 });
 </script>
