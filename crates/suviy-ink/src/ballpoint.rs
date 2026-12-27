@@ -1,7 +1,7 @@
 //! A ball that rolls a film of paste into the paper, and at times only slides.
 use crate::{
     paper::Sheet,
-    path::{Arm, Hand, Touch},
+    path::{Arm, Felt, Hand, Touch},
     pencil::disc,
     random::{hills, Random},
     Stroke,
@@ -53,6 +53,9 @@ pub struct Ballpoint {
     colour: [u8; 3],
     refill: Refill,
     pub hand: Hand,
+    /// What the hand did at each point of the strokes that are written next, for each stroke.
+    /// Without it the tool makes that up from their shape.
+    pub felt: Vec<Vec<Felt>>,
     seed: u32,
     chance: Random,
     /// Whether the ball turns, 1, or slides over the paper, 0.
@@ -73,6 +76,7 @@ impl Ballpoint {
         Self {
             colour,
             hand: Hand::default(),
+            felt: Vec::new(),
             seed,
             refill: Refill {
                 faults: refill.faults.clamp(0., 1.),
@@ -90,7 +94,12 @@ impl Ballpoint {
     /// Writes strokes in the order they come.
     pub fn write<'a>(&mut self, sheet: &mut Sheet, strokes: impl IntoIterator<Item = &'a Stroke>) {
         let layer = sheet.layer(self.colour, self.refill.sheen);
-        let mut arm = Arm::new(self.hand, self.seed, strokes);
+        let mut arm = Arm::new(
+            self.hand,
+            self.seed,
+            strokes,
+            std::mem::take(&mut self.felt),
+        );
         for at in 0..arm.len() {
             if !arm.stays(at) {
                 // In the air the paste skins over and the ball stands still.

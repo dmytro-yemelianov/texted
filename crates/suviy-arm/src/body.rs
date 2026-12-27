@@ -78,16 +78,21 @@ fn span(bones: [f32; 3], bend: f32) -> f32 {
 }
 /// The bend that brings the end of a finger so far from its root.
 fn bend(bones: [f32; 3], far: f32) -> f32 {
-    let [mut low, mut high] = BENDS;
-    for _ in 0..22 {
-        let middle = (low + high) / 2.;
-        if span(bones, middle) > far {
-            low = middle;
-        } else {
-            high = middle;
+    let [low, high] = BENDS;
+    let [a, b, c] = bones;
+    let mut bend = 1.3f32;
+    // Newton's way to the square of the length, which falls evenly from one limit to the other.
+    for _ in 0..6 {
+        let [one, two, both] = [bend, bend * FAR, bend * (1. + FAR)].map(f32::sin_cos);
+        let long = a * a + b * b + c * c + 2. * (a * b * one.1 + b * c * two.1 + a * c * both.1);
+        let falls = 2. * (a * b * one.0 + FAR * b * c * two.0 + (1. + FAR) * a * c * both.0);
+        let step = (long - far * far) / falls.max(1.);
+        bend = (bend + step).clamp(low, high);
+        if step.abs() < 1e-5 {
+            break;
         }
     }
-    (low + high) / 2.
+    bend
 }
 /// The hand in space.
 #[derive(Clone, Copy, Debug)]
@@ -301,6 +306,11 @@ impl Body {
             pen.way = unit(sub(web, pen.tip));
         }
         pen
+    }
+    /// Where on the page a pen at ease would be for these joints.
+    pub fn ease(&self, all: &Angles) -> [f32; 2] {
+        let wrist = self.arm(all)[1];
+        [0, 1].map(|i| wrist[i] + self.way[i] * HAND)
     }
     /// Where these joints bring the pen.
     pub fn pen(&self, all: &Angles) -> Pen {

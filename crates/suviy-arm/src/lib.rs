@@ -16,7 +16,7 @@ mod space;
 #[cfg(test)]
 mod tests;
 pub use body::{Angles, Pose, FOREARM, HAND, JOINTS, PEN};
-pub use plan::Stroke;
+pub use plan::{Line, Mark, Stroke};
 pub use space::V;
 
 use body::Body;
@@ -70,6 +70,8 @@ pub struct Writer {
     pub pace: f32,
     /// How hard the pen is pressed, in newtons.
     pub press: f32,
+    /// How much the pressure wavers over words and letters, from 0 to 1.
+    pub uneven: f32,
     /// How well the slowness of the muscles is made up for, from 0 to 1.
     pub skill: f32,
     /// From a steady hand, 0, to a shaking one, 1.
@@ -85,6 +87,7 @@ impl Default for Writer {
             hold: Hold::Right,
             pace: 1.,
             press: 1.2,
+            uneven: 0.5,
             skill: 0.8,
             tremor: 0.1,
             tone: 0.2,
@@ -151,9 +154,8 @@ impl Frame {
 #[derive(Clone, Debug)]
 pub struct Motion {
     pub frames: Vec<Frame>,
-    /// What the pen left on the paper: `x`, `y` and the width of the line, with the time of
-    /// its beginning and how long it took.
-    pub strokes: Vec<Stroke>,
+    /// What the pen did on the paper.
+    pub strokes: Vec<Line>,
     body: Body,
     mirror: f32,
 }
@@ -188,6 +190,12 @@ impl Motion {
             .map(|[x, y]| [x * self.mirror, y])
             .collect()
     }
+    /// Where on the page the pen would be if hand and fingers were at ease. It goes where the
+    /// hand goes.
+    pub fn ease(&self, frame: &Frame) -> [f32; 2] {
+        let [x, y] = self.body.ease(&frame.joints);
+        [x * self.mirror, y]
+    }
     /// Its length in seconds.
     pub fn seconds(&self) -> f32 {
         self.frames.last().map_or(0., |f| f.at)
@@ -205,6 +213,7 @@ pub fn write(writer: &Writer, strokes: &[Stroke]) -> Motion {
     let writer = &Writer {
         pace: sane(writer.pace, 0.2, 4.),
         press: sane(writer.press, 0.1, 6.),
+        uneven: sane(writer.uneven, 0., 1.),
         skill: sane(writer.skill, 0., 1.),
         tremor: sane(writer.tremor, 0., 1.),
         tone: sane(writer.tone, 0., 1.),
@@ -217,7 +226,6 @@ pub fn write(writer: &Writer, strokes: &[Stroke]) -> Motion {
             .iter()
             .map(|p| [p[0] * mirror, p[1], p[2]])
             .collect(),
-        ..*s
     };
     let strokes: Vec<Stroke> = strokes.iter().map(turned).collect();
     let [way, fore] = writer.hold.ways();
@@ -318,7 +326,7 @@ pub fn write(writer: &Writer, strokes: &[Stroke]) -> Motion {
             muscles,
         });
     }
-    motion.strokes = left(&motion.frames, &goals, writer.press);
+    motion.strokes = lines(&motion.frames, &goals);
     motion
 }
 /// The same angle, as near as can be to another.
@@ -331,18 +339,30 @@ fn pair(pull: f32, tone: f32) -> Pair {
     [pull, -pull].map(|v| (rest + v).clamp(0., 1.))
 }
 /// The lines that the pen leaves where it touches.
-fn left(frames: &[Frame], goals: &[Goal], press: f32) -> Vec<Stroke> {
+fn lines(frames: &[Frame], goals: &[Goal]) -> Vec<Line> {
     let mut all = Vec::new();
     let marks = |f: &Frame| f.force > 0.06;
     let mut from = 0;
     for run in frames.chunk_by(|a, b| marks(a) == marks(b)) {
         if marks(&run[0]) && run.len() > 1 {
-            let points = run.iter().zip(&goals[from..]).map(|(f, goal)| {
-                let hard = (f.force / press).powf(0.3).clamp(0.35, 1.4);
-                [f.tip[0], f.tip[1], goal.width * hard]
-            });
-            all.push(Stroke {
-                points: points.collect(),
+            let speed = |i: usize| {
+                let [a, b] = [&run[i.max(1) - 1], &run[i.max(1)]];
+                (b.tip[0] - a.tip[0]).hypot(b.tip[1] - a.tip[1]) / STEP
+            };
+            let widths = goals[from..].iter().map(|g| g.width);
+            all.push(Line {
+                points: run
+                    .iter()
+                    .zip(widths)
+                    .map(|(f, w)| [f.tip[0], f.tip[1], w])
+                    .collect(),
+                marks: (0..run.len())
+                    .map(|i| Mark {
+                        force: run[i].force,
+                        speed: speed(i),
+                        pen: run[i].pen,
+                    })
+                    .collect(),
                 start: run[0].at,
                 seconds: run.len() as f32 * STEP,
             });

@@ -576,6 +576,12 @@ fn words_float_over_the_line_unless_the_hand_is_a_ruler() {
 #[test]
 fn a_hand_presses_and_the_table_answers() {
     let mut live = Live::default();
+    // As high as people write: a pen parts over a line that is much broader.
+    live.set(Options {
+        size: 9.,
+        ..Options::default()
+    })
+    .unwrap();
     live.set_text("Мамо");
     let mut ink = |under: &str, press| {
         let real = Real {
@@ -612,4 +618,29 @@ fn a_left_hand_smears_a_live_text() {
     };
     assert!(inked("left_side").unwrap() * 10 > inked("right").unwrap() * 12);
     assert!(inked("third").unwrap_err().contains("third"));
+}
+#[test]
+fn hurry_changes_a_live_text_on_paper() {
+    let mut live = Live::default();
+    live.set(Options {
+        size: 9.,
+        ..Options::default()
+    })
+    .unwrap();
+    live.set_text("Мамо");
+    let mut at = |pace| {
+        let real = Real {
+            dpi: 300.,
+            pace,
+            ..Real::default()
+        };
+        Ok::<_, String>(live.on_paper(&real)?.sheet.ink())
+    };
+    let calm = at(1.).unwrap();
+    assert!(
+        calm == at(1.).unwrap(),
+        "the same text is written the same way"
+    );
+    assert!(calm != at(2.).unwrap());
+    assert!(at(9.).unwrap_err().contains("pace"));
 }

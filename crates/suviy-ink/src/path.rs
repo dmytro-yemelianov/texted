@@ -17,18 +17,39 @@ impl Default for Hand {
         }
     }
 }
+/// How the tool touched the paper at one point of a stroke, where that is known.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Felt {
+    /// How hard it was pressed; 1 is ordinary.
+    pub press: f32,
+    /// How fast it went; 1 is in the middle of a long straight line.
+    pub speed: f32,
+    /// Over the page, towards the tool's other end: 0 for one that stands upright, almost 1 for
+    /// one that lies flat.
+    pub slant: [f32; 2],
+}
+/// A tool that is held as most are.
+pub(crate) const SLANT: f32 = 0.61;
+
 /// A hand at work on a text.
 pub struct Arm<'a> {
     hand: Hand,
     seed: u32,
     strokes: Vec<&'a Stroke>,
+    /// For each stroke, a [`Felt`] for each of its points, or none.
+    felt: Vec<Vec<Felt>>,
     /// The width of an ordinary line of this text, in millimetres.
     usual: f32,
     /// How far it has written, in millimetres.
     gone: f32,
 }
 impl<'a> Arm<'a> {
-    pub fn new(hand: Hand, seed: u32, strokes: impl IntoIterator<Item = &'a Stroke>) -> Self {
+    pub fn new(
+        hand: Hand,
+        seed: u32,
+        strokes: impl IntoIterator<Item = &'a Stroke>,
+        felt: Vec<Vec<Felt>>,
+    ) -> Self {
         let strokes: Vec<_> = strokes.into_iter().collect();
         let widths = || strokes.iter().flat_map(|s| s.iter()).map(|p| p[2]);
         let widths = || widths().filter(|w| w.is_finite() && *w > 0.);
@@ -41,6 +62,7 @@ impl<'a> Arm<'a> {
             },
             seed,
             strokes,
+            felt,
             usual: usual.max(1e-3),
             gone: 0.,
         }
@@ -61,6 +83,21 @@ impl<'a> Arm<'a> {
         let ends = [!self.stays(at), !self.stays(at + 1)];
         let mut touches = along(self.strokes[at], scale, ends);
         let long = touches.len();
+        let felt = self.felt.get(at);
+        if let Some(felt) = felt.filter(|f| !f.is_empty() && f.len() == self.strokes[at].len()) {
+            for touch in &mut touches {
+                let i = (touch.part as usize).min(felt.len() - 1);
+                let (a, b) = (felt[i], felt[(i + 1).min(felt.len() - 1)]);
+                let t = touch.part.fract();
+                let mix = |a: f32, b: f32| a + (b - a) * t;
+                touch.speed = mix(a.speed, b.speed);
+                touch.slant = [0, 1].map(|n| mix(a.slant[n], b.slant[n]));
+                touch.lean = (mix(a.press, b.press) * self.hand.press).clamp(0.05, 3.);
+                touch.press = touch.lean * self.broad(touch.half / scale);
+            }
+            self.gone += long as f32 / scale;
+            return touches;
+        }
         let wavers = 2. * self.hand.uneven;
         let wave = |salt: u32, x: f32| hills(self.seed ^ salt, x, 0.);
         let own = wave(0x51, at as f32 * 7.7);
@@ -85,14 +122,14 @@ impl<'a> Arm<'a> {
                 lean *= 1. - (0.12 + 0.2 * wavers) * (-to / 0.45).exp();
             }
             touch.lean = (lean * self.hand.press).clamp(0.15, 3.);
-            // A face has its broad lines where the hand presses.
-            let broad = (2. * touch.half / scale / self.usual)
-                .powf(0.35)
-                .clamp(0.7, 1.4);
-            touch.press *= touch.lean * broad;
+            touch.press *= touch.lean * self.broad(touch.half / scale);
         }
         self.gone += long as f32 / scale;
         touches
+    }
+    /// A face has its broad lines where the hand presses. `half` is half the width there.
+    fn broad(&self, half: f32) -> f32 {
+        (2. * half / self.usual).powf(0.35).clamp(0.7, 1.4)
     }
 }
 
@@ -113,6 +150,18 @@ pub struct Touch {
     pub turn: f32,
     /// How fast it goes; 1 is in the middle of a long straight line.
     pub speed: f32,
+    /// As in [`Felt`].
+    pub slant: [f32; 2],
+    /// Which point of the stroke it is, and how far on to the next.
+    part: f32,
+}
+impl Touch {
+    /// How far the tool is pushed ahead of its other end instead of being drawn after it, from
+    /// 0 to 1.
+    pub fn pushed(&self) -> f32 {
+        let along = self.to[0] * self.slant[0] + self.to[1] * self.slant[1];
+        (-along / SLANT).clamp(0., 1.)
+    }
 }
 /// Places a point apart along a stroke, for a sheet with `scale` points to a millimetre. `ends`
 /// tells whether the pen comes down at its beginning and goes up at its end.
@@ -121,17 +170,18 @@ fn along(stroke: &Stroke, scale: f32, ends: [bool; 2]) -> Vec<Touch> {
     const REACH: f32 = 0.12;
     let points: Vec<_> = stroke
         .iter()
-        .filter(|p| p.iter().all(|v| v.is_finite()))
-        .map(|p| p.map(|v| v * scale))
+        .enumerate()
+        .filter(|(_, p)| p.iter().all(|v| v.is_finite()))
+        .map(|(i, p)| [p[0] * scale, p[1] * scale, p[2] * scale, i as f32])
         .collect();
-    let mut places: Vec<[f32; 3]> = Vec::new();
+    let mut places: Vec<[f32; 4]> = Vec::new();
     let mut left = 0.;
     for pair in points.windows(2) {
         let long = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
         let mut at = left;
         while at < long {
             let t = at / long;
-            places.push([0, 1, 2].map(|i| pair[0][i] + (pair[1][i] - pair[0][i]) * t));
+            places.push([0, 1, 2, 3].map(|i| pair[0][i] + (pair[1][i] - pair[0][i]) * t));
             at += 1.;
         }
         left = at - long;
@@ -155,7 +205,7 @@ fn along(stroke: &Stroke, scale: f32, ends: [bool; 2]) -> Vec<Touch> {
             };
             let old = before.replace(to).unwrap_or(to);
             let turn = (old[0] * to[1] - old[1] * to[0]).atan2(old[0] * to[0] + old[1] * to[1]);
-            let [x, y, width] = places[i];
+            let [x, y, width, part] = places[i];
             // A hand slows down in a bend, and where it begins and ends.
             let bend = (turn.abs() * scale / 47.).cbrt();
             let [first, last] = [(ends[0], i), (ends[1], places.len() - 1 - i)]
@@ -171,6 +221,9 @@ fn along(stroke: &Stroke, scale: f32, ends: [bool; 2]) -> Vec<Touch> {
                 lean: 1.,
                 turn: turn.abs(),
                 speed: (0.45 + 0.55 * end.min(1.)) / (1. + 5. * bend),
+                // Whoever says no more is taken to hold it below the line.
+                slant: [0., SLANT],
+                part,
             }
         })
         .collect()

@@ -3,7 +3,7 @@
 //! blot, and a nib that is not fed fast enough splits its line in two.
 use crate::{
     paper::Sheet,
-    path::{Arm, Hand, Touch},
+    path::{Arm, Felt, Hand, Touch},
     pencil::disc,
     plane::{rows, Plane},
     random::Random,
@@ -123,6 +123,9 @@ pub struct Nib {
     ink: Ink,
     point: Point,
     pub hand: Hand,
+    /// What the hand did at each point of the strokes that are written next, for each stroke.
+    /// Without it the tool makes that up from their shape.
+    pub felt: Vec<Vec<Felt>>,
     seed: u32,
     chance: Random,
     /// Ink between the two halves of the point, from 0 to 1.
@@ -150,6 +153,7 @@ impl Nib {
             ink,
             point,
             hand: Hand::default(),
+            felt: Vec::new(),
             seed,
             chance: Random::new(u64::from(seed) << 8 | 9),
             film: 1.,
@@ -168,7 +172,12 @@ impl Nib {
             ink: Plane::new(width, height),
             torn: Plane::new(width, height),
         };
-        let mut arm = Arm::new(self.hand, self.seed, strokes);
+        let mut arm = Arm::new(
+            self.hand,
+            self.seed,
+            strokes,
+            std::mem::take(&mut self.felt),
+        );
         for at in 0..arm.len() {
             if !arm.stays(at) {
                 // While the pen is in the air, ink catches up.
@@ -190,7 +199,7 @@ impl Nib {
         let thirst = sheet.stock.thirst;
         let soft = (wet.ink.near(t.x, t.y) * (0.4 + thirst) + wet.torn.near(t.x, t.y)).min(1.);
         // The way up pushes the point into the sheet, the way down drags it.
-        let against = (-t.to[1]).max(0.);
+        let against = t.pushed();
         let ahead = [t.x + t.to[0] * 2., t.y + t.to[1] * 2.];
         let hill = (sheet.relief.near(ahead[0], ahead[1]) - sheet.relief.near(t.x, t.y)).max(0.);
         let rub = (0.25 + 5. * hill + 1.1 * soft) * (0.35 + against) * self.point.sharp;

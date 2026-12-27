@@ -20,7 +20,7 @@ pub use ballpoint::{Ballpoint, Refill};
 pub use nib::{Ink, Nib, Point};
 pub use palm::{Grip, Loose, Palm, Timed};
 pub use paper::{Sheet, Stock};
-pub use path::Hand;
+pub use path::{Felt, Hand};
 pub use pencil::Pencil;
 
 /// One movement of a tool without lifting it: `x`, `y` and the width of its line there.

@@ -14,7 +14,6 @@ fn loops(long: f32, rows: usize) -> Vec<Stroke> {
                 [x, y, 0.4]
             })
             .collect(),
-        ..Stroke::default()
     };
     (0..rows)
         .flat_map(|row| (0..(long / 16.) as usize).map(move |i| word(row, 16. * i as f32)))
@@ -22,9 +21,11 @@ fn loops(long: f32, rows: usize) -> Vec<Stroke> {
 }
 /// How far the pen strayed from what it was told, on average.
 fn off(writer: &Writer) -> f32 {
-    let strokes = loops(48., 1);
+    strayed(writer, &loops(48., 1))
+}
+fn strayed(writer: &Writer, strokes: &[Stroke]) -> f32 {
     let points: Vec<_> = strokes.iter().flat_map(|s| s.points.clone()).collect();
-    let motion = write(writer, &strokes);
+    let motion = write(writer, strokes);
     let made = motion.strokes.iter().flat_map(|s| &s.points);
     let near = |p: &[f32; 3]| {
         let all = points.windows(2).map(|w| {
@@ -42,6 +43,7 @@ const CALM: Writer = Writer {
     hold: Hold::Right,
     pace: 1.,
     press: 1.2,
+    uneven: 0.,
     skill: 1.,
     tremor: 0.,
     tone: 0.2,
@@ -190,15 +192,12 @@ fn strange_strokes_do_no_harm() {
         Stroke::default(),
         Stroke {
             points: vec![[f32::NAN; 3]],
-            ..Stroke::default()
         },
         Stroke {
             points: vec![[1., 1., 0.4]],
-            ..Stroke::default()
         },
         Stroke {
             points: vec![[1., 1., 0.4]; 5],
-            ..Stroke::default()
         },
     ];
     let wild = Writer {
@@ -213,4 +212,73 @@ fn strange_strokes_do_no_harm() {
         .iter()
         .all(|f| f.tip.iter().all(|v| v.is_finite())));
     assert!(!motion.strokes.is_empty());
+}
+#[test]
+fn lines_tell_how_the_pen_touched() {
+    let of = |uneven, hold| {
+        let writer = Writer {
+            uneven,
+            hold,
+            ..CALM
+        };
+        write(&writer, &loops(96., 1))
+    };
+    let spread = |motion: &Motion| {
+        let lines = motion.strokes.iter();
+        // The middle of each line, where the pen neither lands nor leaves.
+        let all: Vec<f32> = lines
+            .flat_map(|l| &l.marks[l.marks.len() / 5..l.marks.len() * 4 / 5])
+            .map(|m| m.force)
+            .collect();
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        (all.iter().map(|f| (f - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt()
+    };
+    let (even, uneven) = (of(0., Hold::Right), of(1., Hold::Right));
+    assert!(
+        spread(&uneven) > 1.5 * spread(&even),
+        "{} {}",
+        spread(&uneven),
+        spread(&even)
+    );
+    for line in &even.strokes {
+        assert_eq!(line.points.len(), line.marks.len());
+        assert!(line.marks.iter().all(|m| m.speed < 300. && m.force > 0.));
+        assert!(line.marks.iter().all(|m| m.pen[0] > 0.1 && m.pen[2] > 0.5));
+    }
+    // A left hand leans the pen to the other side.
+    let left = of(0., Hold::LeftSide);
+    assert!(left
+        .strokes
+        .iter()
+        .flat_map(|l| &l.marks)
+        .all(|m| m.pen[0] < -0.1));
+}
+#[test]
+fn the_ease_follows_the_pen() {
+    for (_, hold) in Hold::ALL {
+        let motion = write(&Writer { hold, ..CALM }, &loops(96., 2));
+        for f in motion.frames.iter().filter(|f| f.force > 0.) {
+            let [x, y] = motion.ease(f);
+            assert!(
+                (x - f.tip[0]).hypot(y - f.tip[1]) < 32.,
+                "{hold:?} {x} {y} {:?}",
+                f.tip
+            );
+        }
+    }
+}
+#[test]
+fn the_hand_goes_along_with_a_long_sweep() {
+    // An arc 70 mm high and 50 wide.
+    let points = (0..=400).map(|i| {
+        let (sin, cos) = (i as f32 / 400. * 4.5).sin_cos();
+        [25. * cos, 35. * sin, 0.4]
+    });
+    let sweep = [Stroke {
+        points: points.collect(),
+    }];
+    for (_, hold) in Hold::ALL {
+        let off = strayed(&Writer { hold, ..CALM }, &sweep);
+        assert!(off < 0.3, "{hold:?} {off}");
+    }
 }

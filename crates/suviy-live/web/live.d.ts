@@ -59,6 +59,8 @@ export interface Real {
   press?: number;
   /** How much its pressure wavers, 0 to 1; 0.5 unless said. */
   uneven?: number;
+  /** How fast the hand writes, 0.3 to 3; 1 unless said. Hurry spoils letters. */
+  pace?: number;
   /** Which hand writes and how it is held; a left one may smear. `right` unless said. */
   hand?: 'right' | 'left' | 'left_side' | 'left_hook';
   quality?: 'good' | 'plain' | 'cheap' | 'dying';

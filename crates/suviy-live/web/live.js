@@ -99,7 +99,7 @@ class Live {
   get svg() { return this.#engine.read(this.#engine.wasm.live_svg(this.#at)); }
 
   /**
-   * The text as a real pen leaves it: `{ dpi, unit, stock, under, press, uneven, hand, quality,
+   * The text as a real pen leaves it: `{ dpi, unit, stock, under, press, uneven, pace, hand, quality,
    * ink, color, sheet }`. Gives an ImageData and its place `[x, y, width, height]` in the unit of the options, or without
    * `sheet` only the ink, to lay over a form.
    */
