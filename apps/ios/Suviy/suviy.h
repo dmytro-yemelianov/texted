@@ -39,6 +39,23 @@ int32_t suviy_ink(SuviyReader *reader);
 void suviy_set_ink(SuviyReader *reader, uintptr_t ink);
 char *suviy_ink_name(uintptr_t ink);
 uint32_t suviy_ink_colour(SuviyReader *reader, uintptr_t ink);  // on this paper, 0xRRGGBB
+// What the hand writes with: its own pen, a ballpoint, a gel pen or a pencil.
+uintptr_t suviy_tool(SuviyReader *reader);
+void suviy_set_tool(SuviyReader *reader, uintptr_t tool);
+char *suviy_tool_name(uintptr_t tool);
+// Gives `take` a letter by the tool: the ink on each pixel, row by row, in a line `size` high.
+void suviy_tool_sample(uintptr_t tool, float size, void *context,
+                       void (*take)(void *context, const uint8_t *ink, uintptr_t width, uintptr_t height));
+// The paper: plain, lines or squares; warm is 1, white 0, another colour -1.
+uintptr_t suviy_ruling(SuviyReader *reader);
+void suviy_set_ruling(SuviyReader *reader, uintptr_t ruling);
+char *suviy_ruling_name(uintptr_t ruling);
+int32_t suviy_warm(SuviyReader *reader);
+void suviy_set_warm(SuviyReader *reader, bool warm);
+// How far capitals sweep out; -1 if this hand's capitals do not.
+int32_t suviy_flourishes(SuviyReader *reader);
+void suviy_set_flourishes(SuviyReader *reader, uintptr_t flourishes);
+char *suviy_flourishes_name(uintptr_t flourishes);
 // The paper's colour, 0xRRGGBB.
 uint32_t suviy_paper(SuviyReader *reader);
 void suviy_set_active(SuviyReader *reader, bool active);

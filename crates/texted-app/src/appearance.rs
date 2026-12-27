@@ -2,6 +2,7 @@
 use crate::framebuffer::Framebuffer;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+pub use suviy_hand::Tool;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -449,9 +450,33 @@ impl EditorInitialSettings {
     }
 }
 
+/// What is printed on the page under handwriting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Paper {
+    #[default]
+    Plain,
+    Lines,
+    Grid,
+}
+impl Paper {
+    pub const ALL: [Self; 3] = [Self::Plain, Self::Lines, Self::Grid];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "Чистий",
+            Self::Lines => "У лінійку",
+            Self::Grid => "У клітинку",
+        }
+    }
+    fn is_plain(&self) -> bool {
+        *self == Self::Plain
+    }
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
+    #[serde(skip_serializing_if = "Paper::is_plain")]
+    pub paper: Paper,
     pub editor_render: EditorRender,
     pub vector_typography: VectorTypography,
     /// Show independently configured drop caps while editing.
@@ -480,6 +505,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             version: 1,
+            paper: Paper::Plain,
             editor_render: EditorRender::Pixel,
             vector_typography: VectorTypography::default(),
             editor_initials: false,
@@ -719,9 +745,15 @@ pub struct VectorTypography {
     /// Whether letters typed faster are also written faster.
     #[serde(skip_serializing_if = "is_true")]
     pub typing_pace: bool,
+    /// What the handwriting is written with.
+    #[serde(skip_serializing_if = "is_own_pen")]
+    pub tool: Tool,
     /// The spirals that chancery capitals grow.
     #[serde(skip_serializing_if = "Flourishes::is_default")]
     pub flourishes: Flourishes,
+}
+fn is_own_pen(v: &Tool) -> bool {
+    *v == Tool::Pen
 }
 fn is_true(v: &bool) -> bool {
     *v
@@ -741,6 +773,7 @@ impl Default for VectorTypography {
             nib_tilt: 0,
             writing_speed: 0,
             typing_pace: true,
+            tool: Tool::default(),
             flourishes: Flourishes::default(),
         }
     }
@@ -1098,6 +1131,7 @@ mod editor_vector_compatibility {
             line_spacing: 999,
             kerning: false,
             ligatures: false,
+            tool: Tool::Gel,
             nib_tilt: 200,
             writing_speed: 200,
             typing_pace: false,

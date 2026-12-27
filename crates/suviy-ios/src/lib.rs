@@ -142,6 +142,18 @@ readers! {
     /// The chosen ink, or -1 for another colour.
     suviy_ink(reader) -> i32 { reader.ink().map_or(-1, |ink| ink as i32) }
     suviy_set_ink(reader, ink: usize) { reader.set_ink(ink) }
+    /// What the hand writes with: its own pen first, then ballpoint, gel and pencils.
+    suviy_tool(reader) -> usize { reader.tool() }
+    suviy_set_tool(reader, tool: usize) { reader.set_tool(tool) }
+    /// Plain, lines or squares.
+    suviy_ruling(reader) -> usize { reader.ruling() }
+    suviy_set_ruling(reader, ruling: usize) { reader.set_ruling(ruling) }
+    /// 1 for warm paper, 0 for white, -1 for another colour.
+    suviy_warm(reader) -> i32 { reader.warm().map_or(-1, i32::from) }
+    suviy_set_warm(reader, warm: bool) { reader.set_warm(warm) }
+    /// How far capitals sweep out, or -1 if this hand's capitals do not.
+    suviy_flourishes(reader) -> i32 { reader.flourishes().map_or(-1, |sweeps| sweeps as i32) }
+    suviy_set_flourishes(reader, sweeps: usize) { reader.set_flourishes(sweeps) }
     /// An ink on this paper, 0xRRGGBB.
     suviy_ink_colour(reader, ink: usize) -> u32 { reader.ink_colour(ink) }
     /// The paper's colour, 0xRRGGBB.
@@ -230,10 +242,36 @@ readers! {
 pub extern "C" fn suviy_hand_name(hand: usize) -> *mut c_char {
     embedded::hand(hand).map_or(ptr::null_mut(), |(_, name)| text(name.into()))
 }
-/// What an ink is called, or null after the last; free it with `suviy_free`.
+/// Functions that name the choices of a list; null after the last. Free it with `suviy_free`.
+macro_rules! names {
+    ($($name:ident: $of:path)+) => {$(
+        #[no_mangle]
+        pub extern "C" fn $name(index: usize) -> *mut c_char {
+            $of(index).map_or(ptr::null_mut(), |name| text(name.into()))
+        }
+    )+};
+}
+names! {
+    suviy_ink_name: embedded::ink_name
+    suviy_tool_name: embedded::tool_name
+    suviy_ruling_name: embedded::ruling_name
+    suviy_flourishes_name: embedded::flourishes_name
+}
+/// Gives `take` a letter written by a tool: how much ink lies on each pixel, from 0 to 255,
+/// row by row. The line is `size` pixels high.
+///
+/// # Safety
+/// `take(context, ink, width, height)` must only read the ink during the call.
 #[no_mangle]
-pub extern "C" fn suviy_ink_name(ink: usize) -> *mut c_char {
-    embedded::ink_name(ink).map_or(ptr::null_mut(), |name| text(name.into()))
+pub unsafe extern "C" fn suviy_tool_sample(
+    tool: usize,
+    size: f32,
+    context: *mut c_void,
+    take: extern "C" fn(*mut c_void, *const u8, usize, usize),
+) {
+    if let Some((width, height, ink)) = embedded::tool_sample(tool, size) {
+        take(context, ink.as_ptr(), width as usize, height as usize);
+    }
 }
 /// The outlines of a hand's own name, written by it with letters of this size.
 fn sample(hand: usize, size: f32) -> Vec<Vec<[f32; 2]>> {
@@ -319,5 +357,16 @@ mod tests {
             assert!((40. ..400.).contains(&right), "{hand}: {right}");
         }
         assert!(sample(hands.len(), 30.).is_empty());
+    }
+    #[test]
+    fn every_tool_has_a_name_and_a_sample() {
+        let tools = (0..).map_while(embedded::tool_name).count();
+        assert_eq!(tools, 7);
+        for tool in 0..tools {
+            let (width, height, ink) = embedded::tool_sample(tool, 60.).unwrap();
+            assert_eq!(ink.len(), (width * height) as usize);
+            assert!(ink.iter().any(|&i| i > 100), "{tool}");
+        }
+        assert!(embedded::tool_sample(tools, 60.).is_none());
     }
 }

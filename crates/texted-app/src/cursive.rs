@@ -128,6 +128,7 @@ pub(crate) mod tests {
             em,
             style,
             Default::default(),
+            Default::default(),
         )
     }
 
@@ -263,9 +264,15 @@ pub(crate) mod tests {
                 0,
             );
             let writer = writer.unwrap();
-            let join =
-                crate::hands::connection(&writer, (3, style), (0, style), 96., Default::default())
-                    .unwrap();
+            let join = crate::hands::connection(
+                &writer,
+                (3, style),
+                (0, style),
+                96.,
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
             (amount(&render('/', 3, 96., style)[0]), amount(&join))
         };
         let (round, broad) = (ink(0.), ink(1.));

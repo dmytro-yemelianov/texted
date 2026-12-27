@@ -76,6 +76,11 @@ fn hurry(pace: u8) -> f32 {
     f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE)
 }
 impl VectorFont {
+    /// The foot of the letters under the top of their line, in pixels, for a hand.
+    pub(crate) fn baseline(&self) -> Option<f32> {
+        let face = self.face.as_ref()?;
+        Some(face.baseline() * self.settings.pixels())
+    }
     pub fn new(mut settings: VectorTypography) -> Self {
         settings.normalize();
         Self {
@@ -371,7 +376,15 @@ impl VectorFont {
                 let Some(face) = &self.face else { return };
                 if self.crosses.get(&key).is_none() {
                     let [width, top, owner] = sizes;
-                    let mask = hands::cross(face, over, [width, top], seed, em, owner);
+                    let mask = hands::cross(
+                        face,
+                        over,
+                        [width, top],
+                        seed,
+                        em,
+                        owner,
+                        self.settings.tool,
+                    );
                     let cost = mask.as_ref().map_or(0, |mask| {
                         mask.coverage.capacity() + mask.pen.as_ref().map_or(0, |p| p.plan.bytes())
                     });
@@ -413,6 +426,7 @@ impl VectorFont {
         let shaped = self.shape_hiding(text, hidden.clone());
         let em = self.settings.pixels();
         let plain_style = crate::cursive::style(&self.settings);
+        let tool = self.settings.tool;
         let chars: Vec<_> = text.chars().collect();
         let mut marked = if self.face.is_some() {
             self.marked(text, chars.len(), (line, source_col))
@@ -459,6 +473,7 @@ impl VectorFont {
                         size,
                         style(pace),
                         look(at),
+                        tool,
                     );
                     let cost = layers
                         .iter()
@@ -491,7 +506,9 @@ impl VectorFont {
                     if self.connections.get(&key).is_none() {
                         let this = (seed, style(pace));
                         let next = (other.0, style(other.1));
-                        if let Some(mask) = hands::connection(&writer, this, next, size, look(at)) {
+                        if let Some(mask) =
+                            hands::connection(&writer, this, next, size, look(at), tool)
+                        {
                             let cost =
                                 mask.coverage.capacity() + mask.pen.as_ref().unwrap().plan.bytes();
                             self.connections.insert(key, mask, cost);
@@ -702,7 +719,15 @@ impl VectorFont {
                 let key = (Over::Caret, [0, (top * 10.) as i32, 0], seed);
                 if self.crosses.get(&key).is_none() {
                     let Some(face) = &self.face else { return };
-                    let mask = hands::cross(face, Over::Caret, [0., top], seed, em, 0.);
+                    let mask = hands::cross(
+                        face,
+                        Over::Caret,
+                        [0., top],
+                        seed,
+                        em,
+                        0.,
+                        self.settings.tool,
+                    );
                     let cost = mask.as_ref().map_or(0, |mask| {
                         mask.coverage.capacity() + mask.pen.as_ref().map_or(0, |p| p.plan.bytes())
                     });

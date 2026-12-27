@@ -87,33 +87,54 @@ fn drift(seed: u32, at: f32) -> f32 {
 /// How dense the ink lies on the paper.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Tone {
-    pub(super) seed: u32,
-    /// How much paler it may get.
-    pub(super) pale: f32,
+    pub(crate) seed: u32,
     /// The height of small letters in pixels.
-    pub(super) unit: f32,
+    pub(crate) unit: f32,
+    pub(crate) coat: Coat,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Coat {
+    /// Ink from a nib, which pools and runs dry; `pale` tells how pale it may get.
+    Fluid { pale: f32 },
+    /// The thick paste of a ballpoint, which skips here and there.
+    Paste,
+    /// Graphite, which stays on the top of the paper's tooth.
+    Graphite { dark: f32, tooth: f32 },
 }
 impl Tone {
+    /// Smooth spots from −1 to 1, `scale` pixels large.
+    fn spot(&self, [x, y]: [f32; 2], scale: f32, seed: u32) -> f32 {
+        let (x, y) = (x / scale, y / scale);
+        let (column, row) = (x.floor(), y.floor());
+        let value = |dx: f32, dy: f32| {
+            let cell = hash((column + dx) as i32 as u32).wrapping_add((row + dy) as i32 as u32);
+            noise(self.seed ^ seed ^ hash(cell))
+        };
+        let (tx, ty) = (ease(x - column), ease(y - row));
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        mix(
+            mix(value(0., 0.), value(1., 0.), tx),
+            mix(value(0., 1.), value(1., 1.), tx),
+            ty,
+        )
+    }
     /// The share of full ink at a pixel of the writing.
     pub fn at(&self, x: f32, y: f32) -> f32 {
-        let spot = |scale: f32, seed: u32| {
-            let (x, y) = (x / scale, y / scale);
-            let (column, row) = (x.floor(), y.floor());
-            let value = |dx: f32, dy: f32| {
-                let cell = hash((column + dx) as i32 as u32).wrapping_add((row + dy) as i32 as u32);
-                noise(self.seed ^ seed ^ hash(cell))
-            };
-            let (tx, ty) = (ease(x - column), ease(y - row));
-            let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
-            mix(
-                mix(value(0., 0.), value(1., 0.), tx),
-                mix(value(0., 1.), value(1., 1.), tx),
-                ty,
-            )
-        };
         // Pools as large as a letter's bowl, and the grain of the paper.
-        let pools = spot(0.6 * self.unit, 0x61);
-        let grain = spot((0.05 * self.unit).max(1.), 0x62);
-        1. - self.pale * (0.5 + 0.5 * (0.65 * pools + 0.35 * grain))
+        let pools = self.spot([x, y], 0.6 * self.unit, 0x61);
+        let grain = self.spot([x, y], (0.05 * self.unit).max(1.), 0x62);
+        match self.coat {
+            Coat::Fluid { pale } => 1. - pale * (0.5 + 0.5 * (0.65 * pools + 0.35 * grain)),
+            Coat::Paste => {
+                let skip = self.spot([x, y], (0.11 * self.unit).max(1.), 0x63);
+                let skip = ease(((skip - 0.45) / 0.4).clamp(0., 1.));
+                (0.95 - 0.07 * pools - 0.05 * grain - 0.3 * skip).min(1.)
+            }
+            Coat::Graphite { dark, tooth } => {
+                let coarse = self.spot([x, y], (0.09 * self.unit).max(1.3), 0x64);
+                let hollow = ease((0.5 + 0.9 * (0.6 * grain + 0.4 * coarse)).clamp(0., 1.));
+                dark * (0.95 + 0.05 * pools) * (1. - tooth * hollow)
+            }
+        }
     }
 }

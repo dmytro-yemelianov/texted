@@ -2,7 +2,7 @@
 //! The iOS app uses it through `suviy-ios`.
 use crate::{
     app::{App, Shell},
-    appearance::{Appearance, EditorRender, Theme, VectorFontFamily},
+    appearance::{Appearance, EditorRender, Flourishes, Paper, Theme, Tool, VectorFontFamily},
     cursor_ui::Shape,
     events::{Event, WindowEvent},
     gpu,
@@ -64,6 +64,8 @@ pub fn hand(index: usize) -> Option<(&'static str, &'static str)> {
     HANDS.get(index).map(|(_, id, name)| (*id, *name))
 }
 /// Inks by name, each for light paper and for dark; the first is the theme's own.
+/// The warm paper, light and dark. White paper is the theme's own.
+const WARM: [u32; 2] = [0xfaf3e3, 0x26211a];
 const INKS: [(&str, [u32; 2]); 6] = [
     ("Звичайне", [0x202020, 0xd4d4d4]),
     ("Синє", [0x1d3c8f, 0x8fb0ff]),
@@ -72,8 +74,35 @@ const INKS: [(&str, [u32; 2]); 6] = [
     ("Червоне", [0x9b1c1c, 0xff9d94]),
     ("Сепія", [0x6b4423, 0xd9b38c]),
 ];
+pub fn tool_name(index: usize) -> Option<&'static str> {
+    Tool::ALL.get(index).map(|tool| tool.name())
+}
+pub fn ruling_name(index: usize) -> Option<&'static str> {
+    Paper::ALL.get(index).map(|paper| paper.name())
+}
+pub fn flourishes_name(index: usize) -> Option<&'static str> {
+    Flourishes::ALL.get(index).map(|sweeps| sweeps.name())
+}
+/// A letter by a tool, in a line `size` pixels high: its width, its height and how much ink
+/// lies on each pixel.
+pub fn tool_sample(index: usize, size: f32) -> Option<(u32, u32, Vec<u8>)> {
+    let tool = *Tool::ALL.get(index)?;
+    let (face, style) = (suviy_hand::hands::cursive(), Default::default());
+    let look = Default::default();
+    let ink = crate::hands::render(face, 'в', Default::default(), 3, size, style, look, tool);
+    let ink = ink.first()?;
+    Some((ink.width, ink.height, ink.coverage.clone()))
+}
 pub fn ink_name(index: usize) -> Option<&'static str> {
     INKS.get(index).map(|ink| ink.0)
+}
+fn put_paper(look: &mut Appearance, warm: bool) {
+    if warm {
+        let colour = WARM[usize::from(look.theme == Theme::ModernDark)];
+        look.colors.insert("bg".into(), format!("#{colour:06x}"));
+    } else {
+        look.colors.remove("bg");
+    }
 }
 fn put_ink(look: &mut Appearance, index: usize) {
     if index == 0 {
@@ -203,14 +232,62 @@ impl Reader {
             Theme::ModernLight
         };
         if self.app.settings().theme != theme {
-            let ink = self.ink();
+            let (ink, warm) = (self.ink(), self.warm());
             self.app.restyle(|look| {
                 look.theme = theme;
                 // A colour of the reader's own, which is no ink here, stays.
                 if let Some(ink) = ink {
                     put_ink(look, ink);
                 }
+                if let Some(warm) = warm {
+                    put_paper(look, warm);
+                }
             });
+        }
+    }
+    /// Whether the paper is warm rather than white, unless its colour is another.
+    pub fn warm(&self) -> Option<bool> {
+        let Some(colour) = self.app.settings().colors.get("bg") else {
+            return Some(false);
+        };
+        let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).ok()?;
+        WARM.contains(&colour).then_some(true)
+    }
+    pub fn set_warm(&mut self, warm: bool) {
+        if self.warm() != Some(warm) {
+            self.app.restyle(|look| put_paper(look, warm));
+        }
+    }
+    /// What is printed on the paper, by its place in `Paper::ALL`.
+    pub fn ruling(&self) -> usize {
+        self.app.settings().paper as usize
+    }
+    pub fn set_ruling(&mut self, index: usize) {
+        if let Some(paper) = Paper::ALL.get(index) {
+            self.app.restyle(|look| look.paper = *paper);
+        }
+    }
+    /// What the hand writes with, by its place in `Tool::ALL`.
+    pub fn tool(&self) -> usize {
+        self.app.settings().vector_typography.tool as usize
+    }
+    pub fn set_tool(&mut self, index: usize) {
+        if let Some(tool) = Tool::ALL.get(index).filter(|_| index != self.tool()) {
+            self.app.restyle(|look| look.vector_typography.tool = *tool);
+        }
+    }
+    /// How far capitals sweep out, by its place in `Flourishes::ALL`; nothing if this hand's
+    /// capitals have no sweeps.
+    pub fn flourishes(&self) -> Option<usize> {
+        let typography = &self.app.settings().vector_typography;
+        crate::hands::face(typography.family)
+            .is_some_and(|face| face.flourishes())
+            .then_some(typography.flourishes as usize)
+    }
+    pub fn set_flourishes(&mut self, index: usize) {
+        if let Some(sweeps) = Flourishes::ALL.get(index) {
+            self.app
+                .restyle(|look| look.vector_typography.flourishes = *sweeps);
         }
     }
     /// The chosen hand's place for `hand`, unless the text is set in something else.
@@ -489,9 +566,12 @@ mod tests {
                 };
                 0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0) + 0.05
             };
-            for ink in 0..INKS.len() {
-                let (a, b) = (light(reader.ink_colour(ink)), light(reader.paper()));
-                assert!(a.max(b) / a.min(b) > 7.0, "ink {ink} is hard to read");
+            for warm in [true, false] {
+                reader.set_warm(warm);
+                for ink in 0..INKS.len() {
+                    let (a, b) = (light(reader.ink_colour(ink)), light(reader.paper()));
+                    assert!(a.max(b) / a.min(b) > 7.0, "ink {ink} is hard to read");
+                }
             }
         }
         reader.set_ink(1);
@@ -500,14 +580,28 @@ mod tests {
         reader.set_ink(9);
         assert_eq!((reader.hand(), reader.ink()), (Some(2), Some(1)));
         assert_eq!(text(&reader), 0x8fb0ff);
+        reader.set_warm(true);
+        assert_eq!(reader.paper(), WARM[1]);
+        assert_eq!(reader.flourishes(), None, "bastarda has no sweeps");
+        reader.set_tool(5);
+        reader.set_ruling(2);
+        assert_eq!((reader.tool(), reader.ruling()), (5, 2));
         reader.set_dark(false);
         assert_eq!((reader.ink(), text(&reader)), (Some(1), 0x1d3c8f));
+        assert_eq!((reader.warm(), reader.paper()), (Some(true), WARM[0]));
+        reader.set_hand(1);
+        reader.set_flourishes(3);
+        assert_eq!(reader.flourishes(), Some(3));
+        reader.set_hand(2);
         settle(&mut reader);
         let kept = root.join("appearance.json");
         let until = Instant::now() + std::time::Duration::from_secs(20);
         loop {
             let saved = std::fs::read_to_string(&kept).unwrap_or_default();
-            if saved.contains("bastarda") && saved.contains("#1d3c8f") {
+            if ["bastarda", "#1d3c8f", "pencil_2b", "grid", "grand"]
+                .iter()
+                .all(|kept| saved.contains(kept))
+            {
                 break;
             }
             assert!(Instant::now() < until, "{saved}");

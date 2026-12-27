@@ -205,9 +205,26 @@ final class WritingTests: XCTestCase {
         wait { hand.isSelected && ink.isSelected && !self.paper.label.hasSuffix(", 100 %") }
         Thread.sleep(forTimeInterval: 1)
         keep("look")
+        let pencil = app.buttons["Олівець 2B"], lines = app.buttons["Папір: у лінійку"], warm = app.buttons["Кремовий папір"]
+        pencil.tap()
+        lines.tap()
+        warm.tap()
+        wait { pencil.isSelected && lines.isSelected && warm.isSelected }
+        XCTAssertFalse(app.segmentedControls.buttons["Пишні"].exists)
+        app.buttons["Канцелярський"].tap()
+        let rich = app.segmentedControls.buttons["Пишні"]
+        XCTAssertTrue(rich.waitForExistence(timeout: 5))
+        rich.tap()
+        wait { rich.isSelected }
+        Thread.sleep(forTimeInterval: 1)
+        keep("look-paper")
+        app.segmentedControls.buttons["Скромні"].tap()
+        app.buttons["Перо"].tap()
+        app.buttons["Папір: чистий"].tap()
+        app.buttons["Білий папір"].tap()
         app.buttons["Почерк"].tap()
         app.buttons["Звичайне"].tap()
-        wait { !hand.isSelected && !ink.isSelected }
+        wait { !hand.isSelected && !ink.isSelected && !pencil.isSelected && !lines.isSelected && !warm.isSelected }
     }
 
     func testTheLookIsChosenOnThePage() throws {

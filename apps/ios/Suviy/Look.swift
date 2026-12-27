@@ -1,17 +1,22 @@
 import UIKit
 
-/// How the text looks: the hand that writes it, its size and its ink. Every choice shows on the
-/// page at once.
+/// How the text looks: the hand, what it holds, the size, the ink and the paper. Every choice
+/// shows on the page at once.
 final class Look: UIViewController {
     static let name = "Вигляд тексту"
     static var picture: UIImage? { UIImage(systemName: "textformat") }
-    private static let height = 304.0
+    private var height: Double { flourishes.isHidden ? 392 : 432 }
+    private static let low = UISheetPresentationController.Detent.Identifier("low")
 
     private weak var paper: Paper?
     /// The keyboard was there before and comes back.
     private let wrote: Bool
     private var hands: [UIButton] = []
     private var inks: [UIButton] = []
+    private var tools: [UIButton] = []
+    private var rulings: [UIButton] = []
+    private var tints: [UIButton] = []
+    private let flourishes = UISegmentedControl()
     private let size = UISlider()
     private var reader: OpaquePointer? { paper?.reader }
 
@@ -19,9 +24,10 @@ final class Look: UIViewController {
         self.paper = paper
         wrote = paper.isFirstResponder
         super.init(nibName: nil, bundle: nil)
+        flourishes.isHidden = paper.reader.map { suviy_flourishes($0) < 0 } ?? true
         if let button, paper.traitCollection.userInterfaceIdiom != .phone {
             modalPresentationStyle = .popover
-            preferredContentSize = CGSize(width: 360, height: Look.height)
+            preferredContentSize = CGSize(width: 380, height: height)
             popoverPresentationController?.sourceItem = button
             settle(popoverPresentationController?.adaptiveSheetPresentationController)
         } else {
@@ -34,9 +40,8 @@ final class Look: UIViewController {
 
     /// Low enough to leave the text in sight, and the text keeps its colours.
     private func settle(_ sheet: UISheetPresentationController?) {
-        let low = UISheetPresentationController.Detent.Identifier("low")
-        sheet?.detents = [.custom(identifier: low) { min(Look.height, $0.maximumDetentValue * 0.7) }]
-        sheet?.largestUndimmedDetentIdentifier = low
+        sheet?.detents = [.custom(identifier: Look.low) { [weak self] in min(self?.height ?? 0, $0.maximumDetentValue * 0.6) }]
+        sheet?.largestUndimmedDetentIdentifier = Look.low
         sheet?.prefersGrabberVisible = true
     }
 
@@ -49,7 +54,7 @@ final class Look: UIViewController {
             let hand = hands.count
             let button = button(name) { [weak self] in self?.change { suviy_set_hand($0, UInt(hand)) } }
             button.contentHorizontalAlignment = .leading
-            button.heightAnchor.constraint(equalToConstant: 54).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 46).isActive = true
             button.configurationUpdateHandler = { button in
                 button.configuration?.background.backgroundColor = button.isSelected ? .tertiarySystemFill : .clear
             }
@@ -66,6 +71,21 @@ final class Look: UIViewController {
             hands.append(button)
             rows.append(button)
         }
+        rows.append(sweeps())
+        while let name = paper?.message(suviy_tool_name(UInt(tools.count))) {
+            let tool = tools.count
+            let button = button(name) { [weak self] in self?.change { suviy_set_tool($0, UInt(tool)) } }
+            button.configuration?.image = Look.stroke(tool)
+            button.configuration?.contentInsets = .zero
+            // The pencils differ by their hardness.
+            let short = tool < 3 ? ["Перо", "Кулька", "Гель"][tool] : name.components(separatedBy: " ").last ?? name
+            button.configuration?.attributedTitle = AttributedString(
+                short, attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 11, weight: .medium)]))
+            button.configuration?.imagePlacement = .top
+            button.configuration?.imagePadding = 1
+            tools.append(plated(button, 52))
+        }
+        rows.append(line(tools))
         rows.append(sizes())
         while let name = paper?.message(suviy_ink_name(UInt(inks.count))) {
             let ink = inks.count
@@ -75,13 +95,24 @@ final class Look: UIViewController {
             button.configurationUpdateHandler = { $0.configuration?.background.backgroundColor = .clear }
             inks.append(button)
         }
-        let row = UIStackView(arrangedSubviews: inks)
-        row.distribution = .fillEqually
-        rows.append(row)
+        rows.append(line(inks))
+        while let name = paper?.message(suviy_ruling_name(UInt(rulings.count))) {
+            let ruling = rulings.count
+            let button = button("Папір: \(name.lowercased())") { [weak self] in self?.change { suviy_set_ruling($0, UInt(ruling)) } }
+            button.configuration?.image = Look.sheet(ruling)
+            rulings.append(plated(button, 44))
+        }
+        for (warm, name) in [(false, "Білий папір"), (true, "Кремовий папір")] {
+            let button = button(name) { [weak self] in self?.change { suviy_set_warm($0, warm) } }
+            button.configurationUpdateHandler = { $0.configuration?.background.backgroundColor = .clear }
+            button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            tints.append(button)
+        }
+        rows.append(line(rulings + tints))
         let stack = UIStackView(arrangedSubviews: rows)
         stack.axis = .vertical
         stack.spacing = 4
-        stack.setCustomSpacing(12, after: rows[rows.count - 3])
+        stack.setCustomSpacing(10, after: hands[hands.count - 1])
         // A phone on its side is lower than the sheet.
         let scroll = UIScrollView()
         scroll.alwaysBounceVertical = false
@@ -104,6 +135,37 @@ final class Look: UIViewController {
             DispatchQueue.main.async { look.follow() }
         }
         follow()
+    }
+
+    private func line(_ buttons: [UIView]) -> UIView {
+        let row = UIStackView(arrangedSubviews: buttons)
+        row.distribution = .fillEqually
+        return row
+    }
+
+    /// The chosen one lies on a plate.
+    private func plated(_ button: UIButton, _ height: Double) -> UIButton {
+        button.heightAnchor.constraint(equalToConstant: height).isActive = true
+        button.configuration?.baseForegroundColor = .label
+        button.configurationUpdateHandler = { button in
+            button.configuration?.background.backgroundColor = button.isSelected ? .tertiarySystemFill : .clear
+            button.configuration?.background.cornerRadius = 10
+        }
+        return button
+    }
+
+    /// Only some hands have capitals that sweep out.
+    private func sweeps() -> UIView {
+        while let name = paper?.message(suviy_flourishes_name(UInt(flourishes.numberOfSegments))) {
+            flourishes.insertSegment(withTitle: name, at: flourishes.numberOfSegments, animated: false)
+        }
+        flourishes.accessibilityLabel = "Розчерки"
+        flourishes.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            change { suviy_set_flourishes($0, UInt(self.flourishes.selectedSegmentIndex)) }
+        }, for: .valueChanged)
+        flourishes.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        return flourishes
     }
 
     private func button(_ name: String, _ act: @escaping () -> Void) -> UIButton {
@@ -154,6 +216,22 @@ final class Look: UIViewController {
             button.viewWithTag(1)?.isHidden = !button.isSelected
             button.configuration?.baseForegroundColor = .label
         }
+        for (tool, button) in tools.enumerated() { button.isSelected = suviy_tool(reader) == tool }
+        for (ruling, button) in rulings.enumerated() { button.isSelected = suviy_ruling(reader) == ruling }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for (warm, button) in tints.enumerated() {
+            button.isSelected = suviy_warm(reader) == warm
+            let paper: UInt32 = warm == 0 ? (dark ? 0x1e1e1e : 0xffffff) : (dark ? 0x4a3f2c : 0xf3e4c0)
+            button.configuration?.image = Look.drop(UIColor(rgb: paper), button.isSelected, rim: true)
+        }
+        let sweeps = Int(suviy_flourishes(reader))
+        flourishes.selectedSegmentIndex = sweeps
+        if flourishes.isHidden != (sweeps < 0) {
+            flourishes.isHidden = sweeps < 0
+            preferredContentSize.height = height
+            let sheet = sheetPresentationController ?? popoverPresentationController?.adaptiveSheetPresentationController
+            sheet?.animateChanges { sheet?.invalidateDetents() }
+        }
         for (ink, button) in inks.enumerated() {
             button.isSelected = suviy_ink(reader) == ink
             button.configuration?.image = Look.drop(UIColor(rgb: suviy_ink_colour(reader, UInt(ink))), button.isSelected)
@@ -163,15 +241,62 @@ final class Look: UIViewController {
     }
 
     /// The chosen ink has a ring around it, so it is told apart without colour too.
-    private static func drop(_ colour: UIColor, _ chosen: Bool) -> UIImage {
+    private static func drop(_ colour: UIColor, _ chosen: Bool, rim: Bool = false) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 36, height: 36)).image { _ in
             colour.set()
-            UIBezierPath(ovalIn: CGRect(x: 6, y: 6, width: 24, height: 24)).fill()
+            let drop = UIBezierPath(ovalIn: CGRect(x: 6, y: 6, width: 24, height: 24))
+            drop.fill()
+            if rim {
+                // Paper is too close to the sheet's own colour to stand out by itself.
+                UIColor.gray.set()
+                drop.stroke()
+            }
             guard chosen else { return }
             let ring = UIBezierPath(ovalIn: CGRect(x: 1.5, y: 1.5, width: 33, height: 33))
             ring.lineWidth = 2
             ring.stroke()
         }.withRenderingMode(.alwaysOriginal)
+    }
+
+    /// A letter by the tool, with the grain of its ink.
+    private static func stroke(_ tool: Int) -> UIImage? {
+        final class Letter { var image: CGImage? }
+        let letter = Letter()
+        let scale = 3.0
+        suviy_tool_sample(UInt(tool), Float(44 * scale), Unmanaged.passUnretained(letter).toOpaque()) { context, ink, width, height in
+            guard let context, let ink else { return }
+            let (width, height) = (Int(width), Int(height))
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            for i in 0..<width * height * 4 { pixels[i] = ink[i / 4] }
+            let bitmap = CGContext(
+                data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            Unmanaged<Letter>.fromOpaque(context).takeUnretainedValue().image = bitmap?.makeImage()
+        }
+        return letter.image.map { UIImage(cgImage: $0, scale: scale, orientation: .up).withRenderingMode(.alwaysTemplate) }
+    }
+
+    /// A small sheet of the paper: plain, with lines or with squares.
+    private static func sheet(_ ruling: Int) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 26, height: 30)).image { _ in
+            let edge = UIBezierPath(roundedRect: CGRect(x: 1, y: 1, width: 24, height: 28), cornerRadius: 3)
+            edge.lineWidth = 1.5
+            edge.stroke()
+            guard ruling > 0 else { return }
+            let lines = UIBezierPath()
+            for y in stride(from: 7.0, to: 28, by: ruling == 1 ? 7 : 5.5) {
+                lines.move(to: CGPoint(x: 1, y: y))
+                lines.addLine(to: CGPoint(x: 25, y: y))
+            }
+            if ruling == 2 {
+                for x in stride(from: 7.0, to: 24, by: 6) {
+                    lines.move(to: CGPoint(x: x, y: 1))
+                    lines.addLine(to: CGPoint(x: x, y: 29))
+                }
+            }
+            lines.lineWidth = 0.8
+            lines.stroke()
+        }.withRenderingMode(.alwaysTemplate)
     }
 
     /// The hand's name as it writes it.

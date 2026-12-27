@@ -13,6 +13,8 @@ pub(crate) enum Value {
     NibTilt(u8),
     WritingSpeed(u8),
     TypingPace(bool),
+    Tool(crate::appearance::Tool),
+    Paper(crate::appearance::Paper),
     CapitalFlourishes(crate::appearance::Flourishes),
     EditorInitials(bool),
     InitialPen(bool),
@@ -131,6 +133,8 @@ impl<'a> AppearanceEdit<'a> {
             Value::FontLigatures(on) => self.settings.vector_typography.ligatures = on,
             Value::NibTilt(v) => self.settings.vector_typography.nib_tilt = v,
             Value::WritingSpeed(v) => self.settings.vector_typography.writing_speed = v,
+            Value::Tool(v) => self.settings.vector_typography.tool = v,
+            Value::Paper(v) => self.settings.paper = v,
             Value::CapitalFlourishes(v) => self.settings.vector_typography.flourishes = v,
             Value::TypingPace(on) => self.settings.vector_typography.typing_pace = on,
             Value::InitialPen(v) => self.settings.editor_initial_style.pen = v,
@@ -296,7 +300,10 @@ impl<'a> AppearanceEdit<'a> {
     }
     pub fn reset(&mut self, scope: Reset) {
         match scope {
-            Reset::Background => self.visuals_mut().background = Default::default(),
+            Reset::Background => {
+                self.settings.paper = Default::default();
+                self.visuals_mut().background = Default::default();
+            }
             Reset::Archive => {
                 let settings = &mut self.visuals_mut().lace.styles.archive;
                 *settings = crate::lace::archive::Settings {

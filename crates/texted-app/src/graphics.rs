@@ -174,6 +174,7 @@ impl DrawList {
 
 pub struct FontEngine {
     pub(crate) initial_art: crate::publication::InitialArt,
+    pub(crate) paper: crate::appearance::Paper,
     pub(crate) initials: crate::editor_initials::Renderer,
     vector: Option<crate::editor_typography::VectorFont>,
     face: BitmapFace,
@@ -216,6 +217,7 @@ impl FontEngine {
         let natural_line_height_px = f32::from(size_px);
         Self {
             initial_art: Default::default(),
+            paper: Default::default(),
             initials: Default::default(),
             vector: None,
             face,
@@ -249,7 +251,14 @@ impl FontEngine {
                     .ceil();
             font.vector = Some(vector);
         }
+        font.paper = settings.paper;
         font
+    }
+    /// The foot of a row's letters under its top, if they are handwritten.
+    pub(crate) fn baseline(&self, config: &texted_layout::ViewportConfig) -> Option<f32> {
+        let vector = self.vector.as_ref()?;
+        let em = vector.settings.pixels();
+        Some(crate::editor_typography::row_origin_y(0., config, em) + vector.baseline()?)
     }
     pub fn is_vector(&self) -> bool {
         self.vector.is_some()

@@ -1379,6 +1379,7 @@ impl App {
                 self.session.viewport.input(true);
             }
         }
+        self.font.paper = self.appearance.settings.paper;
         if (changed && !self.appearance.previewing()) || accepted {
             if let Some(preferences) = &mut self.preferences {
                 match preferences.save(self.appearance.settings.clone()) {

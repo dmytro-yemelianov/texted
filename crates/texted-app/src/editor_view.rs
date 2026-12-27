@@ -7,6 +7,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use texted_app::{
+    appearance::Paper,
     search::{SearchBarMode, SearchState},
     selection::{SelectionMode, SelectionState},
 };
@@ -65,6 +66,7 @@ pub(crate) fn paint_with_ornaments(
     ornaments: &[crate::vector_lace::Paint],
 ) -> std::ops::Range<usize> {
     buffer.reset(model.palette.bg);
+    paint_ruling(buffer, font_engine, model);
     paint_gutter(buffer, model);
     paint_search(buffer, model);
     paint_selection(buffer, font_engine, model);
@@ -94,6 +96,40 @@ pub(crate) fn paint_with_ornaments(
         paint_hud(buffer, ui_font, model);
     }
     text_start..text_end
+}
+/// Lines or squares for the letters to stand on, over the whole page.
+fn paint_ruling(buffer: &mut DrawList, font: &FontEngine, model: &ViewModel<'_>) {
+    let (Some(foot), Some(first)) = (
+        font.baseline(model.config),
+        model.layout.visible_lines.first(),
+    ) else {
+        return;
+    };
+    let row = model.config.line_height_px;
+    let (step, strength) = match font.paper {
+        Paper::Plain => return,
+        Paper::Lines => (row, 0.42),
+        Paper::Grid => (row / 2., 0.3),
+    };
+    if step < 5. {
+        return;
+    }
+    let color = mix(model.palette.bg, 0x5b86c4, strength);
+    let (width, height) = (model.width as f32, model.text_height as f32);
+    let thick = (row / 48.).round().max(1.);
+    // Counted from the first row, so that the rows after it never drift from their lines.
+    let from = (first.y_px + foot).rem_euclid(step);
+    for i in 0..=(height / step) as usize {
+        let y = (from + i as f32 * step).round();
+        buffer.push([0., y, width, thick], [width, height], color, None);
+    }
+    if font.paper == Paper::Grid {
+        let from = model.config.text_x().rem_euclid(step);
+        for i in 0..=(width / step) as usize {
+            let x = (from + i as f32 * step).round();
+            buffer.push([x, 0., thick, height], [width, height], color, None);
+        }
+    }
 }
 fn paint_gutter(buffer: &mut DrawList, model: &ViewModel<'_>) {
     let ViewModel { width, height, .. } = *model;
@@ -1219,6 +1255,78 @@ mod tests {
         }
     }
 
+    #[test]
+    fn letters_stand_on_the_lines_of_the_paper() {
+        use crate::appearance::{Appearance, EditorRender, VectorFontFamily, VectorTypography};
+        for (paper, family, lines, columns) in [
+            (Paper::Plain, VectorFontFamily::Cursive, 0, false),
+            (Paper::Lines, VectorFontFamily::Cursive, 6, false),
+            (Paper::Grid, VectorFontFamily::Chancery, 12, true),
+            (Paper::Lines, VectorFontFamily::CormorantGaramond, 0, false),
+        ] {
+            let appearance = Appearance {
+                paper,
+                editor_render: EditorRender::Vector,
+                vector_typography: VectorTypography {
+                    family,
+                    size_px: 40,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut font = FontEngine::with_editor_settings(&appearance);
+            let mut viewport = crate::viewport::Viewport::new(|| {});
+            let snapshot =
+                texted_buffer::TextBuffer::from_string("ми\nми".into()).create_snapshot();
+            let frame = viewport.prepare(&snapshot, &font, 480, 360);
+            let palette = appearance.palette().unwrap();
+            let mut draws = DrawList::default();
+            paint(
+                &mut draws,
+                &mut font,
+                &mut FontEngine::new(16.),
+                &ViewModel {
+                    palette: &palette,
+                    snap: &snapshot,
+                    layout: &frame.layout,
+                    config: &frame.config,
+                    selection: &SelectionState::default(),
+                    search_state: &SearchState::default(),
+                    compact: false,
+                    width: 480,
+                    height: 360,
+                    text_height: 360,
+                    line_digits: frame.line_digits,
+                    caret_visible: false,
+                    current_scrollbar: None,
+                    show_perf_hud: false,
+                    gpu_name: "",
+                    frame_start: Instant::now(),
+                    layout_time: Duration::ZERO,
+                    lace: None,
+                },
+            );
+            let rules = |across: usize| -> Vec<[f32; 4]> {
+                let plain = draws.draws.iter().filter(|d| d.glyph.is_none());
+                let long = plain.map(|d| d.rect).filter(|r| r[across] > 300.);
+                long.filter(|r| r[5 - across] <= 2.).collect()
+            };
+            let across = rules(2);
+            assert_eq!(across.len(), lines, "{paper:?}");
+            // The gutter has an edge of its own.
+            assert_eq!(rules(3).len() > 2, columns);
+            if lines == 0 {
+                continue;
+            }
+            let letters = |d: &&crate::graphics::Draw| d.glyph.is_some() && d.color == palette.text;
+            assert!(draws.draws.iter().any(|d| letters(&d)));
+            for ink in draws.draws.iter().filter(letters) {
+                let foot = ink.rect[1] + ink.rect[3];
+                let near = across.iter().map(|r| (r[1] - foot).abs());
+                assert!(near.fold(f32::MAX, f32::min) < 5., "{foot} {across:?}");
+            }
+        }
+    }
     #[test]
     fn zoomed_rows_taller_than_the_window_clip_text_and_caret_to_paper() {
         use crate::appearance::{EditorRender, VectorTypography};

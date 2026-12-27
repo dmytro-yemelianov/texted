@@ -7,7 +7,7 @@ use crate::{
 use std::sync::Arc;
 pub(crate) mod library;
 pub(crate) use suviy_hand::Context;
-use suviy_hand::{hands, Face, Flourishes, Over, Style, Writing};
+use suviy_hand::{hands, Face, Flourishes, Over, Style, Tool, Writing};
 
 /// How a character looks beside its neighbours.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
@@ -113,6 +113,7 @@ impl From<appearance::Flourishes> for Flourishes {
 }
 
 /// The letter's ink and, apart, the dots and breves written once the word is done.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     face: &Face,
     ch: char,
@@ -121,9 +122,13 @@ pub(crate) fn render(
     em: f32,
     style: Style,
     look: Look,
+    tool: Tool,
 ) -> Vec<Arc<CachedGlyph>> {
-    let layers = face.render(ch, context, seed, em, style);
-    layers.into_iter().filter_map(|w| shown(w, look)).collect()
+    let layers = face.render(ch, context, seed, em, style).into_iter();
+    let unit = face.x_height() * em;
+    layers
+        .filter_map(|w| shown(w.with(tool, unit, seed), look))
+        .collect()
 }
 fn shown(writing: Writing, look: Look) -> Option<Arc<CachedGlyph>> {
     match look {
@@ -140,6 +145,7 @@ fn shown(writing: Writing, look: Look) -> Option<Arc<CachedGlyph>> {
 }
 /// A stroke over finished words, `width` pixels long. `owner` is where the character begins
 /// that completes it, from the start of the stretch: the pen makes the stroke after it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn cross(
     face: &Face,
     over: Over,
@@ -147,8 +153,10 @@ pub(crate) fn cross(
     seed: u32,
     em: f32,
     owner: f32,
+    tool: Tool,
 ) -> Option<Arc<CachedGlyph>> {
-    let mut writing = face.cross(over, width, top, seed, em)?;
+    let writing = face.cross(over, width, top, seed, em)?;
+    let mut writing = writing.with(tool, face.x_height() * em, seed);
     writing.origin[0] += owner;
     paint(writing)
 }
@@ -159,6 +167,7 @@ pub(crate) fn connection(
     next: (u32, Style),
     em: f32,
     look: Look,
+    tool: Tool,
 ) -> Option<Arc<CachedGlyph>> {
     let Writer {
         face,
@@ -167,7 +176,8 @@ pub(crate) fn connection(
         context,
         ..
     } = *writer;
-    shown(face.connection(chars, at, context, this, next, em)?, look)
+    let join = face.connection(chars, at, context, this, next, em)?;
+    shown(join.with(tool, face.x_height() * em, this.0), look)
 }
 
 #[cfg(test)]
@@ -198,6 +208,7 @@ mod tests {
                     40.,
                     Style::default(),
                     Look::Plain,
+                    Tool::Pen,
                 )
                 .len()
             });
@@ -223,7 +234,8 @@ mod tests {
                 let context = face.context(&chars, chars.len() - 1);
                 for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
                     let style = Style { nib: 0., speed };
-                    let layers = render(face, ch, context, seed, 32., style, Look::Plain);
+                    let layers =
+                        render(face, ch, context, seed, 32., style, Look::Plain, Tool::Pen);
                     assert!(!layers.is_empty(), "{before}{ch}");
                     for layer in layers {
                         assert!(
@@ -457,5 +469,30 @@ mod tests {
             }
         }
         crate::cursive::tests::save_review(&dir, "signs-over", &draws);
+    }
+    #[test]
+    fn tools_review() {
+        let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
+            return;
+        };
+        for (name, family, color) in [
+            ("cursive", VectorFontFamily::Cursive, 0x202020),
+            ("bastarda", VectorFontFamily::Bastarda, 0x1d3c8f),
+        ] {
+            let mut draws = DrawList::default();
+            draws.reset(0xfafafa);
+            for (row, tool) in Tool::ALL.into_iter().enumerate() {
+                let mut font = VectorFont::new(VectorTypography {
+                    family,
+                    size_px: 72,
+                    tool,
+                    ..Default::default()
+                });
+                let text = "Мамо, ~~пишу~~ тобі з дороги";
+                let at = [40., 8. + row as f32 * 92.];
+                font.draw_at(&mut draws, text, at, [0., 0., 1200., 660.], color, row, 0);
+            }
+            crate::cursive::tests::save_review(&dir, &format!("tools-{name}"), &draws);
+        }
     }
 }
