@@ -1,6 +1,6 @@
 import UIKit
 
-/// A row of keys above the system's keyboard on iPhone: the lines drawn by hand, undo and redo.
+/// A row of keys above the system's keyboard on iPhone: the look, the lines drawn by hand, undo and redo.
 /// iPad has such a row of its own, so there the keys go into it.
 final class Bar: UIInputView {
     private weak var paper: Paper?
@@ -35,6 +35,8 @@ final class Bar: UIInputView {
                 button.configuration = look
             }
         }
+        let look = UIButton(type: .system)
+        keys.insertArrangedSubview(key(look, Look.picture, Look.name) { [weak paper] in paper?.asksForLook() }, at: 0)
         row.showsHorizontalScrollIndicator = false
         row.addSubview(keys)
         let history = UIStackView(arrangedSubviews: [

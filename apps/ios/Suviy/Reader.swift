@@ -57,7 +57,11 @@ final class ReaderController: UIViewController {
         paper.changed = { [weak self] in self?.document.changed() }
         paper.writing = { [weak self] writing in
             guard let self else { return }
-            guard writing else { return navigationItem.rightBarButtonItems = nil }
+            guard writing else { return navigationItem.rightBarButtonItems = [look] }
+            // Back to the text: the choice is made.
+            if let look = presentedViewController as? Look, !look.isBeingDismissed, look.modalPresentationStyle == .pageSheet {
+                look.dismiss(animated: true)
+            }
             let rest = UIBarButtonItem(title: "Готово", style: .done, target: self, action: #selector(rest))
             // The row above the keyboard has them on iPhone.
             guard traitCollection.userInterfaceIdiom != .phone else {
@@ -65,8 +69,10 @@ final class ReaderController: UIViewController {
             }
             let styles = UIBarButtonItem(image: UIImage(systemName: "pencil.and.outline"), menu: paper.styles())
             styles.accessibilityLabel = "Від руки"
-            navigationItem.rightBarButtonItems = [rest, styles]
+            navigationItem.rightBarButtonItems = [rest, styles, look]
         }
+        paper.asksForLook = { [weak self] in self?.chooseLook() }
+        navigationItem.rightBarButtonItems = [look]
         document.paper = paper
         document.told = { [weak self] in self?.tell($0) }
         let center = NotificationCenter.default
@@ -83,6 +89,20 @@ final class ReaderController: UIViewController {
             paper.open(url, caret: caret)
             remember()
         }
+    }
+
+    private lazy var look: UIBarButtonItem = {
+        let look = UIBarButtonItem(image: Look.picture, style: .plain, target: self, action: #selector(chooseLook))
+        look.accessibilityLabel = Look.name
+        return look
+    }()
+
+    @objc private func chooseLook() {
+        guard paper.reader != nil, presentedViewController == nil else { return }
+        let phone = traitCollection.userInterfaceIdiom == .phone
+        let sheet = Look(paper: paper, from: look)
+        if phone { rest() }
+        present(sheet, animated: true)
     }
 
     private func name() { title = url.deletingPathExtension().lastPathComponent }

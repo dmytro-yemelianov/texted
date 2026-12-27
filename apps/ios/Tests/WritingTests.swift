@@ -160,7 +160,7 @@ final class WritingTests: XCTestCase {
         app.buttons["Повторити"].tap()
         wait { self.text.contains("~~Лист~~") }
         // The last styles are further along the row.
-        app.buttons["Вичоркати"].swipeLeft()
+        app.buttons["Закреслити"].swipeLeft()
         app.buttons["Написати з натиском"].tap()
         wait { self.text.contains("**~~Лист~~**") }
         // The keys of what the word has are on, and one key takes it all away.
@@ -181,6 +181,34 @@ final class WritingTests: XCTestCase {
         touch(Double(paper.frame.width) - 60, 30)
         Thread.sleep(forTimeInterval: 1)
         keep("above")
+        // The look is chosen with the text in sight, and the keyboard comes back afterwards.
+        app.buttons["Закреслити"].swipeRight()
+        chooseLook()
+        paper.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 40)).tap()
+        wait { !self.app.buttons["Бастарда"].exists }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    }
+
+    private func chooseLook() {
+        app.buttons["Вигляд тексту"].firstMatch.tap()
+        let hand = app.buttons["Бастарда"], ink = app.buttons["Синє"], size = app.sliders["Розмір літер"]
+        XCTAssertTrue(hand.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Почерк"].isSelected)
+        hand.tap()
+        ink.tap()
+        size.adjust(toNormalizedSliderPosition: 0.6)
+        wait { hand.isSelected && ink.isSelected && !self.paper.label.hasSuffix(", 100 %") }
+        Thread.sleep(forTimeInterval: 1)
+        keep("look")
+        app.buttons["Почерк"].tap()
+        app.buttons["Звичайне"].tap()
+        wait { !hand.isSelected && !ink.isSelected }
+    }
+
+    func testTheLookIsChosenOnThePage() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .phone, "the phone's row has its own")
+        open("Мамо, пишу тобі")
+        chooseLook()
     }
 
     /// Touches only: after a hardware key the simulator hides the keyboard on the screen from

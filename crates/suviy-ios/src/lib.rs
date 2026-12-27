@@ -7,7 +7,8 @@ use std::{
     ptr,
     sync::Arc,
 };
-use texted_app::embedded::Reader;
+use suviy_live::{Live, Options, Shape};
+use texted_app::embedded::{self, Reader};
 #[repr(C)]
 pub struct SuviyNext {
     pub again: bool,
@@ -135,6 +136,14 @@ readers! {
     /// Whether someone writes now; the signs of styles show around the caret only then.
     suviy_set_editing(reader, editing: bool) { reader.page().set_editing(editing) }
     suviy_set_dark(reader, dark: bool) { reader.set_dark(dark) }
+    /// The chosen hand, or -1 if the text is set in something else.
+    suviy_hand(reader) -> i32 { reader.hand().map_or(-1, |hand| hand as i32) }
+    suviy_set_hand(reader, hand: usize) { reader.set_hand(hand) }
+    /// The chosen ink, or -1 for another colour.
+    suviy_ink(reader) -> i32 { reader.ink().map_or(-1, |ink| ink as i32) }
+    suviy_set_ink(reader, ink: usize) { reader.set_ink(ink) }
+    /// An ink on this paper, 0xRRGGBB.
+    suviy_ink_colour(reader, ink: usize) -> u32 { reader.ink_colour(ink) }
     /// The paper's colour, 0xRRGGBB.
     suviy_paper(reader) -> u32 { reader.paper() }
     /// Whether the app is in front; motion rests otherwise.
@@ -216,6 +225,57 @@ readers! {
         reader.take_error().map_or(ptr::null_mut(), text)
     }
 }
+/// What a hand is called, or null after the last; free it with `suviy_free`.
+#[no_mangle]
+pub extern "C" fn suviy_hand_name(hand: usize) -> *mut c_char {
+    embedded::hand(hand).map_or(ptr::null_mut(), |(_, name)| text(name.into()))
+}
+/// What an ink is called, or null after the last; free it with `suviy_free`.
+#[no_mangle]
+pub extern "C" fn suviy_ink_name(ink: usize) -> *mut c_char {
+    embedded::ink_name(ink).map_or(ptr::null_mut(), |name| text(name.into()))
+}
+/// The outlines of a hand's own name, written by it with letters of this size.
+fn sample(hand: usize, size: f32) -> Vec<Vec<[f32; 2]>> {
+    let Some((id, name)) = embedded::hand(hand) else {
+        return Vec::new();
+    };
+    let options = Options {
+        hand: id.into(),
+        size,
+        life: 0.,
+        ..Default::default()
+    };
+    let Ok(mut live) = Live::new(options) else {
+        return Vec::new();
+    };
+    live.set_text(name);
+    let shapes = live.page().shapes(|_| 1.);
+    let outline = |shape| match shape {
+        Shape::Ribbon(points) => points,
+        Shape::Dot([x, y], r) => (0..16)
+            .map(|step| (step as f32 * std::f32::consts::TAU / 16.).sin_cos())
+            .map(|(sin, cos)| [x + r * cos, y + r * sin])
+            .collect(),
+    };
+    shapes.into_iter().map(outline).collect()
+}
+/// Gives `take` each closed outline of a hand's name, `count` pairs of x and y, to be filled
+/// together. The line's height is `size`.
+///
+/// # Safety
+/// `take(context, points, count)` must only read the points during the call.
+#[no_mangle]
+pub unsafe extern "C" fn suviy_sample(
+    hand: usize,
+    size: f32,
+    context: *mut c_void,
+    take: extern "C" fn(*mut c_void, *const f32, usize),
+) {
+    for points in sample(hand, size) {
+        take(context, points.as_ptr().cast(), points.len());
+    }
+}
 /// Gives the file's bytes to `take`, which must copy them, and says whether the old encoding
 /// could not hold the text, so that they are UTF-8. False in `done`: there is nothing to write.
 ///
@@ -244,5 +304,20 @@ pub unsafe extern "C" fn suviy_free(value: *mut c_char) {
     if !value.is_null() {
         // Safety: promised by the caller.
         drop(unsafe { CString::from_raw(value) });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_hand_writes_its_own_name() {
+        let hands: Vec<_> = (0..).map_while(embedded::hand).collect();
+        assert_eq!(hands.len(), suviy_live::HANDS.len());
+        for hand in 0..hands.len() {
+            let points: Vec<_> = sample(hand, 30.).concat();
+            let right = points.iter().map(|p| p[0]).fold(0., f32::max);
+            assert!((40. ..400.).contains(&right), "{hand}: {right}");
+        }
+        assert!(sample(hands.len(), 30.).is_empty());
     }
 }

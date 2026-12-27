@@ -26,6 +26,19 @@ void suviy_set_pen(SuviyReader *reader, bool writes);
 // Whether someone writes now; the signs of styles show around the caret only then.
 void suviy_set_editing(SuviyReader *reader, bool editing);
 void suviy_set_dark(SuviyReader *reader, bool dark);
+// The hand and the ink the text is written with; -1 if it is neither of these. A name is null
+// after the last one; free it with suviy_free.
+int32_t suviy_hand(SuviyReader *reader);
+void suviy_set_hand(SuviyReader *reader, uintptr_t hand);
+char *suviy_hand_name(uintptr_t hand);
+// Gives `take` each closed outline of the hand's name, `count` pairs of x and y in a line `size`
+// high, to be filled together.
+void suviy_sample(uintptr_t hand, float size, void *context,
+                  void (*take)(void *context, const float *points, uintptr_t count));
+int32_t suviy_ink(SuviyReader *reader);
+void suviy_set_ink(SuviyReader *reader, uintptr_t ink);
+char *suviy_ink_name(uintptr_t ink);
+uint32_t suviy_ink_colour(SuviyReader *reader, uintptr_t ink);  // on this paper, 0xRRGGBB
 // The paper's colour, 0xRRGGBB.
 uint32_t suviy_paper(SuviyReader *reader);
 void suviy_set_active(SuviyReader *reader, bool active);

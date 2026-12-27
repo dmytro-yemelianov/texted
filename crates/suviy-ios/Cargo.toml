@@ -9,3 +9,4 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 texted-app = { path = "../texted-app" }
+suviy-live = { path = "../suviy-live" }
