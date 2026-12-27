@@ -15,6 +15,11 @@ pub(crate) enum Value {
     TypingPace(bool),
     Tool(crate::appearance::Tool),
     Paper(crate::appearance::Paper),
+    Hand(crate::writing::Hand),
+    Press(u8),
+    Uneven(u8),
+    Stock(crate::writing::Stock),
+    Under(crate::writing::Under),
     CapitalFlourishes(crate::appearance::Flourishes),
     EditorInitials(bool),
     InitialPen(bool),
@@ -96,6 +101,7 @@ pub(crate) enum Value {
 }
 
 pub(crate) enum Reset {
+    Writing,
     Background,
     Text,
     Initials,
@@ -135,6 +141,11 @@ impl<'a> AppearanceEdit<'a> {
             Value::WritingSpeed(v) => self.settings.vector_typography.writing_speed = v,
             Value::Tool(v) => self.settings.vector_typography.tool = v,
             Value::Paper(v) => self.settings.paper = v,
+            Value::Hand(v) => self.settings.writing.hand = v,
+            Value::Press(v) => self.settings.writing.press = v,
+            Value::Uneven(v) => self.settings.writing.uneven = v,
+            Value::Stock(v) => self.settings.writing.stock = v,
+            Value::Under(v) => self.settings.writing.under = v,
             Value::CapitalFlourishes(v) => self.settings.vector_typography.flourishes = v,
             Value::TypingPace(on) => self.settings.vector_typography.typing_pace = on,
             Value::InitialPen(v) => self.settings.editor_initial_style.pen = v,
@@ -304,6 +315,7 @@ impl<'a> AppearanceEdit<'a> {
                 self.settings.paper = Default::default();
                 self.visuals_mut().background = Default::default();
             }
+            Reset::Writing => self.settings.writing = Default::default(),
             Reset::Archive => {
                 let settings = &mut self.visuals_mut().lace.styles.archive;
                 *settings = crate::lace::archive::Settings {

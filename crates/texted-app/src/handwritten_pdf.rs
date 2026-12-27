@@ -6,6 +6,7 @@ use crate::{
     editor_typography::{hurry, seed_of},
     hands,
     publication_pdf::{check_cancel, save, Report},
+    writing::Writing,
 };
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
 use std::path::Path;
@@ -20,6 +21,7 @@ use words::Words;
 pub(crate) struct Letter {
     pub typography: VectorTypography,
     pub paper: Paper,
+    pub writing: Writing,
 }
 /// In millimetres.
 const A4: [f32; 2] = [210., 297.];
@@ -38,6 +40,7 @@ impl Letter {
         (settings.vector_editor() && hands::face(typography.family).is_some()).then_some(Self {
             typography,
             paper: settings.paper,
+            writing: settings.writing,
         })
     }
     fn hand(&self) -> Result<Live, String> {
@@ -151,6 +154,11 @@ fn build(
         unsupported_clusters += page.missing.chars().count();
         let written = live.on_paper(&Real {
             dpi: DPI,
+            hand: letter.writing.hand.key().into(),
+            press: f32::from(letter.writing.press) / 100.,
+            uneven: f32::from(letter.writing.uneven) / 100.,
+            stock: letter.writing.stock.key().into(),
+            under: letter.writing.under.key().into(),
             ..Real::default()
         })?;
         check_cancel(cancelled)?;
@@ -280,6 +288,11 @@ mod tests {
             build(&snapshot, letter, &|| true).unwrap_err(),
             "PDF export cancelled"
         );
+        // A left hand smears what a right one leaves clean.
+        let mut left = settings(VectorFontFamily::Bastarda);
+        left.writing.hand = crate::writing::Hand::LeftSide;
+        let left = Letter::new(&left).unwrap();
+        assert!(build(&snapshot, left, &|| false).unwrap().0 != bytes);
         // An empty document is an empty sheet.
         let empty = TextBuffer::from_string(String::new()).create_snapshot();
         assert_eq!(build(&empty, letter, &|| false).unwrap().1.pages, 1);
