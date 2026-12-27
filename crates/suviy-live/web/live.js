@@ -14,6 +14,9 @@ class Engine {
   /** The names of the hands. */
   get hands() { return JSON.parse(this.read(this.wasm.live_hands())); }
 
+  /** What a hand can write with. */
+  get tools() { return JSON.parse(this.read(this.wasm.live_tools())); }
+
   /** The styles a stretch of text may have: `{ name, open, close }`, with their signs. */
   get styles() {
     return JSON.parse(this.read(this.wasm.live_styles())).map(([name, open, close]) => ({ name, open, close }));
@@ -94,6 +97,21 @@ class Live {
 
   /** The page as an SVG file. */
   get svg() { return this.#engine.read(this.#engine.wasm.live_svg(this.#at)); }
+
+  /** Fills an SVG `<path>` with the colour and the grain of the tool. Call it after `set`. */
+  ink(element) {
+    const id = `ink-${this.#at}`;
+    let grain = '';
+    this.#engine.lend(id, (at) => { grain = this.#engine.read(this.#engine.wasm.live_grain(this.#at, at)); return 0; });
+    const sheet = element.ownerSVGElement;
+    sheet.querySelector(`#${id}`)?.parentNode.remove();
+    if (grain) {
+      const defs = element.ownerDocument.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      defs.innerHTML = grain;
+      sheet.prepend(defs);
+    }
+    element.setAttribute('fill', grain ? `url(#${id})` : this.#options.color ?? '#1f2a5a');
+  }
 
   /** Lets the pen write in an SVG `<path>` whatever is new. Call it after each change. */
   play(element) {

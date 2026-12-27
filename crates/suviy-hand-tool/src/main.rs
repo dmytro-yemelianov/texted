@@ -13,7 +13,8 @@ hand check FOLDER            find mistakes in a face
 hand proof FOLDER [OUT.png]  find letters that sit badly next to others, and draw them
 hand sheet FOLDER [OUT.png]  draw its letters, joins and words
 hand trace INDEX [OUT.txt]    read letters off scanned pages
-hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda";
+hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda
+    --tool pencil_2b --paper grid --size 24 …   the options in crates/suviy-live/README.md";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -27,8 +28,13 @@ fn main() -> ExitCode {
         ["sheet", _, _] => sheet(Path::new(&args[1]), Some(Path::new(&args[2]))),
         ["trace", _] => trace(Path::new(&args[1]), None),
         ["trace", _, _] => trace(Path::new(&args[1]), Some(Path::new(&args[2]))),
-        ["write", _, text] => write(&args[1], text, None),
-        ["write", _, text, _] => write(&args[1], text, Some(Path::new(&args[3]))),
+        ["write", _, text, ref more @ ..] => {
+            // A name of a file is no option.
+            let out = more.first().filter(|w| !w.starts_with("--"));
+            let from = usize::from(out.is_some());
+            options(&more[from..])
+                .and_then(|o| write(&args[1], text, out.map(|_| Path::new(&args[3])), o))
+        }
         ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
             Ok(true)
@@ -44,15 +50,32 @@ fn main() -> ExitCode {
         }
     }
 }
-fn write(hand: &std::ffi::OsStr, text: &str, out: Option<&Path>) -> Result<bool, String> {
-    let mut live = Live::default();
+/// `--size 24 --tool gel` as the options of a writing.
+fn options(words: &[&str]) -> Result<Options, String> {
+    let mut all = serde_json::Map::new();
+    for pair in words.chunks(2) {
+        let (Some(name), Some(value)) = (pair[0].strip_prefix("--"), pair.get(1)) else {
+            return Err(format!("{}: expected --option value", pair[0]));
+        };
+        let value = serde_json::from_str(value).unwrap_or_else(|_| (*value).into());
+        all.insert(name.into(), value);
+    }
+    serde_json::from_value(all.into()).map_err(|e| e.to_string())
+}
+fn write(
+    hand: &std::ffi::OsStr,
+    text: &str,
+    out: Option<&Path>,
+    options: Options,
+) -> Result<bool, String> {
+    let mut live = Live::new(options.clone())?;
     match hand
         .to_str()
         .filter(|name| suviy_live::HANDS.contains(name))
     {
         Some(name) => live.set(Options {
             hand: name.into(),
-            ..Options::default()
+            ..options
         })?,
         None => live.set_face(Face::open(Path::new(hand)).map_err(|e| e.to_string())?),
     }

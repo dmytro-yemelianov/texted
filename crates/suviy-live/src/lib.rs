@@ -8,13 +8,14 @@
 //! Lengths are in the caller's own unit: millimetres of a form, points or pixels. The page
 //! begins at the top left corner, with `y` down. Places in a text count characters.
 mod abi;
+mod grain;
 mod ink;
 mod layout;
 mod time;
 pub use ink::{Page, Part, Row, Shape, Stroke};
 use serde::Deserialize;
 use std::{ops::Range, sync::Arc};
-pub use suviy_hand::{signs::Style, Face, Over, Source};
+pub use suviy_hand::{signs::Style, Face, Over, Paper, Source, Tool};
 
 /// The hands that come with the engine, as `Options::hand` names them.
 pub const HANDS: [&str; 3] = ["cursive", "chancery", "bastarda"];
@@ -62,6 +63,10 @@ pub struct Options {
     /// How far the pen turns to its broad edge, from 0 to 1.
     pub nib: f32,
     pub flourishes: Flourishes,
+    /// What the hand writes with; `pen` is the one its face was made with.
+    pub tool: Tool,
+    /// What is printed under the text. It sets how far apart lines are, unless `line` does.
+    pub paper: Paper,
     /// How far lines, words and gaps stray from a ruler, from 0 to 1.
     pub life: f32,
     pub seed: u32,
@@ -82,6 +87,8 @@ impl Default for Options {
             speed: 0.2,
             nib: 0.,
             flourishes: Flourishes::Off,
+            tool: Tool::Pen,
+            paper: Paper::Plain,
             life: 0.5,
             seed: 1,
             color: "#1f2a5a".into(),
@@ -261,7 +268,21 @@ impl Live {
     /// The whole page as an SVG file.
     pub fn svg(&mut self) -> String {
         let color = self.options.color.clone();
-        self.page().svg(&color)
+        match self.grain("ink") {
+            Some(grain) => self.page().svg("url(#ink)", &grain),
+            None => self.page().svg(&color, ""),
+        }
+    }
+    /// The grain of a pencil or a ballpoint: an SVG `<pattern>` called `id` for the `<defs>`
+    /// of a page, to fill the path with. None if the tool covers the paper evenly.
+    pub fn grain(&mut self, id: &str) -> Option<String> {
+        let id: String = id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect();
+        let unit = self.face().x_height() * self.page().size;
+        let Options { tool, seed, .. } = self.options;
+        grain::pattern(tool, &id, &self.options.color, unit, seed)
     }
     /// The ink at the moment `now`, in seconds of the caller's own clock, while the text is
     /// being typed: the pen writes only what is new. True while it is still moving.

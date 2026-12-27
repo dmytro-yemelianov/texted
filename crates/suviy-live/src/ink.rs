@@ -1,6 +1,7 @@
 //! Strokes on a page and their outlines.
 use serde::Serialize;
 use std::fmt::Write;
+use suviy_hand::Paper;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +46,8 @@ pub struct Page {
     pub size: f32,
     pub rows: Vec<Row>,
     pub strokes: Vec<Stroke>,
+    /// The lines printed under the text: from `x`, `y` to `x`, `y`.
+    pub ruling: Vec<[f32; 4]>,
     /// How long the pen writes the page.
     pub seconds: f64,
     /// Characters no hand has; each left a gap.
@@ -280,8 +283,29 @@ impl Page {
     pub fn path(&self, seconds: f64) -> String {
         self.drawn(|s| (seconds - s.start) / s.seconds)
     }
-    /// `color` must be checked by the caller.
-    pub(crate) fn svg(&self, color: &str) -> String {
+    /// Prints the lines of `paper` where the rows stand, `pitch` apart.
+    pub(crate) fn rule(&mut self, paper: Paper, foot: f32, pitch: f32) {
+        const MOST: f32 = 2000.;
+        let step = pitch / paper.rules().max(1) as f32;
+        let (width, height) = (self.width, self.height);
+        if !paper.sets_rows() || width.max(height) / step > MOST {
+            return;
+        }
+        let places = |from: f32, to: f32| {
+            let count = ((to - from) / step + 1e-3).floor().max(0.) as usize;
+            (0..=count).map(move |i| from + i as f32 * step)
+        };
+        self.ruling = places(foot.rem_euclid(step), height)
+            .map(|y| [0., y, width, y])
+            .collect();
+        if paper == Paper::Grid {
+            self.ruling
+                .extend(places(0., width).map(|x| [x, 0., x, height]));
+        }
+    }
+    /// `fill` is a colour or `url(#…)`, `defs` what it refers to; both must be checked by the
+    /// caller.
+    pub(crate) fn svg(&self, fill: &str, defs: &str) -> String {
         // Tails and sweeps may leave the field.
         let edge = self.size / 2.;
         let mut size = String::new();
@@ -300,9 +324,29 @@ impl Page {
             number(&mut size, v, 3);
         }
         let path = self.path(f64::INFINITY);
+        let mut under = String::new();
+        if !self.ruling.is_empty() {
+            under.push_str("<path fill=\"none\" stroke=\"#a9bddd\" stroke-width=\"");
+            number(&mut under, self.size / 90., 4);
+            under.push_str("\" d=\"");
+            for [x, y, to_x, to_y] in &self.ruling {
+                for (letter, at) in [('M', [x, y]), ('L', [to_x, to_y])] {
+                    under.push(letter);
+                    number(&mut under, *at[0], 3);
+                    under.push(' ');
+                    number(&mut under, *at[1], 3);
+                }
+            }
+            under.push_str("\"/>");
+        }
+        let defs = if defs.is_empty() {
+            String::new()
+        } else {
+            format!("<defs>{defs}</defs>")
+        };
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{size}\">\
-             <path fill=\"{color}\" d=\"{path}\"/></svg>\n"
+             {defs}{under}<path fill=\"{fill}\" d=\"{path}\"/></svg>\n"
         )
     }
 }

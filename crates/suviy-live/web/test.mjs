@@ -35,6 +35,17 @@ for (const hand of engine.hands) {
   assert.throws(() => live.style(0, 2, 'neon'), /neon/);
   live.free();
 }
+// Tools and paper.
+{
+  assert.equal(engine.tools.length, 7);
+  const live = engine.begin({ paper: 'grid', width: 100 }, 'Мамо');
+  assert.ok(live.page.ruling.length > 5);
+  assert.doesNotMatch(live.svg, /<pattern/);
+  live.set({ tool: 'pencil_2b' });
+  assert.match(live.svg, /<pattern id="ink"/);
+  assert.throws(() => live.set({ tool: 'crayon' }), /crayon/);
+  live.free();
+}
 // Memory given back is used again.
 const live = engine.begin({}, 'Мамо');
 live.svg;

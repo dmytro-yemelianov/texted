@@ -2,7 +2,7 @@
 use crate::{ink::*, Align, Letter, Options};
 use std::ops::Range;
 use suviy_hand::signs::{RAISED, SMALL};
-use suviy_hand::{noise, Context, Face, Flourishes, Over, Style, Writing};
+use suviy_hand::{noise, paper::float, Context, Face, Flourishes, Over, Paper, Style, Writing};
 
 /// Letters are written at this size and then scaled, for the engine rounds thin ink up to
 /// whole pixels.
@@ -262,6 +262,8 @@ fn put_above(
         height: None,
         align: Align::Start,
         fit: false,
+        // It lies under the line already.
+        paper: Paper::Plain,
         ..options.clone()
     };
     let words = lines(face, &small, &insertion.letters);
@@ -318,7 +320,9 @@ fn put_above(
         let high = (RAISED - 0.07) * page.size;
         let strokes = face.over(Over::Caret, 0., high / page.size, seed);
         let place = |p: [f32; 3]| {
-            let [x, y, w] = p.map(|v| v * page.size);
+            let unit = face.x_height();
+            let wide = 2. * options.tool.half(p[2] / unit / 2.) * unit;
+            let [x, y, w] = [p[0], p[1], wide].map(|v| v * page.size);
             [middle + x, row.baseline + y, w]
         };
         let layer = Layer {
@@ -359,7 +363,10 @@ fn lines(face: &Face, options: &Options, letters: &[Letter]) -> Page {
         };
         let rows = writer.rows(letters);
         let last = share <= SMALLEST;
-        let pitch = options.line.unwrap_or(size * 1.35);
+        // The lines are printed before anyone writes smaller.
+        let printed = options.paper.pitch(face.x_height());
+        let printed = printed.map(|pitch| pitch * face.x_height() * options.size);
+        let pitch = options.line.or(printed).unwrap_or(size * 1.35);
         let room = options.height.map_or(usize::MAX, |height| {
             // A hair of tolerance, for a field exactly as high as its lines.
             (((height - size) / pitch + 1.001).floor().max(0.)) as usize
@@ -424,6 +431,8 @@ impl Writer<'_> {
             let baseline = top + self.face.baseline() * self.size;
             // Where each letter begins, and the end.
             let mut places = vec![left];
+            // Where the word began and what decides how it keeps to the line.
+            let mut word = None;
             // Lines over the words that are done.
             let mut cross = |page: &mut Page, mut clock: f64, places: &[f32]| {
                 while let Some((over, range)) = overs.next_if(|(_, r)| r.end < places.len()) {
@@ -443,7 +452,9 @@ impl Writer<'_> {
                     let seconds = strokes.iter().map(|s| s.1).sum();
                     let place = |p: [f32; 3]| {
                         let x = from + p[0] * self.size;
-                        [x, baseline + p[1] * self.size + stray(x), p[2] * self.size]
+                        let unit = self.face.x_height();
+                        let wide = 2. * options.tool.half(p[2] / unit / 2.) * unit;
+                        [x, baseline + p[1] * self.size + stray(x), wide * self.size]
                     };
                     let strokes = strokes
                         .into_iter()
@@ -463,6 +474,7 @@ impl Writer<'_> {
             for (at, letter) in letters.iter().enumerate() {
                 let cell = self.cell(letters, &chars, at);
                 if letter.ch.is_whitespace() {
+                    word = None;
                     clock = flush(&mut page, &mut marks, clock);
                     clock = cross(&mut page, clock, &places) + WORD;
                     pen += cell.advance;
@@ -482,6 +494,14 @@ impl Writer<'_> {
                     speed: options.speed,
                 };
                 let own = seed(options, letter.id, 0);
+                let (start, first) = *word.get_or_insert((pen, own));
+                let loose = if options.cell.is_some() {
+                    0.
+                } else {
+                    (2. * options.life).min(1.) * self.face.x_height() * self.size
+                };
+                let rise = |x: f32| loose * float(first, (x - start).max(0.) / self.size);
+                let unit = cell.face.x_height() * EM;
                 let scale = cell.size / EM;
                 let heavy = letter.styles & crate::Style::Press.bit() != 0;
                 let press = if heavy { suviy_hand::HEAVY } else { 1. };
@@ -501,7 +521,11 @@ impl Writer<'_> {
                             let place = |&(p, w): &([f32; 2], f32)| {
                                 let x = origin[0] + (p[0] - layer.origin[0]) * scale;
                                 let y = origin[1] + (p[1] - layer.origin[1]) * scale;
-                                [x, y + stray(x), 2. * w * layer.radius * scale * press]
+                                [
+                                    x,
+                                    y + stray(x) - rise(x),
+                                    2. * w * layer.radius * scale * press,
+                                ]
                             };
                             stroke.iter().map(place).collect()
                         })
@@ -512,7 +536,8 @@ impl Writer<'_> {
                     id,
                 };
                 let written = cell.face.render(letter.ch, cell.context, own, EM, style);
-                for layer in &written {
+                for layer in written {
+                    let layer = &layer.with(options.tool, unit, own);
                     if layer.mark {
                         marks.push(put(layer, Part::Mark, letter.id));
                     } else {
@@ -532,6 +557,7 @@ impl Writer<'_> {
                         );
                         // A join belongs to the letter that made it necessary.
                         if let Some(join) = join {
+                            let join = join.with(options.tool, unit, own);
                             clock = put(&join, Part::Join, next.id).lay(&mut page, clock);
                         }
                     }
@@ -543,6 +569,7 @@ impl Writer<'_> {
             clock = cross(&mut page, clock, &places) + LINE;
         }
         page.finish(options.width, options.height, pitch);
+        page.rule(options.paper, self.face.baseline() * self.size, pitch);
         page
     }
 }

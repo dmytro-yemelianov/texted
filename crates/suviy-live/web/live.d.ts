@@ -1,3 +1,4 @@
+export type Tool = 'pen' | 'ballpoint' | 'gel' | 'pencil_2h' | 'pencil_hb' | 'pencil_2b' | 'pencil_6b';
 export interface Options {
   /** A name from `Engine.hands`, or "own" after `setFace`. */
   hand?: string;
@@ -17,6 +18,9 @@ export interface Options {
   nib?: number;
   life?: number;
   flourishes?: 'off' | 'modest' | 'rich' | 'grand';
+  tool?: Tool;
+  /** Sets how far apart lines are, unless `line` does. */
+  paper?: 'plain' | 'lines' | 'grid';
   seed?: number;
   /** `#rrggbb` */
   color?: string;
@@ -35,6 +39,8 @@ export interface Page {
   size: number;
   rows: { from: number; to: number; x: number; baseline: number; width: number }[];
   strokes: Stroke[];
+  /** Printed lines, each from x, y to x, y. */
+  ruling: [number, number, number, number][];
   seconds: number;
   missing: string;
   /** The first character that did not fit. */
@@ -52,11 +58,14 @@ export interface Live {
   set(options: Options): void;
   setFace(files: { face: string; rules?: string; letters: string[] }): void;
   path(seconds?: number): string;
+  /** Fills the path with the colour and the grain of the tool. */
+  ink(element: SVGPathElement): void;
   play(element: SVGPathElement): void;
   free(): void;
 }
 export interface Engine {
   readonly hands: string[];
+  readonly tools: Tool[];
   readonly styles: { name: Style; open: string; close: string }[];
   begin(options?: Options, text?: string): Live;
 }

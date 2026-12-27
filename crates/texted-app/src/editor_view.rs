@@ -106,11 +106,11 @@ fn paint_ruling(buffer: &mut DrawList, font: &FontEngine, model: &ViewModel<'_>)
         return;
     };
     let row = model.config.line_height_px;
-    let (step, strength) = match font.paper {
-        Paper::Plain => return,
-        Paper::Lines => (row, 0.42),
-        Paper::Grid => (row / 3., 0.3),
-    };
+    if !font.paper.sets_rows() {
+        return;
+    }
+    let step = row / font.paper.rules() as f32;
+    let strength = if font.paper == Paper::Grid { 0.3 } else { 0.42 };
     if step < 5. {
         return;
     }

@@ -59,6 +59,13 @@ impl Tool {
             Self::Pencil6B => [0.068, 0.5],
         })
     }
+    /// Half the width this tool gives a line that is `own` wide by the face's pen, both in
+    /// x-heights.
+    pub fn half(self, own: f32) -> f32 {
+        self.line().map_or(own, |[half, contrast]| {
+            half * (own / ORDINARY).max(0.05).powf(contrast)
+        })
+    }
     fn coat(self) -> Option<Coat> {
         let graphite = |dark, tooth| Some(Coat::Graphite { dark, tooth });
         match self {
@@ -75,16 +82,12 @@ impl Tool {
 impl Writing {
     /// The same letter by another tool. `unit` is the height of small letters in pixels.
     pub fn with(mut self, tool: Tool, unit: f32, seed: u32) -> Self {
-        let Some([half, contrast]) = tool.line() else {
+        if tool.line().is_none() {
             return self;
-        };
+        }
         let radius = self.radius;
-        let ordinary = ORDINARY * unit;
         // Thinner than a pixel it would only grow pale.
-        let wide = |w: f32| {
-            let share = (w * radius / ordinary).max(0.05);
-            (half * unit * share.powf(contrast)).max(0.52) / radius
-        };
+        let wide = |w: f32| (tool.half(w * radius / unit) * unit).max(0.52) / radius;
         let points = || self.strokes.iter().flatten();
         let more = points().fold(0., |more: f32, p| more.max(wide(p.1) - p.1));
         self.widen((more * radius).ceil(), wide);

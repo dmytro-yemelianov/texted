@@ -437,7 +437,10 @@ pub mod tests {
         let Some(dir) = std::env::var_os("SUVIY_OWN_REVIEW") else {
             return;
         };
-        let (dir, own) = (std::path::PathBuf::from(dir), alphabet(ALL, 3));
+        let dir = std::path::PathBuf::from(dir);
+        // Recordings brought from a device are read again instead.
+        let kept = std::fs::read_to_string(dir.join("pen.json"));
+        let own = kept.map_or_else(|_| alphabet(ALL, 3), |k| Alphabet::read(&k).unwrap());
         std::fs::create_dir_all(dir.join("letters")).unwrap();
         std::fs::write(dir.join("face.toml"), own.passport()).unwrap();
         std::fs::write(dir.join("pen.json"), own.to_json()).unwrap();

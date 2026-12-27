@@ -13,10 +13,12 @@ mod face;
 mod folder;
 pub mod hands;
 pub mod own;
+pub mod paper;
 pub mod proof;
 pub mod signs;
 mod tool;
 pub use face::{curve, Context, Error, Face, Flourishes, Over, Source, Tone};
+pub use paper::Paper;
 pub use tool::Tool;
 
 pub type Point = [f32; 2];
