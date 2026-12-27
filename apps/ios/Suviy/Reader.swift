@@ -57,8 +57,12 @@ final class ReaderController: UIViewController {
         paper.changed = { [weak self] in self?.document.changed() }
         paper.writing = { [weak self] writing in
             guard let self else { return }
-            navigationItem.rightBarButtonItem = writing
-                ? UIBarButtonItem(title: "Готово", style: .done, target: self, action: #selector(rest)) : nil
+            guard writing else { return navigationItem.rightBarButtonItems = nil }
+            let styles = UIBarButtonItem(image: UIImage(systemName: "pencil.and.outline"), menu: paper.styles())
+            styles.accessibilityLabel = "Від руки"
+            navigationItem.rightBarButtonItems = [
+                UIBarButtonItem(title: "Готово", style: .done, target: self, action: #selector(rest)), styles,
+            ]
         }
         document.paper = paper
         document.told = { [weak self] in self?.tell($0) }

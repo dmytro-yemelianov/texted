@@ -48,6 +48,10 @@ bool suviy_select(SuviyReader *reader, uintptr_t start, uintptr_t end);
 bool suviy_write(SuviyReader *reader, const char *letters);
 bool suviy_erase(SuviyReader *reader);
 bool suviy_replace(SuviyReader *reader, uintptr_t start, uintptr_t end, const char *letters);
+// Lines drawn by hand: under, through and around words. The name is null after the last style.
+char *suviy_style_name(SuviyReader *reader, uintptr_t style);  // free it with suviy_free
+// On the selection or the word at the caret; the second time takes it away.
+bool suviy_style(SuviyReader *reader, uintptr_t style);
 bool suviy_can_undo(SuviyReader *reader);
 bool suviy_can_redo(SuviyReader *reader);
 bool suviy_undo(SuviyReader *reader);

@@ -176,6 +176,13 @@ readers! {
         let letters = unsafe { words(letters) };
         reader.page().replace(start..end, &letters)
     }
+    /// What a style drawn by hand is called, or null after the last; free it with `suviy_free`.
+    suviy_style_name(reader, style: usize) -> *mut c_char {
+        let name = reader.page().styles().get(style);
+        name.map_or(ptr::null_mut(), |name| text(name.to_string()))
+    }
+    /// Puts a style on the selection or the word at the caret, or takes it away.
+    suviy_style(reader, style: usize) -> bool { reader.page().style(style) }
     suviy_can_undo(reader) -> bool { reader.page().history().0 }
     suviy_can_redo(reader) -> bool { reader.page().history().1 }
     suviy_undo(reader) -> bool { reader.page().undo(true) }
