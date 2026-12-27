@@ -1,7 +1,7 @@
 //! A writing as a pen leaves it on paper, point by point: see the crate `suviy-ink`.
 use crate::{Live, Tool};
 use serde::Deserialize;
-use suviy_ink::{Ballpoint, Ink, Nib, Pencil, Point, Refill, Sheet, Stock};
+use suviy_ink::{Backing, Ballpoint, Hand, Ink, Nib, Pencil, Point, Refill, Sheet, Stock};
 
 /// What real paper and a real pen need besides [`crate::Options`].
 #[derive(Clone, Debug, Deserialize)]
@@ -13,6 +13,12 @@ pub struct Real {
     pub unit: f32,
     /// notebook, office, glossy, drawing, newsprint or kraft.
     pub stock: String,
+    /// What the sheet lies on: sheets, pad, table, glass or cloth.
+    pub under: String,
+    /// How hard the hand presses: from 0.5, light, to 2; 1 is ordinary.
+    pub press: f32,
+    /// How much its pressure wavers, from 0 to 1.
+    pub uneven: f32,
     /// good, plain, cheap or dying: of the pen or the pencil.
     pub quality: String,
     /// school, india, gall or watery, for a pen.
@@ -26,6 +32,9 @@ impl Default for Real {
             dpi: 1200.,
             unit: 1.,
             stock: "notebook".into(),
+            under: "sheets".into(),
+            press: Hand::default().press,
+            uneven: Hand::default().uneven,
             quality: "plain".into(),
             ink: "school".into(),
             color: None,
@@ -51,6 +60,15 @@ impl Live {
     pub fn on_paper(&mut self, real: &Real) -> Result<Written, String> {
         let stock = Stock::named(&real.stock)
             .ok_or_else(|| format!("there is no paper \"{}\"", real.stock))?;
+        let backing = Backing::named(&real.under)
+            .ok_or_else(|| format!("nothing called \"{}\" can lie under a sheet", real.under))?;
+        if !(0.3..=2.5).contains(&real.press) || !(0. ..=1.).contains(&real.uneven) {
+            return Err("press goes from 0.3 to 2.5 and uneven from 0 to 1".into());
+        }
+        let hand = Hand {
+            press: real.press,
+            uneven: real.uneven,
+        };
         let ink =
             Ink::named(&real.ink).ok_or_else(|| format!("there is no ink \"{}\"", real.ink))?;
         let (refill, point, grit) = match real.quality.as_str() {
@@ -75,6 +93,7 @@ impl Live {
         ];
         let [width, height] = [place[2], place[3]].map(|v| v * real.unit);
         let mut sheet = Sheet::new(width, height, real.dpi, stock, seed)?;
+        sheet.lay_on(backing)?;
         let ruling: Vec<_> = page
             .ruling
             .iter()
@@ -98,7 +117,9 @@ impl Live {
         let strokes = strokes.iter().map(Vec::as_slice);
         let mut graphite = |soft| {
             let colour = said.unwrap_or(Pencil::GRAPHITE);
-            Pencil::new(soft, grit, colour).write(&mut sheet, strokes.clone());
+            let mut pencil = Pencil::new(soft, grit, colour);
+            pencil.hand = hand;
+            pencil.write(&mut sheet, strokes.clone());
         };
         let flowing = |ink: Ink| Ink {
             colour: said.unwrap_or(ink.colour),
@@ -111,13 +132,19 @@ impl Live {
             Tool::Pencil6B => graphite(1.),
             Tool::Ballpoint => {
                 let colour = said.unwrap_or([38, 58, 150]);
-                Ballpoint::new(colour, refill, seed).write(&mut sheet, strokes);
+                let mut pen = Ballpoint::new(colour, refill, seed);
+                pen.hand = hand;
+                pen.write(&mut sheet, strokes);
             }
             Tool::Pen => {
-                Nib::new(flowing(ink), point, seed).write(&mut sheet, strokes);
+                let mut nib = Nib::new(flowing(ink), point, seed);
+                nib.hand = hand;
+                nib.write(&mut sheet, strokes);
             }
             Tool::Gel => {
-                Nib::new(flowing(Ink::GEL), Point::GEL, seed).write(&mut sheet, strokes);
+                let mut pen = Nib::new(flowing(Ink::GEL), Point::GEL, seed);
+                pen.hand = hand;
+                pen.write(&mut sheet, strokes);
             }
         }
         Ok(Written { sheet, place })

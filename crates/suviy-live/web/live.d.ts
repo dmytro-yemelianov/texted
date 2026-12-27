@@ -53,6 +53,12 @@ export interface Real {
   /** Millimetres in the unit of the options; 1 unless said. */
   unit?: number;
   stock?: 'notebook' | 'office' | 'glossy' | 'drawing' | 'newsprint' | 'kraft';
+  /** What the sheet lies on; `sheets` unless said. */
+  under?: 'sheets' | 'pad' | 'table' | 'glass' | 'cloth';
+  /** How hard the hand presses, 0.3 to 2.5; 1 unless said. */
+  press?: number;
+  /** How much its pressure wavers, 0 to 1; 0.5 unless said. */
+  uneven?: number;
   quality?: 'good' | 'plain' | 'cheap' | 'dying';
   /** For the pen. */
   ink?: 'school' | 'india' | 'gall' | 'watery';

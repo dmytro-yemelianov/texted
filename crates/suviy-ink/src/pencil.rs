@@ -1,7 +1,7 @@
 //! Graphite: the tops of the relief plane it off the lead, and the hollows stay white.
 use crate::{
     paper::Sheet,
-    path::{along, Touch},
+    path::{Arm, Hand, Touch},
     plane::Plane,
     random::Random,
     Stroke,
@@ -13,6 +13,7 @@ pub struct Pencil {
     pub(crate) soft: f32,
     /// Clay and sand in a cheap lead, from 0 to 1.
     grit: f32,
+    pub hand: Hand,
     chance: Random,
     /// How long a grain of sand goes on scratching, in points, and where on the lead it sits.
     scratch: [f32; 2],
@@ -29,6 +30,7 @@ impl Pencil {
         Self {
             soft: soft.clamp(0., 1.),
             grit: grit.clamp(0., 1.),
+            hand: Hand::default(),
             chance: Random::new(4),
             scratch: [0.; 2],
             colour,
@@ -42,22 +44,39 @@ impl Pencil {
         let mut felt = sheet.relief.clone();
         felt.blur((0.013 * sheet.scale).max(0.4));
         felt.level(0.5, sheet.stock.spread());
-        let ink = &mut sheet.layers[layer].plane;
-        for stroke in strokes {
-            for touch in along(stroke, sheet.scale) {
-                self.rub(touch, &mut felt, ink, sheet.scale);
+        if let Some(under) = &sheet.under {
+            felt.add(under);
+        }
+        let give = sheet.backing.give.min(1.5);
+        let (ink, pressed) = (&mut sheet.layers[layer].plane, &mut sheet.pressed);
+        let mut arm = Arm::new(self.hand, sheet.seed, strokes);
+        for at in 0..arm.len() {
+            for touch in arm.stroke(at, sheet.scale) {
+                self.rub(touch, &mut felt, ink, pressed, sheet.scale, give);
             }
         }
     }
-    fn rub(&mut self, t: Touch, felt: &mut Plane, ink: &mut Plane, scale: f32) {
-        let half = t.half * (1. + 0.14 * self.blunt);
+    fn rub(
+        &mut self,
+        t: Touch,
+        felt: &mut Plane,
+        ink: &mut Plane,
+        pressed: &mut Plane,
+        scale: f32,
+        give: f32,
+    ) {
+        // A soft lead is crushed broad under a heavy hand.
+        let crushed = 1. + (0.12 + 0.2 * self.soft) * (t.lean - 1.);
+        let half = t.half * (1. + 0.14 * self.blunt) * crushed.max(0.6);
         // One place of the tool is a point further than the last, whatever a point is.
         let step = 47. / scale;
         // The most a hollow holds, and how much rubs off at once.
         let full = 0.7 + 0.85 * self.soft;
         let rate = (0.11 + 0.17 * self.soft) * step;
         // The way up is lighter, but a lead rests on the paper by its own weight too.
-        let deep = (0.42 + 0.22 * self.soft) * (0.4 + 0.6 * t.press);
+        let deep = (0.42 + 0.22 * self.soft) * (0.4 + 0.6 * t.press) * (0.88 + 0.12 * give);
+        // A hard lead cuts deeper into the sheet than a soft one.
+        let sink = (0.3 - 0.14 * self.soft) * t.press * t.press.sqrt();
         // A grain of sand scratches a pale hair until it breaks out; then a crumb of graphite
         // is left behind.
         self.scratch[0] -= 1.;
@@ -83,6 +102,7 @@ impl Pencil {
             // What was rubbed flat takes less the next time.
             felt.at[at] -= 0.08 * add;
             lost += add;
+            pressed.at[at] = pressed.at[at].max(q * sink);
         });
         self.blunt = (self.blunt + lost * step * step * (1. + self.soft) * 1e-6).min(1.);
     }

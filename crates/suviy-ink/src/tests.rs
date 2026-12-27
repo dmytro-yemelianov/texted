@@ -251,14 +251,17 @@ fn a_hungry_nib_splits_and_a_scratchy_one_catches() {
     let (none, full) = ink(Point {
         supply: 9.,
         sharp: 0.,
+        spring: 0.,
     });
     let (_, less) = ink(Point {
         supply: 0.3,
         sharp: 0.,
+        spring: 0.,
     });
     let (some, _) = ink(Point {
         supply: 9.,
         sharp: 1.5,
+        spring: 0.,
     });
     assert!(none == 0 && some > 0, "{none} {some}");
     assert!(less < 0.75 * full, "{less} {full}");
@@ -306,4 +309,103 @@ fn ink_without_paper_looks_the_same_over_white() {
     // Brown: red comes through best.
     assert!(over(0) > over(2));
     assert_eq!(ink[3], 0);
+}
+
+/// Lines as a hand draws them, on something.
+fn on(backing: Backing, hand: Hand) -> Sheet {
+    let mut sheet = sheet(7);
+    sheet.lay_on(backing).unwrap();
+    let mut pen = Ballpoint::new([20, 40, 120], faulty(0.), 3);
+    pen.hand = hand;
+    pen.write(&mut sheet, [&wave(0.5)[..]]);
+    sheet
+}
+fn dented(sheet: &Sheet) -> f32 {
+    sheet.pressed.at.iter().sum()
+}
+#[test]
+fn a_heavy_hand_leaves_more_ink_and_a_deeper_groove() {
+    let by = |press| on(Backing::SHEETS, Hand { press, uneven: 0. });
+    let [light, usual, heavy] = [0.6, 1., 1.7].map(by);
+    assert!(total(&light) < total(&usual) && total(&usual) < total(&heavy));
+    assert!(dented(&light) * 1.5 < dented(&usual));
+    assert!(dented(&usual) * 1.5 < dented(&heavy));
+}
+#[test]
+fn an_uneven_hand_presses_now_more_and_now_less() {
+    let stroke: Vec<[f32; 3]> = (0..=60).map(|i| [i as f32, 5., 0.5]).collect();
+    let spread = |uneven| {
+        let hand = Hand { press: 1., uneven };
+        let all = crate::path::Arm::new(hand, 5, [&stroke[..]]).stroke(0, 10.);
+        let middle = &all[50..all.len() - 50];
+        let leans = || middle.iter().map(|t| t.lean);
+        leans().fold(0f32, f32::max) - leans().fold(9f32, f32::min)
+    };
+    assert!(spread(0.) < 0.02);
+    assert!(spread(0.) < spread(0.5) && spread(0.5) < spread(1.));
+    assert!(spread(0.5) > 0.15, "{}", spread(0.5));
+}
+#[test]
+fn a_joined_stroke_goes_on_without_a_lift() {
+    let whole: Vec<[f32; 3]> = (0..=20).map(|i| [i as f32, 5., 0.5]).collect();
+    let parts = [&whole[..11], &whole[10..]];
+    let mut arm = crate::path::Arm::new(
+        Hand {
+            press: 1.,
+            uneven: 0.,
+        },
+        5,
+        parts,
+    );
+    assert!(!arm.stays(0) && arm.stays(1) && !arm.stays(2));
+    let [a, b] = [0, 1].map(|i| arm.stroke(i, 10.));
+    assert!(a[0].speed < 0.6 && a.last().unwrap().speed > 0.9);
+    assert!(b[0].speed > 0.9 && b.last().unwrap().speed < 0.6);
+}
+#[test]
+fn what_lies_under_the_sheet_shapes_the_line() {
+    let still = Hand {
+        press: 1.2,
+        uneven: 0.,
+    };
+    let [glass, sheets, cloth, table] = [
+        Backing::GLASS,
+        Backing::SHEETS,
+        Backing::CLOTH,
+        Backing::TABLE,
+    ]
+    .map(|b| on(b, still));
+    assert!(total(&glass) < total(&sheets) && total(&sheets) < total(&cloth));
+    assert!(glass.give() * 5. < sheets.give());
+    assert!(glass.under.is_none() && table.under.is_some() && cloth.under.is_some());
+    let mut bad = sheet(1);
+    let wrong = Backing {
+        give: f32::NAN,
+        ..Backing::GLASS
+    };
+    assert!(bad.lay_on(wrong).is_err());
+}
+#[test]
+fn the_next_page_keeps_the_dents() {
+    let heavy = Hand {
+        press: 1.8,
+        uneven: 0.,
+    };
+    let deep = |backing| {
+        let mut next = sheet(8);
+        next.take_dents(&on(backing, heavy)).unwrap();
+        assert_eq!(total(&next), 0.);
+        dented(&next)
+    };
+    assert!(deep(Backing::GLASS) * 4. < deep(Backing::PAD));
+    // A pencil finds them.
+    let mut plain = sheet(8);
+    let mut marked = sheet(8);
+    marked.take_dents(&on(Backing::PAD, heavy)).unwrap();
+    for s in [&mut plain, &mut marked] {
+        Pencil::new(0.5, 0., Pencil::GRAPHITE).write(s, [&wave(3.)[..]]);
+    }
+    assert!(total(&marked) < total(&plain));
+    let small = Sheet::new(3., 3., 300., Stock::NOTEBOOK, 1).unwrap();
+    assert!(marked.take_dents(&small).is_err());
 }

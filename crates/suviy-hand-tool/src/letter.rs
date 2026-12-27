@@ -11,7 +11,7 @@ pub enum File {
 /// Takes the options of paper and pen out of those that were said.
 pub fn take(said: &mut Said) -> Result<Real, String> {
     let mut own = Said::new();
-    for name in ["dpi", "stock", "quality", "ink"] {
+    for name in ["dpi", "stock", "under", "press", "uneven", "quality", "ink"] {
         if let Some(value) = said.remove(name) {
             own.insert(name.into(), value);
         }

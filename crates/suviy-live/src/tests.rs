@@ -573,3 +573,22 @@ fn words_float_over_the_line_unless_the_hand_is_a_ruler() {
         foot(1.)
     );
 }
+#[test]
+fn a_hand_presses_and_the_table_answers() {
+    let mut live = Live::default();
+    live.set_text("Мамо");
+    let mut ink = |under: &str, press| {
+        let real = Real {
+            dpi: 300.,
+            under: under.into(),
+            press,
+            ..Real::default()
+        };
+        let sheet = live.on_paper(&real)?.sheet;
+        let dark: u64 = sheet.ink().chunks_exact(4).map(|p| u64::from(p[3])).sum();
+        Ok::<_, String>(dark)
+    };
+    assert!(ink("sheets", 0.6).unwrap() < ink("sheets", 1.7).unwrap());
+    assert!(ink("water", 1.).unwrap_err().contains("water"));
+    assert!(ink("glass", f32::NAN).is_err());
+}

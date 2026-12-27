@@ -31,11 +31,28 @@ A stroke is a list of `x`, `y` and the width of the line there. Strokes come in 
 | `gall` | iron-gall ink of old letters, browned by time |
 | `watery` | more water than dye: pale, with a dark edge |
 
+## The hand and what lies under the sheet
+
+Every tool has a `hand`. `press` is how heavy it is, and `uneven` how much its pressure wavers: over a word or two, within a letter, and as a tremble. A hand also leans where it is slow, presses harder on the way down and on the broad lines of a face, and lets go as it leaves the paper. A nib spreads under it, a soft lead is crushed broad, a ball gives more paste and digs a deeper groove.
+
+`Sheet::lay_on` puts the sheet on something, before anyone writes:
+
+| Backing | |
+|---|---|
+| `sheets` | more pages: the usual case |
+| `pad` | a thick pad: deep, broad grooves |
+| `table` | one sheet on a wooden table: shallow, and the veins come through |
+| `glass` | hardly a groove; a ball finds less hold and leaves hollows white |
+| `cloth` | the softest, with threads that come through |
+
+`next.take_dents(&sheet)` gives the next page the grooves of the one above. A pencil that passes over them leaves them pale.
+
 From a terminal, with `hand` of `suviy-hand-tool`:
 
 ```sh
 hand write cursive "Люба Маріє!" letter.jpg --tool ballpoint --paper grid --stock notebook --quality cheap
 hand write bastarda "Люба Маріє!" letter.jpg --ink gall --width 120
+hand write cursive "Люба Маріє!" letter.jpg --tool pencil_2b --under table --press 1.3 --uneven 0.8
 ```
 
 A `.jpg` is about a tenth of a `.png` and sooner done; a `.png` loses nothing.

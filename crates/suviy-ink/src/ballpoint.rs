@@ -1,7 +1,7 @@
 //! A ball that rolls a film of paste into the paper, and at times only slides.
 use crate::{
     paper::Sheet,
-    path::{along, Touch},
+    path::{Arm, Hand, Touch},
     pencil::disc,
     random::{hills, Random},
     Stroke,
@@ -52,6 +52,8 @@ impl Refill {
 pub struct Ballpoint {
     colour: [u8; 3],
     refill: Refill,
+    pub hand: Hand,
+    seed: u32,
     chance: Random,
     /// Whether the ball turns, 1, or slides over the paper, 0.
     rolls: f32,
@@ -70,6 +72,8 @@ impl Ballpoint {
         let mut chance = Random::new(u64::from(seed) << 8 | 2);
         Self {
             colour,
+            hand: Hand::default(),
+            seed,
             refill: Refill {
                 faults: refill.faults.clamp(0., 1.),
                 ..refill
@@ -86,12 +90,15 @@ impl Ballpoint {
     /// Writes strokes in the order they come.
     pub fn write<'a>(&mut self, sheet: &mut Sheet, strokes: impl IntoIterator<Item = &'a Stroke>) {
         let layer = sheet.layer(self.colour, self.refill.sheen);
-        for stroke in strokes {
-            // In the air the paste skins over and the ball stands still.
-            self.film *= 1. - 0.25 * self.chance.share() - 0.45 * self.refill.faults;
-            self.rolls = 1. - self.refill.faults * self.chance.share();
+        let mut arm = Arm::new(self.hand, self.seed, strokes);
+        for at in 0..arm.len() {
+            if !arm.stays(at) {
+                // In the air the paste skins over and the ball stands still.
+                self.film *= 1. - 0.25 * self.chance.share() - 0.45 * self.refill.faults;
+                self.rolls = 1. - self.refill.faults * self.chance.share();
+            }
             let hair = self.chance.within(0., 9.);
-            for (i, touch) in along(stroke, sheet.scale).into_iter().enumerate() {
+            for (i, touch) in arm.stroke(at, sheet.scale).into_iter().enumerate() {
                 let hair = 0.25 * (hair + i as f32 / sheet.scale * 0.2).sin();
                 self.roll(touch, hair, sheet, layer);
             }
@@ -100,13 +107,18 @@ impl Ballpoint {
     fn roll(&mut self, t: Touch, hair: f32, sheet: &mut Sheet, layer: usize) {
         let scale = sheet.scale;
         let step = 47. / scale;
-        let half = t.half;
+        let give = sheet.give();
+        // The ball sinks in, and then more of it touches.
+        let half = t.half * (0.88 + 0.12 * t.lean) * (0.94 + 0.1 * give);
+        let under = sheet.under.as_ref().map_or(0., |u| u.near(t.x, t.y));
         // Fingers leave grease on paper, and there the ball finds no hold.
         let place = [t.x, t.y].map(|v| v / scale / 1.3);
         let grease = (hills(sheet.seed ^ 0x6a, place[0], place[1]) * 3. - 1.4).clamp(0., 1.);
         let hold = t.press
             * (1. - 0.9 * grease * self.refill.faults.sqrt())
-            * (0.6 + 0.8 * sheet.relief.near(t.x, t.y));
+            * (0.6 + 0.8 * (sheet.relief.near(t.x, t.y) + 0.6 * under))
+            // On something hard it finds less hold.
+            * (0.85 + 0.25 * give);
         // A ball that turns keeps turning.
         let needs = 0.75 * self.refill.faults * (1.15 - 0.35 * self.rolls);
         let was = self.rolls;
@@ -122,16 +134,19 @@ impl Ballpoint {
         let ink = &mut sheet.layers[layer].plane;
         let (relief, pressed) = (&sheet.relief, &mut sheet.pressed);
         let full = 1.7 * self.refill.rich;
-        let rate = 0.17 * step * paste * self.refill.rich;
+        // How far down the hollows it reaches: hardly, if the sheet cannot bend.
+        let reach = (0.24 + 0.2 * give) * t.press;
+        let sink = 0.42 * t.press * t.press.sqrt();
+        let rate = 0.17 * t.press.sqrt() * step * paste * self.refill.rich;
         disc(ink.width, ink.height, t.x, t.y, half, |at, dx, dy| {
             let q = (1. - (dx * dx + dy * dy) / (half * half)).max(0.);
             let side = (dx * t.to[1] - dy * t.to[0]) / half;
             // The socket wipes a hair of the ball clean, and paste gathers at the edges.
             let wiped = (1. - ((side - hair) / 0.18).powi(2)).max(0.);
             let film = (0.62 + 0.38 * side * side) * (1. - 0.32 * wiped * wiped);
-            let fill = ((relief.at[at] - 0.2 + 0.36 * t.press * q) / 0.22).clamp(0., 1.);
+            let fill = ((relief.at[at] + under - 0.2 + reach * q) / 0.22).clamp(0., 1.);
             ink.at[at] += rate * film * fill * (1. - ink.at[at] / full).max(0.);
-            pressed.at[at] = pressed.at[at].max(q * t.press * 0.42);
+            pressed.at[at] = pressed.at[at].max(q * sink);
         });
         // What the socket scrapes off in a turn drops a little later.
         self.clot += t.turn * 0.45 * self.rolls * 1.5 * self.refill.clots;

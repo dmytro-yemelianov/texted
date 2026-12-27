@@ -55,7 +55,12 @@ for (const hand of engine.hands) {
   assert.equal(image.data[3], 0);
   assert.ok(image.data.some((v, i) => i % 4 === 3 && v > 150));
   assert.equal(live.picture({ dpi: 200, sheet: true }).image.data[3], 255);
+  const inked = (real) => live.picture({ dpi: 300, ...real }).image.data.reduce((sum, v, i) => i % 4 === 3 ? sum + v : sum, 0);
+  live.set({ tool: 'pencil_2b', size: 8, width: 60 });
+  assert.ok(inked({ under: 'glass', press: 0.7 }) < inked({ under: 'cloth', press: 1.5 }));
   assert.throws(() => live.picture({ stock: 'silk' }), /silk/);
+  assert.throws(() => live.picture({ under: 'water' }), /water/);
+  assert.throws(() => live.picture({ press: 9 }), /press/);
   live.free();
 }
 // Memory given back is used again.

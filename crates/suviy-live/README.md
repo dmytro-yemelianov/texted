@@ -95,6 +95,8 @@ context.putImageData(image, 0, 0);  // only the ink, to lay over a form at `plac
 live.picture({ stock: 'newsprint', sheet: true });  // the paper as well
 ```
 
+`under` says what the sheet lies on, `press` how hard the hand presses and `uneven` how much that wavers from letter to letter. On the screen lines stay as they are; only `picture` knows pressure.
+
 `unit` tells how many millimetres your unit is. Papers and qualities are listed in [suviy-ink](../suviy-ink/README.md). In Rust it is `Live::on_paper`, in C `live_picture`.
 
 ## Options
