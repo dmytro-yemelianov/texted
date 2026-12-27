@@ -1,7 +1,7 @@
 //! From characters to strokes on a page.
 use crate::{ink::*, Align, Letter, Options};
 use std::ops::Range;
-use suviy_hand::{noise, Context, Face, Flourishes, Style, Writing};
+use suviy_hand::{noise, Context, Face, Flourishes, Over, Style, Writing};
 
 /// Letters are written at this size and then scaled, for the engine rounds thin ink up to
 /// whole pixels.
@@ -14,6 +14,8 @@ const GAP: f32 = 0.3;
 const LIFT: f64 = 0.04;
 const WORD: f64 = 0.12;
 const LINE: f64 = 0.3;
+/// How much wider the ink of a heavy hand is.
+const HEAVY: f32 = 1.75;
 
 struct Writer<'a> {
     face: &'a Face,
@@ -123,6 +125,28 @@ impl<'a> Writer<'a> {
     }
 }
 
+/// The stretches of a row that share a stroke over them, without the gaps at their ends, in
+/// the order a hand reaches their ends.
+fn stretches(letters: &[Letter]) -> Vec<(Over, Range<usize>)> {
+    let mut all = Vec::new();
+    for (style, ..) in crate::Style::ALL {
+        let crate::Style::Over(over) = style else {
+            continue;
+        };
+        let mut at = 0;
+        for run in letters.chunk_by(|a, b| (a.styles ^ b.styles) & style.bit() == 0) {
+            let ink = |l: &Letter| !l.ch.is_whitespace();
+            let ends = run.iter().position(ink).zip(run.iter().rposition(ink));
+            if let (true, Some((a, b))) = (run[0].styles & style.bit() != 0, ends) {
+                all.push((over, at + a..at + b + 1));
+            }
+            at += run.len();
+        }
+    }
+    all.sort_by_key(|(_, range)| range.end);
+    all
+}
+
 /// Smooth noise along a line, from −1 to 1.
 fn wave(seed: u32, x: f32) -> f32 {
     let at = x.floor();
@@ -204,11 +228,53 @@ impl Writer<'_> {
             let mut pen = left;
             // Dots and breves wait until the word is done.
             let mut marks = Vec::new();
+            let mut overs = stretches(letters).into_iter().peekable();
+            let baseline = top + self.face.baseline() * self.size;
+            // Where each letter begins, and the end.
+            let mut places = vec![left];
+            // Lines over the words that are done.
+            let mut cross = |page: &mut Page, mut clock: f64, places: &[f32]| {
+                while let Some((over, range)) = overs.next_if(|(_, r)| r.end < places.len()) {
+                    let (from, to) = (places[range.start], places[range.end]);
+                    let own = row.start + range.start..row.start + range.end;
+                    let ink = page.strokes.iter();
+                    let high = ink
+                        .filter(|s| s.part != Part::Over && own.contains(&s.letter))
+                        .flat_map(|s| &s.points)
+                        .fold(baseline, |high, p| high.min(p[1]));
+                    let id = letters[range.start].id;
+                    let share = |v: f32| v / self.size;
+                    let seed = seed(options, id, 7);
+                    let strokes =
+                        self.face
+                            .over(over, share(to - from), share(baseline - high), seed);
+                    let seconds = strokes.iter().map(|s| s.1).sum();
+                    let place = |p: [f32; 3]| {
+                        let x = from + p[0] * self.size;
+                        [x, baseline + p[1] * self.size + stray(x), p[2] * self.size]
+                    };
+                    let strokes = strokes
+                        .into_iter()
+                        .map(|(points, _)| points.into_iter().map(place).collect());
+                    let layer = Layer {
+                        strokes: strokes.collect(),
+                        seconds,
+                        letter: own.start,
+                        part: Part::Over,
+                        // Several kinds may begin at one letter.
+                        id: id ^ (over as u32 + 1) << 28,
+                    };
+                    clock = layer.lay(page, clock);
+                }
+                clock
+            };
             for (at, letter) in letters.iter().enumerate() {
                 let cell = self.cell(letters, &chars, at);
                 if letter.ch.is_whitespace() {
-                    clock = flush(&mut page, &mut marks, clock) + WORD;
+                    clock = flush(&mut page, &mut marks, clock);
+                    clock = cross(&mut page, clock, &places) + WORD;
                     pen += cell.advance;
+                    places.push(pen);
                     continue;
                 }
                 if !cell.face.has(letter.ch) && !self.face.divides(&chars) {
@@ -216,6 +282,7 @@ impl Writer<'_> {
                         page.missing.push(letter.ch);
                     }
                     pen += cell.advance;
+                    places.push(pen);
                     continue;
                 }
                 let style = Style {
@@ -224,6 +291,8 @@ impl Writer<'_> {
                 };
                 let own = seed(options, letter.id, 0);
                 let scale = cell.size / EM;
+                let heavy = letter.styles & crate::Style::Press.bit() != 0;
+                let press = if heavy { HEAVY } else { 1. };
                 let mut origin = [pen, top + cell.drop];
                 if options.cell.is_some() {
                     // In the middle of its box, more or less.
@@ -240,7 +309,7 @@ impl Writer<'_> {
                             let place = |&(p, w): &([f32; 2], f32)| {
                                 let x = origin[0] + (p[0] - layer.origin[0]) * scale;
                                 let y = origin[1] + (p[1] - layer.origin[1]) * scale;
-                                [x, y + stray(x), 2. * w * layer.radius * scale]
+                                [x, y + stray(x), 2. * w * layer.radius * scale * press]
                             };
                             stroke.iter().map(place).collect()
                         })
@@ -276,8 +345,10 @@ impl Writer<'_> {
                     }
                 }
                 pen += cell.advance;
+                places.push(pen);
             }
-            clock = flush(&mut page, &mut marks, clock) + LINE;
+            clock = flush(&mut page, &mut marks, clock);
+            clock = cross(&mut page, clock, &places) + LINE;
         }
         page.finish(options.width, options.height, pitch);
         page

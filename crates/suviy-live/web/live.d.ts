@@ -23,7 +23,7 @@ export interface Options {
 }
 export interface Stroke {
   letter: number;
-  part: 'body' | 'join' | 'mark';
+  part: 'body' | 'join' | 'mark' | 'over';
   start: number;
   seconds: number;
   /** x, y and the width of the ink. */
@@ -40,8 +40,13 @@ export interface Page {
   /** The first character that did not fit. */
   rest: number | null;
 }
+export type Style =
+  | 'underline' | 'double' | 'wavy' | 'strike' | 'scribble' | 'crosses' | 'ring' | 'frame' | 'press';
 export interface Live {
   text: string;
+  /** Sets a text with signs around what stands out, such as `~~struck out~~`. */
+  set marked(text: string);
+  style(from: number, to: number, name: Style, on?: boolean): void;
   readonly page: Page;
   readonly svg: string;
   set(options: Options): void;
@@ -52,6 +57,7 @@ export interface Live {
 }
 export interface Engine {
   readonly hands: string[];
+  readonly styles: { name: Style; open: string; close: string }[];
   begin(options?: Options, text?: string): Live;
 }
 export function load(source: BufferSource | Response | Promise<BufferSource | Response>): Promise<Engine>;

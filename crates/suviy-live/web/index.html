@@ -14,6 +14,8 @@
   textarea { resize: vertical; min-height: 6rem; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
   button { cursor: pointer; background: #1f2a5a; color: #fff; border-color: #1f2a5a; }
+  #styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
+  #styles button { background: #fff; color: inherit; border-color: #b5afa2; padding: .35rem; font-size: .8rem; }
   #note { font-size: .85rem; color: #a03020; min-height: 1.4em; margin: 0; }
   #sheet { background: #fff; width: 100%; max-width: 50rem; box-shadow: 0 1px 8px #0003; }
   #sheet text { font: 3.4px system-ui, sans-serif; fill: #5a564c; }
@@ -33,7 +35,8 @@
   <label>Кому<input data-field="to" value="Марії Коваленко"></label>
   <label>Індекс<input data-field="code" value="79000" maxlength="5" inputmode="numeric"></label>
   <label>Місто<input data-field="city" value="Львів"></label>
-  <label>Текст<textarea data-field="text">Люба Маріє! Пишу з дороги: сніг, тихо, і потяг спізнюється на годину. Чекай нас у п’ятницю, привеземо яблук і меду.</textarea></label>
+  <label>Текст<textarea data-field="text">Люба Маріє! Пишу з дороги: сніг, тихо, і потяг спізнюється на годину. Чекай нас ~~у четвер~~ __у п’ятницю__, привеземо яблук і меду.</textarea></label>
+  <div id="styles" role="group" aria-label="Стиль виділеного тексту"></div>
   <div class="row">
     <label>Почерк<select id="hand">
       <option value="cursive">Почерк</option><option value="chancery">Канцелярський</option><option value="bastarda">Бастарда</option>
@@ -72,7 +75,8 @@
   for (const [name, field] of Object.entries(fields)) {
     const { x, y, options } = field;
     field.input = document.querySelector(`[data-field=${name}]`);
-    field.live = engine.begin({ ...options, ...look(), seed: name.length * 7 }, field.input.value);
+    field.live = engine.begin({ ...options, ...look(), seed: name.length * 7 });
+    field.live.marked = field.input.value;
     const foot = y + field.live.page.rows[0].baseline + .6;
     if (field.label) add('text', { x: x - 14, y: foot }).textContent = field.label;
     for (let i = 0; i < (field.boxes ?? 0); i++) add('rect', { x: x + 7 * i, y, width: 7, height: 8 });
@@ -81,7 +85,7 @@
       add('line', { x1: x, x2: x + options.width, y1: at, y2: at });
     }
     field.ink = add('path', { transform: `translate(${x} ${y})`, 'data-ink': name });
-    field.input.addEventListener('input', () => { field.live.text = field.input.value; write(field); });
+    field.input.addEventListener('input', () => { field.live.marked = field.input.value; write(field); });
     write(field);
   }
   function write(field) {
@@ -95,11 +99,40 @@
   const all = (change) => { for (const field of Object.values(fields)) { change(field); write(field); } };
   for (const id of ['hand', 'life', 'speed', 'color']) by(id).addEventListener('input', () => all((f) => f.live.set(look())));
   by('again').addEventListener('click', () => all((f) => {
-    const text = f.live.text;
     f.live.text = '';
     f.live.set({ seed: Math.floor(Math.random() * 2 ** 32) });
-    f.live.text = text;
+    f.live.marked = f.input.value;
   }));
+  // A style goes around what is selected in the field used last, or away if it is there.
+  const names = {
+    underline: 'Підкреслити', double: 'Двічі', wavy: 'Хвилею', strike: 'Закреслити', scribble: 'Вичоркати',
+    crosses: 'Забити', ring: 'Обвести', frame: 'У рамку', press: 'З натиском',
+  };
+  let used = fields.text.input;
+  for (const { input } of Object.values(fields)) input.addEventListener('focus', () => { used = input; });
+  for (const { name, open, close } of engine.styles) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = names[name];
+    button.title = `${open}текст${close}`;
+    button.addEventListener('pointerdown', (event) => event.preventDefault());
+    button.addEventListener('click', () => {
+      let { value, selectionStart: from, selectionEnd: to } = used;
+      while (from < to && /\s/.test(value[from])) from++;
+      while (from < to && /\s/.test(value[to - 1])) to--;
+      if (from === to) { by('note').textContent = 'Спершу виділи слова в полі.'; return; }
+      const on = value.slice(from - 2, from) === open && value.slice(to, to + 2) === close;
+      const text = value.slice(from, to);
+      used.focus();
+      if (on) used.setRangeText(text, from - 2, to + 2, 'select');
+      else {
+        used.setRangeText(open + text + close, from, to);
+        used.setSelectionRange(from + 2, to + 2);
+      }
+      used.dispatchEvent(new Event('input'));
+    });
+    by('styles').append(button);
+  }
   // A printed page is a finished one.
   addEventListener('beforeprint', () => { for (const f of Object.values(fields)) f.ink.setAttribute('d', f.live.path()); });
   by('print').addEventListener('click', () => print());

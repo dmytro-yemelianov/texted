@@ -13,7 +13,8 @@ mod face;
 mod folder;
 pub mod hands;
 pub mod proof;
-pub use face::{curve, Context, Error, Face, Flourishes, Source, Tone};
+pub mod signs;
+pub use face::{curve, Context, Error, Face, Flourishes, Over, Source, Tone};
 
 pub type Point = [f32; 2];
 /// Points of a pen's path, each with its pressure as a share of the pen's radius.

@@ -9,12 +9,14 @@ use crate::{
 use std::collections::HashMap;
 mod dividers;
 mod ink;
+mod over;
 mod read;
 mod sweeps;
 mod tails;
 use dividers::Divider;
 use ink::Ink;
 pub use ink::Tone;
+pub use over::Over;
 pub(crate) use read::Pen;
 pub use read::{Error, Source};
 use read::{Hurry, Joins, Marks, Nib, Sweeps, Variation};

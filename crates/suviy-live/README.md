@@ -45,6 +45,30 @@ C and everything that can call it use `live.h` with the static or dynamic librar
 cargo run -p suviy-hand-tool -- write chancery "Люба Маріє!" letter.svg
 ```
 
+## Underlined, struck out, scribbled over
+
+A pen marks words that are already written, each time a little differently. The stroke comes after the words are done and stays with them while the text around changes.
+
+| Style | Signs | What the pen does |
+|---|---|---|
+| `underline` | `__text__` | a line under the words |
+| `double` | `==text==` | two lines, mostly without lifting the pen |
+| `wavy` | `^^text^^` | a wave under the words |
+| `strike` | `~~text~~` | a line through them |
+| `scribble` | `##text##` | a dense zigzag that hides them |
+| `crosses` | `%%text%%` | a row of crosses |
+| `ring` | `((text))` | a ring around them |
+| `frame` | `[[text]]` | four lines around them |
+| `press` | `**text**` | the letters themselves, with a heavy hand |
+
+```js
+live.marked = 'Чекай ~~у четвер~~ __у п’ятницю__';  // a text with signs
+live.text = 'Чекай у п’ятницю';                    // or a plain one
+live.style(6, 16, 'underline');                    // and a style by places
+```
+
+Signs count only as a pair around something within one paragraph; others stay as text. `hand write` reads them too. A scribble covers the ink but not the data: the words are still in the text and in the order of strokes, so it is no way to hide a secret.
+
 ## Options
 
 Lengths are in your own unit, such as millimetres of a form. The field begins at its top left corner, and `y` goes down.
