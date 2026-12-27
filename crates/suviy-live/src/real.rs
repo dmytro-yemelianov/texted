@@ -66,6 +66,18 @@ fn rgb(colour: &str) -> Result<[u8; 3], String> {
         _ => Err("color must look like #1f2a5a".into()),
     }
 }
+impl Real {
+    /// Whether an arm can do what is asked.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if !(0.3..=2.5).contains(&self.press) || !(0. ..=1.).contains(&self.uneven) {
+            return Err("press goes from 0.3 to 2.5 and uneven from 0 to 1".into());
+        }
+        if !(0.3..=3.).contains(&self.pace) {
+            return Err("pace goes from 0.3 to 3".into());
+        }
+        Ok(())
+    }
+}
 impl Live {
     /// Writes the whole text on real paper.
     pub fn on_paper(&mut self, real: &Real) -> Result<Written, String> {
@@ -76,12 +88,7 @@ impl Live {
             .ok_or_else(|| format!("no hand is held \"{}\"", real.hand))?;
         let backing = Backing::named(&real.under)
             .ok_or_else(|| format!("nothing called \"{}\" can lie under a sheet", real.under))?;
-        if !(0.3..=2.5).contains(&real.press) || !(0. ..=1.).contains(&real.uneven) {
-            return Err("press goes from 0.3 to 2.5 and uneven from 0 to 1".into());
-        }
-        if !(0.3..=3.).contains(&real.pace) {
-            return Err("pace goes from 0.3 to 3".into());
-        }
+        real.check()?;
         let ink =
             Ink::named(&real.ink).ok_or_else(|| format!("there is no ink \"{}\"", real.ink))?;
         let (refill, point, grit) = match real.quality.as_str() {

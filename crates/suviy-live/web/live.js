@@ -120,6 +120,21 @@ class Live {
     }
   }
 
+  /**
+   * How an arm moves while it writes the text, for the page `arm.html`: put it in place of
+   * `/*DATA*\/null` there. Takes `press`, `uneven`, `pace` and `hand` of `picture`; lengths are in millimetres.
+   */
+  arm(real = {}) {
+    const { wasm } = this.#engine;
+    const out = wasm.live_room(4);
+    try {
+      this.#engine.lend(JSON.stringify(real), (at) => wasm.live_arm(this.#at, at, out));
+      return this.#engine.read(new DataView(wasm.memory.buffer, out, 4).getUint32(0, true));
+    } finally {
+      wasm.live_take_back(out, 4);
+    }
+  }
+
   /** Fills an SVG `<path>` with the colour and the grain of the tool. Call it after `set`. */
   ink(element) {
     const id = `ink-${this.#at}`;

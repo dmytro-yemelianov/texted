@@ -41,6 +41,8 @@ typedef struct {
 void live_take_back(uint8_t *room, size_t length);
 // The text as a real pen leaves it. `real` is JSON, see README.md; without `sheet` only the ink.
 char *live_picture(Live *live, const char *real, bool sheet, LivePicture *out);
+/* How an arm moves while it writes the text, as JSON for web/arm.html; the text goes to out. */
+char *live_arm(Live *live, const char *real, char **out);
 
 #ifdef __cplusplus
 }

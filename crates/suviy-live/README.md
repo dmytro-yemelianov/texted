@@ -101,6 +101,8 @@ All of this comes of one arm, [suviy-arm](../suviy-arm/README.md): its muscles p
 
 `unit` tells how many millimetres your unit is. Papers and qualities are listed in [suviy-ink](../suviy-ink/README.md). In Rust it is `Live::on_paper`, in C `live_picture`.
 
+`web/rukopys.html` shows all of this: a text of your own, tools, inks, papers and hands, a magnifier, and the arm at work. Serve the folder `web` after `build-web.sh`. The arm is `live.arm({ hand, press, uneven, pace })`: its answer goes in place of `/*DATA*/null` in `web/arm.html`. In C it is `live_arm`.
+
 ## Options
 
 Lengths are in your own unit, such as millimetres of a form. The field begins at its top left corner, and `y` goes down.

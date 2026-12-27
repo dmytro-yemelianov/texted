@@ -85,6 +85,8 @@ export interface Live {
   path(seconds?: number): string;
   /** The text as a real pen leaves it, and its place: x, y, width and height. */
   picture(real?: Real): { image: ImageData; place: [number, number, number, number] };
+  /** How an arm moves while it writes the text: the data of `arm.html`. */
+  arm(real?: Pick<Real, 'press' | 'uneven' | 'pace' | 'hand'>): string;
   /** Fills the path with the colour and the grain of the tool. */
   ink(element: SVGPathElement): void;
   play(element: SVGPathElement): void;

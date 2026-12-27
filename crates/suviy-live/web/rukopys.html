@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Рукопис</title>
+<meta name="claude:search" content="A page that writes your text by hand with real ink: a simulated pen, ballpoint or pencil on simulated paper, by a right or left hand that may smear it. Type a text, choose the tool, paper and hand, look through a magnifier and watch the arm that writes. A handwriting simulator on a blue school desk with a pink blotter.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&display=swap">
+<style>
+  :root { color-scheme: light; --desk: #2f6f86; --deep: #1c4b5e; --blot: #f3c1bd; --pale: #fbe3e0; --ink: #2a1a66; --red: #c92f45; --sheet: #fdfcf8; }
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--desk); color: var(--ink); font: 400 16px/1.45 "Golos Text", "Avenir Next", system-ui, sans-serif; }
+  button, textarea, input, select { font: inherit; color: inherit; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 420px; min-height: 100vh; }
+  .desk { padding: 20px 28px 40px; background: var(--desk); transition: background .3s; }
+  .desk > div { position: sticky; top: 20px; max-width: 980px; margin: auto; }
+  .desk header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; color: #fff; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.05; font-weight: 600; }
+  /* What the sheet lies on. */
+  .desk[data-under=table] { background: repeating-linear-gradient(92deg, #0000 0 9px, #4a230c22 9px 11px, #0000 11px 27px), repeating-linear-gradient(90deg, #a9713f 0 150px, #9c6536 150px 152px, #b27a47 152px 330px, #935d30 330px 332px); }
+  .desk[data-under=glass] { background: linear-gradient(115deg, #0000 0 30%, #ffffff40 30% 38%, #0000 38% 44%, #ffffff2b 44% 47%, #0000 47%), #4f8f95; }
+  .desk[data-under=cloth] { background: repeating-linear-gradient(0deg, #b3283ccc 0 26px, #0000 26px 52px), repeating-linear-gradient(90deg, #b3283ccc 0 26px, #0000 26px 52px), #f4e9e4; }
+  .desk[data-under=cloth] header { background: var(--red); padding: 8px 12px; }
+  .paper { position: relative; background: var(--sheet); box-shadow: 0 1px 2px #0005, 0 14px 30px -12px #0009; }
+  [data-under=sheets] .paper { box-shadow: 3px 3px 0 -1px #fff, 3px 3px 1px #0006, 6px 6px 0 -1px #f3f1ea, 6px 6px 2px #0006, 0 18px 30px -12px #0009; }
+  [data-under=pad] .paper { box-shadow: 0 0 0 1px #0002, 0 9px 0 -1px #f0ede4, 0 9px 1px #0006, 0 16px 0 -2px #dcd8cc, 0 26px 30px -10px #0009; }
+  #sheet { display: block; width: 100%; height: auto; }
+  #lens { position: absolute; width: 190px; height: 190px; border-radius: 50%; border: 6px solid var(--deep); box-shadow: 0 6px 18px #0008, inset 0 0 0 2px #fff8; pointer-events: none; display: none; }
+  .loupe #sheet { touch-action: none; cursor: none; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { min-height: 44px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--pale); cursor: pointer; }
+  .desk button { background: var(--deep); color: #fff; }
+  button[aria-pressed=true], .desk button[aria-pressed=true] { background: var(--ink); color: #fff; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  .desk :focus-visible { outline-color: #fff; }
+  #state { margin: 18px 0 0; width: fit-content; padding: 5px 10px; border-radius: 6px; background: var(--deep); color: #fff; font-size: 14px; }
+  #arm { display: block; width: 100%; height: 760px; border: 0; margin-top: 16px; background: #000; }
+  /* The blotter. */
+  .blotter { background: var(--blot); padding: 22px 22px 60px; display: grid; gap: 24px; align-content: start; }
+  h2 { font-size: 18px; line-height: 1.2; margin: 0 0 10px; font-weight: 600; }
+  textarea { display: block; width: 100%; min-height: 132px; resize: vertical; padding: 12px; border: 0; border-radius: 6px; background: var(--sheet); font-size: 17px; }
+  .marks { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; padding-bottom: 4px; }
+  .marks button { flex: none; padding: 8px 12px; font-size: 15px; }
+  .hint { margin: 6px 0 0; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+  .grid button { padding: 0; overflow: hidden; background: var(--sheet); display: grid; align-content: start; font-size: 14px; line-height: 1.2; }
+  .grid canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
+  .grid span { display: block; padding: 7px 6px 8px; background: var(--pale); height: 100%; }
+  .grid button[aria-pressed=true] span { background: var(--ink); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  label.slide { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; margin-top: 12px; }
+  label.slide input { grid-column: 1 / -1; width: 100%; height: 34px; accent-color: var(--ink); }
+  output { font-variant-numeric: tabular-nums; }
+  @media (max-width: 900px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    /* The sheet stays in sight while something is chosen for it. */
+    .desk { padding: 12px 12px 14px; position: sticky; top: -62px; z-index: 1; box-shadow: 0 6px 14px -6px #0008; }
+    .desk:has(#arm:not([hidden])) { position: static; }
+    .desk > div { position: static; }
+    .desk header { min-height: 50px; margin-bottom: 8px; flex-wrap: nowrap; }
+    .desk .tools { flex-wrap: nowrap; gap: 5px; }
+    .desk button { padding: 8px 9px; font-size: 14px; white-space: nowrap; }
+    #state { margin-top: 12px; }
+    .blotter { padding: 20px 14px 48px; }
+    h1 { font-size: 21px; }
+    #lens { width: 150px; height: 150px; }
+    #arm { height: 1000px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section class="desk" id="desk" data-under="sheets">
+    <div>
+      <header>
+        <h1>Рукопис</h1>
+        <div class="tools">
+          <button type="button" id="again">Ще раз</button>
+          <button type="button" id="loupe" aria-pressed="false">Лупа</button>
+          <button type="button" id="show" aria-pressed="false">Рука</button>
+          <button type="button" id="save">Зберегти</button>
+        </div>
+      </header>
+      <div class="paper" id="paper">
+        <canvas id="sheet" width="1100" height="760" role="img" aria-label="Аркуш із написаним текстом"></canvas>
+        <canvas id="lens" width="380" height="380" aria-hidden="true"></canvas>
+      </div>
+      <p id="state" role="status">Готую перо…</p>
+      <iframe id="arm" title="Рука, що пише перші слова тексту" hidden></iframe>
+    </div>
+  </section>
+  <section class="blotter">
+    <div><h2>Почни з готового</h2><div class="row" id="ready"></div></div>
+    <div>
+      <h2><label for="text">Що написати</label></h2>
+      <textarea id="text" maxlength="500" spellcheck="false"></textarea>
+      <div class="marks" id="marks"></div>
+      <p class="hint">Виділи слово й вибери, що з ним зробити.</p>
+    </div>
+    <div><h2>Чим</h2><div class="grid" id="tool"></div></div>
+    <div id="inks"><h2>Чорнило</h2><div class="grid" id="ink"></div></div>
+    <div><h2>Стан пера чи олівця</h2><div class="row" id="quality"></div></div>
+    <div><h2>На чому</h2><div class="grid" id="stock"></div><div class="row" id="paper-lines" style="margin-top:8px"></div></div>
+    <div><h2>Що під аркушем</h2><div class="row" id="under"></div></div>
+    <div>
+      <h2>Чия рука</h2>
+      <div class="row" id="hand"></div>
+      <label class="slide">Нажим <output id="press-out"></output><input id="press" type="range" min="0.5" max="2" step="0.1"></label>
+      <label class="slide">Нерівність нажиму <output id="uneven-out"></output><input id="uneven" type="range" min="0" max="1" step="0.05"></label>
+      <label class="slide">Поспіх <output id="pace-out"></output><input id="pace" type="range" min="0.5" max="2.6" step="0.1"></label>
+    </div>
+    <div><h2>Почерк</h2><div class="row" id="face"></div><div class="row" id="flourishes" style="margin-top:8px"></div></div>
+  </section>
+</main>
+<script type="module">
+import { load } from './live.js';
+const ARM = await (await fetch('arm.html')).text();
+const engine = await load(fetch('suviy_live.wasm'));
+
+const by = (id) => document.getElementById(id);
+const NAMES = {
+  tool: { pen: 'Перо', ballpoint: 'Кулькова', gel: 'Гелева', pencil_2h: 'Олівець 2H', pencil_hb: 'Олівець HB', pencil_2b: 'Олівець 2B', pencil_6b: 'Олівець 6B' },
+  ink: { school: 'Шкільне синє', india: 'Туш', gall: 'Залізо-галове', watery: 'Розведене' },
+  quality: { good: 'Добре', plain: 'Звичайне', cheap: 'Дешеве', dying: 'Пише востаннє' },
+  stock: { notebook: 'Зошит', office: 'Офісний', glossy: 'Глянцевий', drawing: 'Для малюнка', newsprint: 'Газетний', kraft: 'Крафт' },
+  paper: { plain: 'Чистий', lines: 'У лінійку', grid: 'У клітинку' },
+  under: { sheets: 'Інші аркуші', pad: 'Блокнот', table: 'Стіл', glass: 'Скло', cloth: 'Скатертина' },
+  hand: { right: 'Права', left: 'Ліва, під рядком', left_side: 'Ліва, за пером', left_hook: 'Ліва, згори' },
+  face: { cursive: 'Прописи', chancery: 'Канцелярський', bastarda: 'Бастарда' },
+  flourishes: { off: 'Без розчерків', modest: 'Скромні', rich: 'Пишні', grand: 'Розмашисті' },
+};
+const PLACES = { tool: 'tool', ink: 'ink', quality: 'quality', stock: 'stock', paper: 'paper-lines', under: 'under', hand: 'hand', face: 'face', flourishes: 'flourishes' };
+const MARKS = { underline: 'Підкреслити', double: 'Двічі', wavy: 'Хвилею', strike: 'Закреслити', scribble: 'Вичеркати', crosses: 'Хрестиками', ring: 'Обвести', frame: 'У рамку', press: 'Натиснути', insert: 'Вставити зверху' };
+// Small letters as a share of the size.
+const LOW = { cursive: .37, chancery: .28, bastarda: .33 };
+const PLAIN = { tool: 'pen', ink: 'school', quality: 'plain', stock: 'notebook', paper: 'plain', under: 'sheets', hand: 'right', face: 'cursive', flourishes: 'off', press: 1, uneven: .5, pace: 1, seed: 7 };
+const sign = Object.fromEntries(engine.styles.map((s) => [s.name, (t) => s.open + t + s.close]));
+const READY = {
+  'Лист': { text: 'Люба Маріє!\nПишу тобі з моря, бо тут нарешті тихо. Чайки кричать, а хвилі ходять туди й сюди.' },
+  'Чернетка': { tool: 'pencil_2b', stock: 'drawing', under: 'table', press: 1.4, uneven: .6, text: `Весна прийшла ${sign.strike('раптово')} уночі.\nСніг ${sign.scribble('розтав')} ${sign.insert('зліз')} із даху, і ${sign.underline('капає')} досі.` },
+  'Контрольна': { tool: 'ballpoint', paper: 'grid', quality: 'cheap', text: `Задача 5\n12 + 7 = 19 (км)\nВідповідь: ${sign.ring('19 км')}` },
+  'Лівша поспішає': { tool: 'gel', stock: 'glossy', hand: 'left_side', pace: 1.9, under: 'glass', text: 'Буду о сьомій, не чекай, вечеря в духовці. Ключ там, де завжди.' },
+  'Старий лист': { ink: 'gall', stock: 'kraft', face: 'chancery', flourishes: 'rich', quality: 'cheap', under: 'cloth', text: 'Вельмишановний пане!\nВаш лист одержав і дякую щиро.' },
+};
+const KEEP = 'suviy-rukopys';
+let state = { ...PLAIN, ...READY['Лист'] };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEEP)) ?? {}); } catch { /* A page may have no memory. */ }
+for (const [key, names] of Object.entries(NAMES)) if (!(state[key] in names)) state[key] = PLAIN[key];
+
+const live = engine.begin(), empty = engine.begin();
+const wide = () => (innerWidth < 600 ? 105 : 150);
+/** Options in millimetres. */
+function options(s, width) {
+  const size = (s.paper === 'plain' ? 3.2 : 5) / LOW[s.face];
+  return { hand: s.face, size, width, tool: s.tool, paper: s.paper, flourishes: s.flourishes, seed: s.seed, life: .55, ...(s.paper === 'plain' ? { line: size * (s.face === 'chancery' ? 1.9 : 1.5) } : {}) };
+}
+const real = (s, dpi) => ({ dpi, stock: s.stock, under: s.under, press: +s.press, uneven: +s.uneven, pace: +s.pace, hand: s.hand, quality: s.quality, ink: s.ink });
+function canvasOf(image) {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = [image.width, image.height];
+  canvas.getContext('2d').putImageData(image, 0, 0);
+  return canvas;
+}
+const say = (text) => { by('state').textContent = text; };
+
+// The sheet: quickly and coarse first, then as fine as a page of this size allows.
+let full = null, bare = null, place = null, run = 0;
+const POINTS = 6e6;
+function lay() {
+  const o = options(state, wide());
+  live.set(o); live.marked = state.text;
+  const page = live.page, height = Math.max(o.width * .36, page.height + 2);
+  live.set({ ...o, height }); empty.set({ ...o, height }); empty.text = '';
+  return page;
+}
+const finest = (w, h) => Math.max(200, Math.min(700, Math.floor(25.4 * Math.sqrt(POINTS / (w * h)))));
+function paint(dpi) {
+  const all = live.picture({ ...real(state, dpi), sheet: true });
+  full = canvasOf(all.image); place = all.place;
+}
+function show() {
+  // Halving keeps thin lines whole, where one large step would leave out points.
+  const to = by('sheet'), w = Math.min(full.width, Math.round(to.clientWidth * Math.min(3, devicePixelRatio || 1)));
+  let from = full;
+  while (from.width > 2 * w) {
+    const half = document.createElement('canvas');
+    [half.width, half.height] = [from.width >> 1, from.height >> 1];
+    half.getContext('2d').drawImage(from, 0, 0, half.width, half.height); from = half;
+  }
+  [to.width, to.height] = [w, Math.round(full.height * w / full.width)];
+  const c = to.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(from, 0, 0, to.width, to.height);
+}
+const pause = () => new Promise((go) => setTimeout(go, 30));
+async function write(play = false) {
+  const mine = ++run;
+  by('desk').dataset.under = state.under;
+  try {
+    const page = lay();
+    paint(200);
+    if (play && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      bare = canvasOf(empty.picture({ ...real(state, 200), sheet: true }).image);
+      say('Пише…');
+      if (!await perform(mine, page.seconds)) return;
+    } else show();
+    say('Чорнило вбирається…');
+    await new Promise((go) => setTimeout(go, play ? 30 : 350));
+    if (mine !== run) return;
+    paint(finest(place[2], place[3]));
+    show();
+    say(page.missing ? `Цих знаків почерк не має: ${[...new Set(page.missing)].join(' ')}` : 'Готово. У лупу видно волокна й краї чорнила.');
+    if (!by('arm').hidden) arm();
+  } catch (error) { say(`Не вийшло: ${error.message}`); }
+}
+/** Shows the ink only where the pen has been. */
+function perform(mine, seconds) {
+  const to = by('sheet'), w = 1200, h = Math.round(1200 * full.height / full.width), k = w / place[2];
+  [to.width, to.height] = [w, h];
+  const c = to.getContext('2d'), mask = document.createElement('canvas'), m = mask.getContext('2d');
+  [mask.width, mask.height] = [w, h];
+  const faster = Math.max(1.4, seconds / 9), began = performance.now();
+  return new Promise((done) => {
+    const step = () => {
+      if (mine !== run) return done(false);
+      const at = (performance.now() - began) / 1000 * faster;
+      if (at >= seconds) { show(); return done(true); }
+      m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = 'source-over'; m.clearRect(0, 0, w, h);
+      m.setTransform(k, 0, 0, k, -place[0] * k, -place[1] * k);
+      const path = new Path2D(live.path(at));
+      m.lineWidth = .7; m.lineJoin = 'round'; m.fill(path); m.stroke(path);
+      m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = 'source-in'; m.drawImage(full, 0, 0, w, h);
+      c.drawImage(bare, 0, 0, w, h); c.drawImage(mask, 0, 0);
+      requestAnimationFrame(step);
+    };
+    step();
+  });
+}
+
+// The arm writes the first words only, to be ready at once.
+let armed = '';
+function arm() {
+  const first = state.text.split('\n')[0].split(' ').slice(0, 3).join(' ');
+  const key = JSON.stringify([first, state.face, state.hand, state.press, state.uneven, state.pace, state.seed]);
+  if (key === armed) return;
+  armed = key;
+  const one = engine.begin({ ...options({ ...state, paper: 'lines' }, 110), line: undefined, paper: 'plain' });
+  one.marked = first;
+  const { press, uneven, pace, hand } = real(state, 200);
+  by('arm').srcdoc = ARM.replace('/*DATA*/null', () => one.arm({ press, uneven, pace, hand }));
+  one.free();
+}
+by('show').onclick = () => {
+  const on = by('arm').hidden;
+  by('arm').hidden = !on; by('show').setAttribute('aria-pressed', on);
+  if (on) { arm(); by('arm').scrollIntoView({ block: 'nearest' }); } else { by('arm').srcdoc = ''; armed = ''; }
+};
+
+// The magnifier shows points of the picture as large as they are.
+const lens = by('lens');
+by('loupe').onclick = () => {
+  const on = by('paper').classList.toggle('loupe');
+  by('loupe').setAttribute('aria-pressed', on);
+  lens.style.display = on ? 'block' : 'none';
+  if (on) { const r = by('sheet').getBoundingClientRect(); look(r.left + r.width * .2, r.top + r.height * .14); }
+};
+function look(x, y) {
+  if (!full) return;
+  const r = by('sheet').getBoundingClientRect(), [u, v] = [(x - r.left) / r.width, (y - r.top) / r.height];
+  const c = lens.getContext('2d'), size = lens.width, take = Math.min(size / 1.6, full.width / 9);
+  c.imageSmoothingQuality = 'high'; c.fillStyle = '#fff'; c.fillRect(0, 0, size, size);
+  c.drawImage(full, u * full.width - take / 2, v * full.height - take / 2, take, take, 0, 0, size, size);
+  const half = lens.offsetWidth / 2, up = matchMedia('(pointer: coarse)').matches ? half + 24 : 0;
+  lens.style.left = `${u * r.width - half}px`; lens.style.top = `${v * r.height - half - up}px`;
+}
+const move = (e) => { if (by('paper').classList.contains('loupe')) look(e.clientX, e.clientY); };
+by('sheet').addEventListener('pointermove', move); by('sheet').addEventListener('pointerdown', move);
+
+// Saving works only where a page may give files.
+by('save').hidden = self !== top;
+by('save').onclick = () => full?.toBlob((blob) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'Рукопис.png'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+by('again').onclick = () => { state.seed = 1 + (state.seed * 31 + 11) % 9973; changed(true); };
+
+// Choices.
+let wait = 0;
+function changed(play = false) {
+  try { localStorage.setItem(KEEP, JSON.stringify(state)); } catch { /* It is written anyway. */ }
+  sync();
+  clearTimeout(wait); wait = setTimeout(() => write(play), play ? 0 : 120);
+}
+function sync() {
+  for (const [key, place] of Object.entries(PLACES)) for (const b of by(place).children) b.setAttribute('aria-pressed', b.dataset.value === state[key]);
+  for (const id of ['press', 'uneven', 'pace']) { by(id).value = state[id]; by(`${id}-out`).textContent = `${Math.round(state[id] * 100)}%`; }
+  if (by('text').value !== state.text) by('text').value = state.text;
+  by('inks').hidden = state.tool !== 'pen';
+  by('flourishes').hidden = state.face !== 'chancery';
+}
+const button = (text, act) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = act; return b; };
+for (const [key, place] of Object.entries(PLACES)) for (const [value, name] of Object.entries(NAMES[key])) {
+  const b = button(name, () => { state[key] = value; changed(); });
+  b.dataset.value = value;
+  if (by(place).className === 'grid') {
+    const label = document.createElement('span'); label.textContent = name;
+    b.replaceChildren(document.createElement('canvas'), label);
+  }
+  by(place).append(b);
+}
+for (const [name, some] of Object.entries(READY)) by('ready').append(button(name, () => { state = { ...PLAIN, ...some }; changed(true); }));
+for (const { name, open, close } of engine.styles) by('marks').append(button(MARKS[name] ?? name, () => {
+  const box = by('text'), [from, to] = [box.selectionStart, box.selectionEnd];
+  if (from === to) { say('Спершу виділи слово в тексті.'); box.focus(); return; }
+  box.setRangeText(open + box.value.slice(from, to) + close, from, to, 'end');
+  state.text = box.value; changed();
+}));
+by('text').oninput = () => { state.text = by('text').value; changed(); };
+for (const id of ['press', 'uneven', 'pace']) by(id).oninput = () => { state[id] = +by(id).value; changed(); };
+let width = wide();
+addEventListener('resize', () => { if (wide() !== width) { width = wide(); write(); } });
+
+/** Each choice of a tool, ink or paper is shown by a trial of it. */
+async function trials() {
+  const one = engine.begin();
+  for (const [key, text] of [['tool', 'Аж'], ['stock', 'Ох'], ['ink', 'Ще']]) for (const b of by(key).children) {
+    await pause();
+    const s = { ...PLAIN, [key]: b.dataset.value };
+    one.set({ ...options(s, 21), size: 11, line: undefined });
+    one.text = text;
+    const { image } = one.picture({ ...real(s, 300), sheet: true }), to = b.querySelector('canvas');
+    [to.width, to.height] = [288, 162];
+    const from = canvasOf(image), w = Math.min(from.width, from.height * 16 / 9), h = w * 9 / 16;
+    to.getContext('2d').drawImage(from, 0, (from.height - h) / 2, w, h, 0, 0, 288, 162);
+  }
+  one.free();
+}
+sync();
+await write(true);
+trials();
+</script>
+</body>
+</html>

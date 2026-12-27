@@ -221,3 +221,18 @@ pub unsafe extern "C" fn live_picture(
         Ok(())
     }))
 }
+/// How an arm moves while it writes the text, as JSON for `web/arm.html`; `out` takes the text.
+/// Lengths are in millimetres.
+#[no_mangle]
+pub unsafe extern "C" fn live_arm(
+    live: *mut Live,
+    real: *const c_char,
+    out: *mut *mut c_char,
+) -> *mut c_char {
+    answer(unsafe { take(real) }.and_then(|text| {
+        let real: Real = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let moves = unsafe { &mut *live }.arm(&real)?;
+        unsafe { out.write_unaligned(give(moves)) };
+        Ok(())
+    }))
+}
