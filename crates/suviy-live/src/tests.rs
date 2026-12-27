@@ -329,7 +329,9 @@ fn strokes_lie_over_their_words_and_stay_while_typing() {
             .collect();
         let Style::Over(kind) = style else {
             // A heavy hand needs no stroke; a tick stands under words above the line.
-            assert_eq!(over.is_empty(), style == Style::Press);
+            assert_eq!(over.is_empty(), style != Style::Insert);
+            let gone = page.strokes.iter().filter(|s| s.erased);
+            assert_eq!(gone.count() > 0, style == Style::Erase);
             continue;
         };
         assert!(
@@ -783,4 +785,47 @@ fn a_pencil_rubs_out_and_a_pen_cannot() {
     );
     let (mut a, mut b) = (by(Tool::Pen, Mend::Erase), by(Tool::Pen, Mend::Strike));
     assert_eq!(a.svg(), b.svg());
+}
+
+#[test]
+fn words_are_rubbed_out_where_they_stand() {
+    let real = Real {
+        dpi: 300.,
+        ..Real::default()
+    };
+    for tool in [Tool::Pencil2B, Tool::Pen, Tool::Ballpoint, Tool::Gel] {
+        let dark = |text: &str| -> (f32, Page) {
+            let mut live = live("", |o| (o.tool, o.size, o.width) = (tool, 10., Some(60.)));
+            live.set_marked(text);
+            let sum = live.on_paper(&real).unwrap().sheet.depth().iter().sum();
+            (sum, live.page().clone())
+        };
+        let (plain, whole) = dark("Чекай у вівторок уранці біля річки");
+        let (less, page) = dark("Чекай ||у вівторок уранці біля|| річки");
+        assert!(
+            less < 0.75 * plain && less > 0.1 * plain,
+            "{tool:?} {less} {plain}"
+        );
+        // The other words stay where they were, and more than one row was rubbed.
+        assert_eq!(page.strokes.len(), whole.strokes.len());
+        assert!(page.rows.len() > 1);
+        assert!(page
+            .strokes
+            .iter()
+            .all(|s| s.erased == (6..28).contains(&s.letter)));
+    }
+    // What replaces them stands above them, without a tick.
+    let mut live = live("", |o| o.size = 10.);
+    live.set_marked("Чекай ||у вівторок|| {{у суботу}}");
+    let page = live.page();
+    assert!(page.strokes.iter().all(|s| s.part != Part::Over));
+    let high = |from: usize, to: usize| {
+        let own = page
+            .strokes
+            .iter()
+            .filter(|s| (from..to).contains(&s.letter));
+        let all: Vec<_> = own.flat_map(|s| &s.points).map(|p| p[1]).collect();
+        all.iter().sum::<f32>() / all.len() as f32
+    };
+    assert!(high(17, 25) < high(6, 16) - 2.);
 }

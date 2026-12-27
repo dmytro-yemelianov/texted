@@ -149,12 +149,13 @@ pub(crate) fn opening(
     let parts = parts(snap, selection);
     let [part] = &parts[..] else { return None };
     let struck = [Over::Strike, Over::Scribble, Over::Crosses].map(Style::Over);
+    let mut struck = struck.into_iter().chain([Style::Erase]);
     let caret = part.range.is_empty();
     if part.has(Style::Insert) {
         return None;
     }
     let mut at = part.range.start;
-    if let Some(style) = struck.into_iter().find(|&s| part.has(s)) {
+    if let Some(style) = struck.find(|&s| part.has(s)) {
         at = part.met().filter(|p| p.0 == style).map(|p| p.1.end).max()?;
         // Behind the signs of its other styles too.
         while let Some(sign) = part.sign_at(at) {

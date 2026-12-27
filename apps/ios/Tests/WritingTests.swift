@@ -182,6 +182,15 @@ final class WritingTests: XCTestCase {
         touch(Double(paper.frame.width) - 60, 30)
         Thread.sleep(forTimeInterval: 1)
         keep("above")
+        // A rubber leaves a trace of the word at the caret.
+        let erase = app.buttons["Стерти"]
+        erase.tap()
+        wait { self.text.contains("||") }
+        XCTAssertTrue(erase.isSelected)
+        touch(Double(paper.frame.width) - 60, 120)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(erase.isSelected)
+        keep("erased")
         // The look is chosen with the text in sight, and the keyboard comes back afterwards.
         // The row stands at its end, and the key is the first in it.
         let origin = app.coordinate(withNormalizedOffset: .zero), y = undo.frame.midY

@@ -223,6 +223,14 @@ pub(crate) const ERASED: u16 = 1 << 15;
 const RUB: f64 = 1.4;
 
 pub(crate) fn write(face: &Face, options: &Options, letters: &[Letter]) -> Page {
+    let mut page = with_ghosts(face, options, letters);
+    let bit = crate::Style::Erase.bit();
+    for stroke in &mut page.strokes {
+        stroke.erased |= letters[stroke.letter].styles & bit != 0;
+    }
+    page
+}
+fn with_ghosts(face: &Face, options: &Options, letters: &[Letter]) -> Page {
     if letters.iter().all(|l| l.styles & ERASED == 0) {
         return written(face, options, letters);
     }
@@ -356,7 +364,9 @@ fn put_above(
     let words = line[..at].iter().rposition(|l| !l.ch.is_whitespace());
     let struck = [Over::Strike, Over::Scribble, Over::Crosses]
         .iter()
-        .fold(0, |bits, &over| bits | crate::Style::Over(over).bit());
+        .fold(crate::Style::Erase.bit(), |bits, &over| {
+            bits | crate::Style::Over(over).bit()
+        });
     if let Some(last) = words.filter(|&last| line[last].styles & struck != 0) {
         at = last + 1;
     }
@@ -378,14 +388,24 @@ fn put_above(
     };
     let own = &line[row.from..row.to];
     let here = at - row.from;
-    // Struck out words are replaced by those above them.
+    // Words struck or rubbed out are replaced by those above them.
+    let blank = |l: &Letter| l.ch.is_whitespace();
+    let rubbed = own[..here]
+        .iter()
+        .rposition(|l| !blank(l))
+        .and_then(|last| {
+            let on = |l: &Letter| l.styles & crate::Style::Erase.bit() != 0;
+            let long = own[..=last].iter().rev().take_while(|l| on(l)).count();
+            (long > 0).then_some(last + 1 - long..last + 1)
+        });
     let gone = stretches(own).into_iter().rev().find(|(over, range)| {
         matches!(over, Over::Strike | Over::Scribble | Over::Crosses)
             && range.end <= here
-            && own[range.end..here].iter().all(|l| l.ch.is_whitespace())
+            && own[range.end..here].iter().all(blank)
     });
+    let gone = gone.map(|(_, range)| range).or(rubbed);
     // Clear of whatever covers the old words.
-    let cover = gone.as_ref().map_or(0., |(_, range)| {
+    let cover = gone.as_ref().map_or(0., |range| {
         covered(page, row.from + range.start..row.from + range.end) + 0.04
     });
     let (high, share) = small::above(face.x_height(), pitch, cover);
@@ -413,7 +433,7 @@ fn put_above(
         places.push(places[i] + writer.cell(own, &chars, i).advance);
     }
     let middle = match &gone {
-        Some((_, range)) => (places[range.start] + places[range.end]) / 2.,
+        Some(range) => (places[range.start] + places[range.end]) / 2.,
         // In the gap before it, if there is one.
         None if here > 0 && chars[here - 1].is_whitespace() => {
             (places[here - 1] + places[here]) / 2.

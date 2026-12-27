@@ -561,6 +561,10 @@ fn a_rubber_takes_graphite_and_leaves_its_trace() {
         Ballpoint::new(INK, faulty(0.), 1).write(s, [l]);
     });
     assert!(ball[0] > 0.7, "{}", ball[0]);
+    let sand = rubbed(Eraser::INK, |s, l| {
+        Ballpoint::new(INK, faulty(0.), 1).write(s, [l]);
+    });
+    assert!((0.05..0.5).contains(&sand[0]), "{}", sand[0]);
 }
 #[test]
 fn a_rubber_does_no_harm() {

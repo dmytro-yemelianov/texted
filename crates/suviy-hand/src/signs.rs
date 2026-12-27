@@ -11,10 +11,12 @@ pub enum Style {
     Press,
     /// Small words above the line, put in later.
     Insert,
+    /// Rubbed out, so that only a trace is left.
+    Erase,
 }
 impl Style {
     /// Every style, its name and the signs around it in a marked text.
-    pub const ALL: [(Self, &'static str, [&'static str; 2]); 10] = [
+    pub const ALL: [(Self, &'static str, [&'static str; 2]); 11] = [
         (Self::Over(Over::Underline), "underline", ["__", "__"]),
         (Self::Over(Over::Double), "double", ["==", "=="]),
         (Self::Over(Over::Wavy), "wavy", ["^^", "^^"]),
@@ -25,6 +27,7 @@ impl Style {
         (Self::Over(Over::Frame), "frame", ["[[", "]]"]),
         (Self::Press, "press", ["**", "**"]),
         (Self::Insert, "insert", ["{{", "}}"]),
+        (Self::Erase, "erase", ["||", "||"]),
     ];
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|s| s.1 == name).map(|s| s.0)
@@ -106,6 +109,7 @@ mod tests {
             "~~~~",
             "f((x)",
             "a_b_c",
+            "a || b || c",
             "~~",
             "",
         ] {

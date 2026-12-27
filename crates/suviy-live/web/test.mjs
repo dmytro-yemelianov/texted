@@ -81,6 +81,14 @@ assert.equal(engine.wasm.memory.buffer.byteLength, before);
   assert.ok(live.picture({ dpi: 200 }).image.width > 0);
   live.free();
 }
+// Any pen's words can be rubbed out where they stand.
+{
+  const live = engine.begin({ tool: 'pen', size: 9 }, '');
+  live.marked = 'Чекай ||у четвер||';
+  assert.equal(live.text, 'Чекай у четвер');
+  assert.ok(live.page.strokes.every((s) => s.erased === s.letter > 5));
+  live.free();
+}
 // The arm behind the writing.
 {
   const live = engine.begin({ size: 9 }, 'Так');

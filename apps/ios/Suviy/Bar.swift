@@ -10,7 +10,7 @@ final class Bar: UIInputView {
     private var styles: [UIButton] = []
     private let row = UIScrollView()
     static let clearName = "Очистити форматування"
-    static var clearPicture: UIImage? { UIImage(systemName: "eraser") }
+    static var clearPicture: UIImage? { UIImage(systemName: "clear") }
 
     init(paper: Paper) {
         self.paper = paper
@@ -129,6 +129,7 @@ final class Bar: UIInputView {
             let heavy = style == 8
             let letter = NSAttributedString(string: "а", attributes: [
                 .font: UIFont.systemFont(ofSize: 21, weight: heavy ? .heavy : .regular),
+                .foregroundColor: UIColor.black.withAlphaComponent(style == 10 ? 0.35 : 1),
             ])
             let box = letter.size()
             letter.draw(at: CGPoint(x: (size.width - box.width) / 2, y: style == 9 ? -5 : 1))
@@ -158,8 +159,14 @@ final class Bar: UIInputView {
             case 6: line.append(UIBezierPath(ovalIn: CGRect(x: 4, y: 5, width: 22, height: 21)))
             case 7: stroke([(5, 6), (25, 5.5), (25, 25), (5.5, 25.5), (5, 6)])
             case 9: stroke([(9.5, 29), (15, 21), (20.5, 29)])
+            case 10:
+                // A rubber on its way over the letter.
+                stroke([(13, 21), (21, 8), (28.5, 12.5), (20.5, 25.5), (13, 21)])
+                stroke([(16, 16), (23.5, 20.5)])
             default: break
             }
+            // The letter may have left its own pale colour.
+            UIColor.black.setStroke()
             line.lineWidth = 1.6
             line.lineCapStyle = .round
             line.lineJoinStyle = .round

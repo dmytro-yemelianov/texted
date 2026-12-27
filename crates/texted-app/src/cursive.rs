@@ -20,6 +20,8 @@ pub(crate) fn style(settings: &crate::appearance::VectorTypography) -> Style {
 pub(crate) struct WrittenStroke {
     pub plan: Arc<Plan>,
     pub mark: bool,
+    /// It was rubbed out and shows only a trace.
+    pub gone: bool,
     /// How long the pen takes at the ordinary pace.
     pub seconds: f64,
     /// This layer belongs to the following character, though painted in the
@@ -98,6 +100,7 @@ pub(crate) fn paint(writing: Writing) -> Option<Arc<CachedGlyph>> {
         pen: Some(Arc::new(WrittenStroke {
             plan: Arc::new(Plan::traced(width, height, &strokes, radius)),
             mark: writing.mark,
+            gone: false,
             seconds: writing.seconds,
             connection: writing.connection,
             origin: writing.origin,

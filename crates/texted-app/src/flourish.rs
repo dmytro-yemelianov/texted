@@ -273,6 +273,7 @@ pub(crate) fn written(
         Arc::new(WrittenStroke {
             plan: Arc::new(route(strokes, width, height)),
             mark: false,
+            gone: false,
             seconds,
             connection: false,
             origin: [0., 0.],

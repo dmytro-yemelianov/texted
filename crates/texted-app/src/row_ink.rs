@@ -27,6 +27,8 @@ pub(crate) struct Row {
     /// Left, top, width and height of the paper it takes.
     pub place: [f32; 4],
     strokes: Vec<Vec<[f32; 3]>>,
+    /// Around what was rubbed out: left, top, right and foot.
+    erased: Vec<[f32; 4]>,
     /// The height of a small letter.
     small: f32,
     tool: Tool,
@@ -38,6 +40,8 @@ impl Row {
         let mut strokes: Vec<Vec<[f32; 3]>> = Vec::new();
         // Dots and lines are put over a word when it is finished.
         let mut later = Vec::new();
+        let mut erased: Vec<[f32; 4]> = Vec::new();
+        let mut rubbing = false;
         let mut end = f32::NEG_INFINITY;
         for draw in draws {
             let Some((mask, pen)) = draw.glyph.as_ref().and_then(|g| Some((g, g.pen.as_ref()?)))
@@ -54,6 +58,19 @@ impl Row {
                 strokes.append(&mut later);
             }
             end = end.max(cell + pen.advance);
+            if pen.gone {
+                if !std::mem::replace(&mut rubbing, true) {
+                    erased.push([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+                }
+                let around = erased.last_mut().unwrap();
+                for &[x, y, _] in pen.strokes.iter().flatten() {
+                    let [x, y] = [x + corner[0], y + corner[1]];
+                    let [a, b, c, d] = *around;
+                    *around = [a.min(x), b.min(y), c.max(x), d.max(y)];
+                }
+            } else {
+                rubbing = false;
+            }
             let to = if pen.mark { &mut later } else { &mut strokes };
             to.extend(pen.strokes.iter().filter(|s| !s.is_empty()).map(|s| {
                 s.iter()
@@ -77,6 +94,7 @@ impl Row {
         (!strokes.is_empty()).then_some(Self {
             place: [left, top, right - left, bottom - top],
             strokes,
+            erased,
             small,
             tool,
             writing,
@@ -116,7 +134,12 @@ impl Row {
         }
         let seed = seed.finish() as u32;
         let size = [width, height].map(|v| v * unit);
-        let sheet = trace(size, &[], strokes, self.tool, 0.5, seed, &real)?;
+        let erased: Vec<_> = self
+            .erased
+            .iter()
+            .map(|&[a, b, c, d]| [a - left, b - top, c - left, d - top].map(|v| v * unit))
+            .collect();
+        let sheet = trace(size, &[], strokes, &erased, self.tool, 0.5, seed, &real)?;
         let [fine, _] = sheet.size();
         let depth = sheet.depth();
         let times = times as usize;
@@ -393,6 +416,47 @@ mod tests {
         let (kept, count) = (std::mem::take(&mut font.kept), draws.draws.len());
         ink.paint(&mut draws.draws, kept, Writing::default(), None);
         assert_eq!(draws.draws.len(), count);
+    }
+    #[test]
+    fn what_was_rubbed_out_leaves_a_trace() {
+        let ink = |text: &str, tool| {
+            let settings = Appearance {
+                editor_render: EditorRender::Vector,
+                vector_typography: VectorTypography {
+                    family: VectorFontFamily::Cursive,
+                    size_px: 40,
+                    tool,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut font = crate::graphics::FontEngine::with_editor_settings(&settings);
+            let snap = texted_buffer::TextBuffer::from_string(text.into()).create_snapshot();
+            font.bind_snapshot(&snap, true);
+            let config = texted_layout::ViewportConfig {
+                width_px: 900.,
+                height_px: 400.,
+                line_height_px: font.line_height_px,
+                char_width_px: font.char_width_px,
+                show_line_numbers: false,
+                ..Default::default()
+            };
+            let engine = texted_layout::LayoutEngine::compute_layout_with;
+            let layout = engine(&snap, &config, None, font.measurer());
+            let mut draws = DrawList::default();
+            font.draw_document_row(&mut draws, &layout.visible_lines[0], &config, 2000, 0);
+            let row = font.kept().pop().unwrap();
+            let row = Row::of(&row.row, row.small, tool, Writing::default()).unwrap();
+            let tiles = row.write().unwrap();
+            let ink = tiles.iter().flat_map(|t| &t.coverage);
+            // Plain ink only: a rubber leaves a haze around the words too.
+            ink.filter(|v| **v > 90).map(|&v| f32::from(v)).sum::<f32>()
+        };
+        for tool in [Tool::Pencil2B, Tool::Pen, Tool::Ballpoint] {
+            // The caret is at the start, and signs it touches are shown.
+            let [whole, gone] = ["а мама тато", "а ||мама тато||"].map(|text| ink(text, tool));
+            assert!(gone > 0. && gone < 0.65 * whole, "{tool:?} {gone} {whole}");
+        }
     }
     /// A page before and after its ink is dry, for the eye.
     #[test]

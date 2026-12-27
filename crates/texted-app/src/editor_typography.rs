@@ -524,6 +524,7 @@ impl VectorFont {
         }
         let look = |at: usize| match marked[at] {
             Marked { sign: true, .. } => Look::Sign,
+            Marked { styles, .. } if styles & Style::Erase.bit() != 0 => Look::Gone,
             Marked { styles, .. } if styles & Style::Press.bit() != 0 => Look::Heavy,
             _ => Look::Plain,
         };
@@ -743,7 +744,7 @@ impl VectorFont {
             // Struck out words are replaced by those above them.
             let replaced = signs.1.iter().filter(|(style, old)| {
                 let struck = [Over::Strike, Over::Scribble, Over::Crosses];
-                struck.iter().any(|&over| *style == Style::Over(over))
+                (*style == Style::Erase || struck.iter().any(|&over| *style == Style::Over(over)))
                     && old.start >= col
                     && old.end <= range.start
                     && (old.end..range.start).all(|at| gap(at) || signs.0[at].sign)
@@ -771,7 +772,7 @@ impl VectorFont {
             let rows = self.rows.filter(|_| !first).map(|rows| rows / em);
             let ragged = old
                 .as_ref()
-                .is_some_and(|o| o.0 != Style::Over(Over::Strike));
+                .is_some_and(|o| ![Style::Over(Over::Strike), Style::Erase].contains(&o.0));
             let [clear, most] = if ragged { [0.34, 0.92] } else { [0.05, 0.8] };
             // Tall letters under it, or all it stands over, once its place is known.
             let tallest = |from: f32, to: f32| {
@@ -1757,6 +1758,8 @@ mod tests {
                 }
                 if style == Style::Press {
                     assert!(ink(&draws) > ink(&plain) * 5 / 4);
+                } else if style == Style::Erase {
+                    assert!(ink(&draws) < ink(&plain));
                 } else if name == "crosses" {
                     assert!(ink(&draws) > ink(&plain));
                 } else {
