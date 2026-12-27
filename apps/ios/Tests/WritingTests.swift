@@ -243,7 +243,7 @@ final class WritingTests: XCTestCase {
         app.cells["а, ще немає"].firstMatch.tap()
         for name in ["а", "б"] {
             wait { letter.label == "Напиши «\(name)»" }
-            let at = { glass.coordinate(withNormalizedOffset: CGVector(dx: $0, dy: $1)) }
+            let at = { (x: Double, y: Double) in glass.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
             at(0.35, 0.45).press(forDuration: 0.05, thenDragTo: at(0.6, 0.65))
             wait { self.app.buttons["Стерти"].isEnabled }
             app.buttons["Далі"].tap()
