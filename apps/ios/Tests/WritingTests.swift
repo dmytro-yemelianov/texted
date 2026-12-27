@@ -144,6 +144,32 @@ final class WritingTests: XCTestCase {
     }
 
     /// Runs last: after a hardware key the keyboard on the screen has no Latin side any more.
+    /// Touches only: after a hardware key the simulator hides the keyboard on the screen from
+    /// the tests that follow.
+    func testLinesAreDrawnByHand() {
+        open("Синє море")
+        paper.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: 20)).doubleTap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let styles = app.navigationBars.buttons["Від руки"]
+        func choose(_ name: String) {
+            styles.tap()
+            let item = app.buttons[name]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+            keep("styles")
+            item.tap()
+        }
+        choose("Закреслити")
+        wait { self.text == "~~Синє~~ море" }
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        Thread.sleep(forTimeInterval: 2)
+        keep("struck")
+        // The word is still selected, so the same style goes away again.
+        choose("Закреслити")
+        wait { self.text == "Синє море" }
+        choose("Обвести")
+        wait { self.text == "((Синє)) море" }
+    }
+
     func testWithAHardwareKeyboard() {
         open("Мамо, пишу тобі")
         touch(Double(paper.frame.width) - 60, 20)
@@ -175,6 +201,13 @@ final class WritingTests: XCTestCase {
         paper.typeKey(right, modifierFlags: .command)
         paper.typeText("так")
         wait { self.text == "!О, так\nМамо, пишу ще вам" }
+        paper.typeKey("u", modifierFlags: .command)
+        wait { self.text == "!О, __так__\nМамо, пишу ще вам" }
+        paper.typeKey("z", modifierFlags: .command)
+        wait { self.text == "!О, так\nМамо, пишу ще вам" }
+        paper.typeKey(right, modifierFlags: .command)
+        paper.typeKey("x", modifierFlags: [.command, .shift])
+        wait { self.text == "!О, ~~так~~\nМамо, пишу ще вам" }
         keep("hardware-keyboard")
     }
 

@@ -401,6 +401,38 @@ extension Paper: UITextInput {
 
     // MARK: Menu and hardware keys
 
+    /// Lines drawn by hand, in the order the editor keeps them.
+    func styles() -> UIMenu {
+        var names: [String] = []
+        while let reader, let name = message(suviy_style_name(reader, UInt(names.count))) { names.append(name) }
+        return UIMenu(title: "Від руки", image: UIImage(systemName: "pencil.and.outline"), children: names.enumerated().map {
+            let style = $0.offset
+            return UIAction(title: $0.element) { [weak self] _ in self?.style(style) }
+        })
+    }
+
+    private func style(_ style: Int) {
+        guard writes else { return }
+        unmarkText()
+        change { suviy_style($0, UInt(style)) }
+    }
+
+    func editMenu(for textRange: UITextRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard writes, !textRange.isEmpty else { return UIMenu(children: suggestedActions) }
+        return UIMenu(children: suggestedActions + [styles()])
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard writes else { return nil }
+        return [
+            UIKeyCommand(title: "Підкреслити", action: #selector(underline), input: "u", modifierFlags: .command),
+            UIKeyCommand(title: "Закреслити", action: #selector(strike), input: "x", modifierFlags: [.command, .shift]),
+        ]
+    }
+
+    @objc private func underline() { style(0) }
+    @objc private func strike() { style(3) }
+
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         switch action {
         case #selector(copy(_:)), #selector(cut(_:)): return writes && !selected.isEmpty

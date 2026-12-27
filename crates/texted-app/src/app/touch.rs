@@ -175,6 +175,15 @@ impl App {
         self.session.files.documents.reread(path);
         self.window.request_redraw();
     }
+    /// What the styles drawn by hand are called.
+    pub fn styles(&self) -> &'static [&'static str] {
+        &crate::menus::SIGNS
+    }
+    /// Puts a style, by its place in [`Self::styles`], on the selection or the word at the
+    /// caret, or takes it away.
+    pub fn style(&mut self, style: usize) -> bool {
+        self.now(EditorCommand::Sign(style))
+    }
     pub fn undo(&mut self, back: bool) -> bool {
         self.now(if back {
             EditorCommand::Undo
