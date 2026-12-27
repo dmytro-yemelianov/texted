@@ -130,6 +130,8 @@ readers! {
     /// The size of letters in percent.
     suviy_zoom(reader) -> u16 { reader.zoom() }
     suviy_set_zoom(reader, percent: u16) { reader.set_zoom(percent) }
+    /// Whether a pen writes each new letter, or letters appear at once.
+    suviy_set_pen(reader, writes: bool) { reader.set_pen(writes) }
     suviy_set_dark(reader, dark: bool) { reader.set_dark(dark) }
     /// The paper's colour, 0xRRGGBB.
     suviy_paper(reader) -> u32 { reader.paper() }

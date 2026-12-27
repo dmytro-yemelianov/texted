@@ -3167,7 +3167,8 @@ impl App {
                 );
                 // Particles take turns; the pen writes every letter, or those in between
                 // would appear ready-made.
-                if pen_selected {
+                // A finger only moves the caret, so nothing is written anew there.
+                if pen_selected && (self.spark_feedback.wrote() || !self.reading) {
                     if let Some(bounds) = bounds {
                         self.typing_pen.start_letter(
                             &self.draws.draws[text_draws.clone()],
@@ -3373,7 +3374,10 @@ impl App {
                     .then(|| Instant::now() + Duration::from_millis(33));
                 let pen = (self.focused
                     && (self.font.initials.active() || self.typing_pen.active()))
-                .then(|| Instant::now() + Duration::from_millis(33));
+                // The shell's screen shows every stroke's growth smoothly.
+                .then(|| {
+                    Instant::now() + Duration::from_millis(if self.reading { 16 } else { 33 })
+                });
                 self.next_effect_frame = [effects, lace, sparks, preview, pen]
                     .into_iter()
                     .flatten()

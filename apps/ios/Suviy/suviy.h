@@ -21,6 +21,8 @@ void suviy_resize(SuviyReader *reader, uint32_t width, uint32_t height);
 bool suviy_scroll(SuviyReader *reader, double dy);
 uint16_t suviy_zoom(SuviyReader *reader);
 void suviy_set_zoom(SuviyReader *reader, uint16_t percent);
+// Whether a pen writes each new letter, or letters appear at once.
+void suviy_set_pen(SuviyReader *reader, bool writes);
 void suviy_set_dark(SuviyReader *reader, bool dark);
 // The paper's colour, 0xRRGGBB.
 uint32_t suviy_paper(SuviyReader *reader);

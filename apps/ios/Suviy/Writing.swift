@@ -44,7 +44,57 @@ final class Words: UITextInputStringTokenizer {
             let after = paper.text(in: Span(at..<at + 1)) ?? ""
             if before == "\n" || after.isEmpty || after == "\n" { return true }
         }
+        if granularity == .line, let paper, let at = (position as? Place)?.at {
+            let row = paper.row(at)
+            return at == (back(direction) ? row.lowerBound : row.upperBound)
+        }
         return super.isPosition(position, atBoundary: granularity, inDirection: direction)
+    }
+
+    // Only the page knows where its rows end, for Command and an arrow.
+    private func back(_ direction: UITextDirection) -> Bool {
+        direction == .storage(.backward) || direction == .layout(.left) || direction == .layout(.up)
+    }
+    override func position(
+        from position: UITextPosition, toBoundary granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> UITextPosition? {
+        guard granularity == .line, let paper, let at = (position as? Place)?.at else {
+            return super.position(from: position, toBoundary: granularity, inDirection: direction)
+        }
+        // From an edge the way goes on to the next one, and none is left at the end of the text:
+        // the system walks until it gets nowhere, so the same place again would hold it forever.
+        if back(direction) {
+            let edge = paper.row(at).lowerBound
+            if edge < at { return Place(edge) }
+            return at > 0 ? Place(min(paper.row(at - 1).lowerBound, at - 1)) : nil
+        }
+        let edge = paper.row(at).upperBound
+        if edge > at { return Place(edge) }
+        return at < paper.length ? Place(max(paper.row(at + 1).upperBound, at + 1)) : nil
+    }
+    override func isPosition(
+        _ position: UITextPosition, withinTextUnit granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> Bool {
+        guard granularity == .line else {
+            return super.isPosition(position, withinTextUnit: granularity, inDirection: direction)
+        }
+        return rangeEnclosingPosition(position, with: granularity, inDirection: direction) != nil
+    }
+    override func rangeEnclosingPosition(
+        _ position: UITextPosition, with granularity: UITextGranularity, inDirection direction: UITextDirection
+    ) -> UITextRange? {
+        guard granularity == .line, let paper, let at = (position as? Place)?.at else {
+            return super.rangeEnclosingPosition(position, with: granularity, inDirection: direction)
+        }
+        // At an edge the direction tells which row is meant. To underline a corrected word the
+        // system goes on from the end of each row, and stops only when there is no other.
+        let row = paper.row(at)
+        if back(direction) {
+            if row.lowerBound < at { return Span(row) }
+            return at > 0 ? Span(min(paper.row(at - 1).lowerBound, at - 1)..<at) : nil
+        }
+        if row.upperBound > at { return Span(row) }
+        return at < paper.length ? Span(at..<max(paper.row(at + 1).upperBound, at + 1)) : nil
     }
 }
 
@@ -130,7 +180,7 @@ extension Paper: UITextInput {
         edited()
     }
 
-    private var length: Int { reader.map { Int(suviy_length($0)) } ?? 0 }
+    var length: Int { reader.map { Int(suviy_length($0)) } ?? 0 }
     private var selected: Range<Int> {
         guard let reader else { return 0..<0 }
         let range = suviy_selected(reader)
@@ -259,6 +309,15 @@ extension Paper: UITextInput {
             return Place(Int(suviy_nearest(reader, caret.x, caret.y + (rows + 0.5) * caret.height)))
         @unknown default: return nil
         }
+    }
+
+    /// The row of the page a caret stands on.
+    func row(_ at: Int) -> Range<Int> {
+        guard let reader else { return at..<at }
+        let caret = suviy_caret(reader, UInt(at))
+        let middle = caret.y + caret.height / 2
+        let start = Int(suviy_nearest(reader, 0, middle))
+        return start..<max(start, Int(suviy_nearest(reader, Float(bounds.width * contentScaleFactor), middle)))
     }
 
     /// Moves by whole letters, so a caret never stands inside an emoji.

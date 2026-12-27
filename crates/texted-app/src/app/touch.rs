@@ -34,6 +34,13 @@ impl App {
     pub fn text_snapshot(&self) -> BufferSnapshot {
         self.text().snapshot.clone()
     }
+    #[cfg(test)]
+    pub fn pen_queue(&self) -> String {
+        // A letter and its join are separate strokes.
+        let mut letters: Vec<_> = self.typing_pen.queue().into_iter().map(|q| q.0).collect();
+        letters.dedup();
+        letters.into_iter().flatten().collect()
+    }
     /// Does an edit and waits until the text has it.
     fn now(&mut self, command: EditorCommand) -> bool {
         if self.locked() {
@@ -123,14 +130,20 @@ impl App {
         let (gone, new) = (middle(&old), middle(text));
         let start = from + old.chars().take(head).map(char::len_utf16).sum::<usize>();
         let gone = gone.encode_utf16().count();
-        (gone == 0 && new.is_empty()
+        let done = (gone == 0 && new.is_empty()
             || self.select(start..start + gone)
                 && if new.is_empty() {
                     self.erase()
                 } else {
                     self.now(EditorCommand::Insert(new))
                 })
-            && self.select(end..end)
+            && self.select(end..end);
+        if tail > 0 {
+            // The caret is not where the new letters are, so the pen would write others.
+            let p = self.text();
+            self.spark_feedback.forget(self.session.id, &p);
+        }
+        done
     }
     /// Whether the file lacks something of the text.
     pub fn unsaved(&self) -> bool {
