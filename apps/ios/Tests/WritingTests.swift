@@ -182,7 +182,12 @@ final class WritingTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         keep("above")
         // The look is chosen with the text in sight, and the keyboard comes back afterwards.
-        app.buttons["Закреслити"].swipeRight()
+        // The row stands at its end, and the key is the first in it.
+        let origin = app.coordinate(withNormalizedOffset: .zero), y = undo.frame.midY
+        for _ in 0..<4 where !app.buttons["Вигляд тексту"].firstMatch.isHittable {
+            origin.withOffset(CGVector(dx: 50, dy: y))
+                .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 220, dy: y)))
+        }
         chooseLook()
         paper.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 40)).tap()
         wait { !self.app.buttons["Бастарда"].exists }
