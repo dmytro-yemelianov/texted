@@ -124,6 +124,7 @@ fn strange_strokes_and_sizes_do_no_harm() {
     ];
     Pencil::new(1., 0., INK).write(&mut sheet, odd);
     Ballpoint::new(INK, faulty(1.), 1).write(&mut sheet, odd);
+    Nib::new(Ink::WATERY, Point::DYING, 1).write(&mut sheet, odd);
     sheet.print(&[[-5., 2., 99., 2.], [3., -9., 3., 99.]], 0.15, INK);
     let [w, h] = sheet.size();
     assert_eq!(sheet.picture().len(), w * h * 3);
@@ -158,4 +159,132 @@ fn papers_and_pens_differ() {
     let grit = |grit| line(|s, l| Pencil::new(0.5, grit, Pencil::GRAPHITE).write(s, [l]));
     let (good, bad) = (grit(0.), grit(1.));
     assert!(bad.1 / bad.0 > good.1 / good.0, "{good:?} {bad:?}");
+}
+#[test]
+fn broad_hills_of_few_points_are_as_smooth_as_of_many() {
+    use crate::plane::Plane;
+    // How far neighbours differ, against how far all do: a measure of how broad the hills are.
+    let broad = |sigma: f32| {
+        let mut plane = Plane::noise(600, 500, sigma, 5);
+        plane.level(0., 1.);
+        let steps = plane.at.chunks(600).flat_map(|r| r.windows(2));
+        let sum: f32 = steps.map(|p| (p[1] - p[0]).powi(2)).sum();
+        1. / (sum / (599. * 500.)).sqrt()
+    };
+    for (a, b) in [(3.9, 7.8), (8., 16.)] {
+        let ratio = broad(b) / broad(a);
+        assert!((ratio - 2.).abs() < 0.35, "{a} {b} {ratio}");
+    }
+}
+#[test]
+fn rows_reach_every_point_once() {
+    let mut all = vec![0u32; 1300 * 101];
+    crate::plane::rows(&mut all, 1300, |y, row| {
+        row.iter_mut()
+            .enumerate()
+            .for_each(|(x, v)| *v += (y * 1300 + x) as u32 + 1);
+    });
+    assert!(all.iter().enumerate().all(|(i, v)| *v == i as u32 + 1));
+}
+/// The line of a nib on a paper: how broad it is in millimetres, and the sheet.
+fn nib(ink: Ink, point: Point, stock: Stock, width: f32) -> (f32, usize, Sheet) {
+    let mut sheet = Sheet::new(14., 6., 1200., stock, 3).unwrap();
+    let mut nib = Nib::new(ink, point, 3);
+    nib.write(&mut sheet, [&wave(width)[..]; 1]);
+    let inked = sheet
+        .layers
+        .last()
+        .unwrap()
+        .plane
+        .at
+        .iter()
+        .filter(|v| **v > 0.1);
+    let area = inked.count() as f32 / sheet.scale.powi(2);
+    let long: f32 = wave(width)
+        .windows(2)
+        .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+        .sum();
+    (area / long, nib.catches, sheet)
+}
+#[test]
+fn ink_creeps_on_thirsty_paper_and_the_thinner_the_farther() {
+    let on = |ink, stock| nib(ink, Point::GOOD, stock, 0.4).0;
+    let glossy = on(Ink::SCHOOL, Stock::GLOSSY);
+    let news = on(Ink::SCHOOL, Stock::NEWSPRINT);
+    assert!((0.36..0.47).contains(&glossy), "{glossy}");
+    assert!(news > 1.12 * glossy, "{news} {glossy}");
+    let thick = on(Ink::INDIA, Stock::NEWSPRINT);
+    assert!(news > 1.05 * thick, "{news} {thick}");
+}
+#[test]
+fn creeping_moves_ink_but_makes_none() {
+    use crate::plane::Plane;
+    let mut wet = Plane::new(200, 200);
+    for (i, v) in wet.at.iter_mut().enumerate() {
+        let (x, y) = (i % 200, i / 200);
+        *v = f32::from(u8::from((80..120).contains(&x) && (90..110).contains(&y)));
+    }
+    let ink = Ink {
+        edge: 0.,
+        dye: 1.,
+        thin: 1.,
+        ..Ink::SCHOOL
+    };
+    let relief = Plane::noise(200, 200, 2., 1);
+    let mut relief = relief;
+    relief.level(0.5, 0.16);
+    let few = crate::nib::creep(wet.clone(), &relief, Ink { thin: 0., ..ink }, 0., 47.);
+    let many = crate::nib::creep(wet, &relief, ink, 1., 47.);
+    // Darkness has a limit, so the dye is counted back from it.
+    let dye = |v: &f32| -1.6 * (1. - v / 1.92).ln();
+    let sum = |p: &Plane| p.at.iter().map(dye).sum::<f32>();
+    let ratio = sum(&many) / sum(&few);
+    // What is too thin to be seen is lost at the edge.
+    assert!((0.85..1.01).contains(&ratio), "{ratio}");
+}
+#[test]
+fn a_hungry_nib_splits_and_a_scratchy_one_catches() {
+    let ink = |p| {
+        let (_, catches, sheet) = nib(Ink::SCHOOL, p, Stock::NOTEBOOK, 0.6);
+        (catches, total(&sheet))
+    };
+    let (none, full) = ink(Point {
+        supply: 9.,
+        sharp: 0.,
+    });
+    let (_, less) = ink(Point {
+        supply: 0.3,
+        sharp: 0.,
+    });
+    let (some, _) = ink(Point {
+        supply: 9.,
+        sharp: 1.5,
+    });
+    assert!(none == 0 && some > 0, "{none} {some}");
+    assert!(less < 0.75 * full, "{less} {full}");
+}
+#[test]
+fn a_wet_line_has_no_seam_between_bands() {
+    // A line across rows 256, 512, … is as dark there as elsewhere.
+    let mut sheet = Sheet::new(4., 30., 1200., Stock::OFFICE, 3).unwrap();
+    let line = [[2., 1., 0.6], [2., 29., 0.6]];
+    Nib::new(Ink::SCHOOL, Point::GEL, 1).write(&mut sheet, [&line[..]]);
+    let plane = &sheet.layers[0].plane;
+    let row = |y: usize| {
+        plane.at[y * plane.width..][..plane.width]
+            .iter()
+            .sum::<f32>()
+    };
+    let mean = (300..1200).map(row).sum::<f32>() / 900.;
+    for y in [255, 256, 511, 512, 767, 768, 1023, 1024] {
+        assert!((row(y) / mean - 1.).abs() < 0.25, "{y} {} {mean}", row(y));
+    }
+}
+#[test]
+fn one_core_makes_the_same_as_many() {
+    let noise = crate::plane::Plane::noise(700, 400, 1., 8);
+    let (mut one, mut many) = (noise.clone(), noise);
+    one.smooth(3., false);
+    many.smooth(3., true);
+    assert!(one.at == many.at);
 }

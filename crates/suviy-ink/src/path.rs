@@ -14,6 +14,8 @@ pub struct Touch {
     pub press: f32,
     /// How far its way turned since the last place, in radians.
     pub turn: f32,
+    /// How fast it goes; 1 is in the middle of a long straight line.
+    pub speed: f32,
 }
 /// Places a point apart along a stroke, for a sheet with `scale` points to a millimetre.
 pub fn along(stroke: &Stroke, scale: f32) -> Vec<Touch> {
@@ -56,6 +58,9 @@ pub fn along(stroke: &Stroke, scale: f32) -> Vec<Touch> {
             let old = before.replace(to).unwrap_or(to);
             let turn = (old[0] * to[1] - old[1] * to[0]).atan2(old[0] * to[0] + old[1] * to[1]);
             let [x, y, width] = places[i];
+            // A hand slows down in a bend, and where it begins and ends.
+            let bend = (turn.abs() * scale / 47.).cbrt();
+            let end = i.min(places.len() - 1 - i) as f32 / (0.5 * scale);
             Touch {
                 x,
                 y,
@@ -64,6 +69,7 @@ pub fn along(stroke: &Stroke, scale: f32) -> Vec<Touch> {
                 // The fingers pull down harder than they push up.
                 press: 1. + 0.28 * to[1],
                 turn: turn.abs(),
+                speed: (0.45 + 0.55 * end.min(1.)) / (1. + 5. * bend),
             }
         })
         .collect()

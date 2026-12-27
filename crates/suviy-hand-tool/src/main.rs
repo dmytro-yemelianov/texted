@@ -19,7 +19,8 @@ hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancer
 hand write HAND TEXT OUT.png  the same as a picture of real paper, in millimetres
     --stock notebook | office | glossy | drawing | newsprint | kraft
     --quality good | plain | cheap | dying      of the pen or the pencil
-    --dpi 1200                                  only with a pencil or a ballpoint so far";
+    --ink school | india | gall | watery        for --tool pen
+    --dpi 1200";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

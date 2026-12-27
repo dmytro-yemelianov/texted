@@ -127,8 +127,8 @@ impl Ballpoint {
             let q = (1. - (dx * dx + dy * dy) / (half * half)).max(0.);
             let side = (dx * t.to[1] - dy * t.to[0]) / half;
             // The socket wipes a hair of the ball clean, and paste gathers at the edges.
-            let film =
-                (0.62 + 0.38 * side * side) * (1. - 0.32 * (-((side - hair) / 0.1).powi(2)).exp());
+            let wiped = (1. - ((side - hair) / 0.18).powi(2)).max(0.);
+            let film = (0.62 + 0.38 * side * side) * (1. - 0.32 * wiped * wiped);
             let fill = ((relief.at[at] - 0.2 + 0.36 * t.press * q) / 0.22).clamp(0., 1.);
             ink.at[at] += rate * film * fill * (1. - ink.at[at] / full).max(0.);
             pressed.at[at] = pressed.at[at].max(q * t.press * 0.42);

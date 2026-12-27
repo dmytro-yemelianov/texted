@@ -5,6 +5,10 @@ impl Random {
     pub fn new(seed: u64) -> Self {
         Self(seed)
     }
+    /// The chance of one thing among many, whatever the order they are made in.
+    pub fn of(seed: u64, one: u64) -> Self {
+        Self(Self(seed ^ one.wrapping_mul(0xd6e8_feb8_6659_fd93)).next())
+    }
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
