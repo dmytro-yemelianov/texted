@@ -171,6 +171,23 @@ impl DrawList {
         });
     }
 }
+impl DrawList {
+    /// Draws what another list holds, clipped to `area`.
+    pub(crate) fn push_again(&mut self, draw: &Draw, area: [f32; 4]) {
+        let [a, b, c, d] = draw.crop;
+        let [w, h] = [draw.rect[2] / (c - a), draw.rect[3] / (d - b)];
+        let whole = [draw.rect[0] - a * w, draw.rect[1] - b * h, w, h];
+        // What was cut off before stays so.
+        let [x, y, w, h] = draw.rect;
+        let area = [
+            area[0].max(x),
+            area[1].max(y),
+            area[2].min(x + w),
+            area[3].min(y + h),
+        ];
+        self.push_within(whole, area, draw.color, draw.glyph.clone());
+    }
+}
 /// How far tall letters and their sweeps reach over their foot, in heights of a small letter.
 const TALL: f32 = 2.9;
 
@@ -254,7 +271,9 @@ impl FontEngine {
             if let Some(row) = vector.row(settings.paper) {
                 font.line_height_px = row;
             }
-            font.vector = Some(vector.with_rows(font.line_height_px));
+            let mut vector = vector.with_rows(font.line_height_px);
+            vector.keeps = settings.writing.screen;
+            font.vector = Some(vector);
         }
         font.paper = settings.paper;
         font
@@ -322,6 +341,12 @@ impl FontEngine {
             .as_mut()
             .map_or_else(Vec::new, |font| std::mem::take(&mut font.lifted))
     }
+    /// The rows drawn since the document was bound.
+    pub(crate) fn kept(&mut self) -> Vec<crate::row_ink::Drawn> {
+        self.vector
+            .as_mut()
+            .map_or_else(Vec::new, |font| std::mem::take(&mut font.kept))
+    }
     pub(crate) fn bind_snapshot(
         &mut self,
         snapshot: &texted_buffer::BufferSnapshot,
@@ -332,6 +357,7 @@ impl FontEngine {
                 font.source = Some(snapshot.clone());
                 font.editing = editing;
                 font.lifted.clear();
+                font.kept.clear();
             }
         }
     }

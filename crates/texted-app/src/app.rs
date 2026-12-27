@@ -117,6 +117,7 @@ pub struct App {
     sparks: crate::lace::sparks::Sparks,
     spark_feedback: crate::typing_effects::Feedback,
     typing_pen: crate::typing_pen::Pen,
+    row_ink: crate::row_ink::Service,
     typing_pace: crate::typing_pace::Pace,
     // Destroy the main-thread window last, after the renderer and document state.
     // Worker callbacks must notify `wake`, never capture this native window.
@@ -282,6 +283,7 @@ impl App {
             sparks: Default::default(),
             spark_feedback: Default::default(),
             typing_pen: Default::default(),
+            row_ink: crate::row_ink::Service::new(wake.clone()),
             typing_pace: Default::default(),
         };
         app.refresh_lace_face();
@@ -1369,7 +1371,8 @@ impl App {
             }
             let outline_changed = before.editor_render != self.appearance.settings.editor_render
                 || before.vector_typography != self.appearance.settings.vector_typography
-                || before.paper != self.appearance.settings.paper;
+                || before.paper != self.appearance.settings.paper
+                || before.writing.screen != self.appearance.settings.writing.screen;
             if (previous != typography || resolution_changed || outline_changed)
                 && !self.window.is_cells()
             {
@@ -3206,6 +3209,15 @@ impl App {
         let tips = self.typing_pen.apply(
             &mut self.draws.draws[text_draws],
             self.lace_clock.elapsed().as_secs_f64(),
+        );
+        let caret = self
+            .editing
+            .then(|| p.snapshot.offset_to_line_col(p.snapshot.cursor_offset));
+        self.row_ink.paint(
+            &mut self.draws.draws,
+            self.font.kept(),
+            self.appearance.settings.writing,
+            caret,
         );
         crate::typing_pen::paint_tips(
             &mut self.draws,

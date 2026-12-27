@@ -29,6 +29,8 @@ pub(crate) struct WrittenStroke {
     /// Slanted ink reaches beyond the cell, so the two differ.
     pub origin: Point,
     pub advance: f32,
+    /// The strokes of the pen in mask pixels, `[x, y, width]`.
+    pub strokes: Vec<Vec<[f32; 3]>>,
 }
 impl WrittenStroke {
     /// Where the unclipped mask goes for a cell at `cell`.
@@ -100,6 +102,14 @@ pub(crate) fn paint(writing: Writing) -> Option<Arc<CachedGlyph>> {
             connection: writing.connection,
             origin: writing.origin,
             advance: writing.advance,
+            strokes: strokes
+                .iter()
+                .map(|s| {
+                    s.iter()
+                        .map(|&([x, y], p)| [x, y, 2. * radius * p])
+                        .collect()
+                })
+                .collect(),
         })),
     }))
 }

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 macro_rules! named {
     ($(#[$doc:meta])* $kind:ident: $($(#[$first:meta])? $value:ident $key:literal $name:literal,)+) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum $kind {
             $($(#[$first])? #[serde(rename = $key)] $value,)+
         }
@@ -46,7 +46,7 @@ named! {
     Glass "glass" "Скло",
     Cloth "cloth" "Скатертина",
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Writing {
     pub hand: Hand,
@@ -56,6 +56,8 @@ pub struct Writing {
     pub uneven: u8,
     pub stock: Stock,
     pub under: Under,
+    /// Whether finished rows are shown in this ink on the screen, not only in a saved letter.
+    pub screen: bool,
 }
 impl Default for Writing {
     fn default() -> Self {
@@ -65,6 +67,7 @@ impl Default for Writing {
             uneven: 50,
             stock: Stock::default(),
             under: Under::default(),
+            screen: true,
         }
     }
 }
@@ -72,6 +75,17 @@ impl Writing {
     pub const PRESS: std::ops::RangeInclusive<u8> = 50..=200;
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+    /// The same for the ink engine.
+    pub fn real(&self) -> suviy_live::Real {
+        suviy_live::Real {
+            hand: self.hand.key().into(),
+            press: f32::from(self.press) / 100.,
+            uneven: f32::from(self.uneven) / 100.,
+            stock: self.stock.key().into(),
+            under: self.under.key().into(),
+            ..Default::default()
+        }
     }
     pub fn normalize(&mut self) {
         self.press = self.press.clamp(*Self::PRESS.start(), *Self::PRESS.end());

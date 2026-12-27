@@ -341,6 +341,30 @@ impl Sheet {
         });
         out
     }
+    /// How dark each point is against one well covered with the ink written there, from 0 to 1:
+    /// to paint the writing in another colour.
+    pub fn depth(&self) -> Vec<f32> {
+        let layers: Vec<_> = self.layers.iter().filter(|l| !l.paper).collect();
+        let light = |[r, g, b]: [f32; 3]| (r + g + b) / 3.;
+        let full = layers.iter().map(|l| light(l.colour.map(f32::from)) / 255.);
+        let full = (1. - full.fold(1., f32::min)).max(0.05);
+        let mut out = vec![0.; self.pressed.at.len()];
+        let [width, _] = self.size();
+        rows(&mut out, width, |y, row| {
+            for (x, out) in row.iter_mut().enumerate() {
+                let mut through = [0f32; 3];
+                for layer in &layers {
+                    let ink = layer.plane.at[y * width + x];
+                    if ink > 0. {
+                        let dark = |i: usize| -(f32::from(layer.colour[i]).max(1.) / 255.).ln();
+                        (0..3).for_each(|i| through[i] += ink * dark(i));
+                    }
+                }
+                *out = ((1. - light(through.map(|v| (-v).exp()))) / full).min(1.);
+            }
+        });
+        out
+    }
     /// The sheet in the light of a lamp at the top left, as rows of red, green and blue.
     pub fn picture(&self) -> Vec<u8> {
         let [width, height] = self.size();

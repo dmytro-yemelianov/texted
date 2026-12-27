@@ -154,12 +154,7 @@ fn build(
         unsupported_clusters += page.missing.chars().count();
         let written = live.on_paper(&Real {
             dpi: DPI,
-            hand: letter.writing.hand.key().into(),
-            press: f32::from(letter.writing.press) / 100.,
-            uneven: f32::from(letter.writing.uneven) / 100.,
-            stock: letter.writing.stock.key().into(),
-            under: letter.writing.under.key().into(),
-            ..Real::default()
+            ..letter.writing.real()
         })?;
         check_cancel(cancelled)?;
         let [width, height] = written.sheet.size();

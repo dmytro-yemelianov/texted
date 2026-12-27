@@ -277,6 +277,7 @@ pub(crate) fn written(
             connection: false,
             origin: [0., 0.],
             advance: width as f32,
+            strokes: Vec::new(),
         })
     };
     Some([stroke(&letter, 0.8), stroke(&line, 1.6)])

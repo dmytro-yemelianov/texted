@@ -78,6 +78,7 @@ pub mod publication_project;
 pub(crate) mod publication_style_ui;
 pub mod publication_styles;
 pub(crate) mod raster;
+pub(crate) mod row_ink;
 pub mod runtime;
 pub(crate) mod search_ui;
 pub(crate) mod session;

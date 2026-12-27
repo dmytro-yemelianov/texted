@@ -17,7 +17,7 @@ mod real;
 mod time;
 pub use ink::{Page, Part, Row, Shape, Stroke};
 pub use movement::movement;
-pub use real::{Real, Written};
+pub use real::{trace, Real, Written};
 use serde::Deserialize;
 use std::{ops::Range, sync::Arc};
 pub use suviy_hand::{signs::Style, Face, Over, Paper, Source, Tool};
