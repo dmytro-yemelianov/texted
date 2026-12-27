@@ -3490,9 +3490,13 @@ mod tests {
         let (hold, receive) = std::sync::mpsc::channel();
         app.diary = Some(receive);
         hold.send(Ok((diary_path.clone(), false))).unwrap();
-        app.edit(EditorCommand::Insert("ї".repeat(200_000)), true);
-        app.edit(EditorCommand::Insert("є".into()), true);
-        assert!(!app.session.settled());
+        // The buffer has a thread of its own and may finish before this one looks again.
+        let busy = (0..50).any(|_| {
+            app.edit(EditorCommand::Insert("ї".repeat(200_000)), true);
+            app.edit(EditorCommand::Insert("є".into()), true);
+            !app.session.settled()
+        });
+        assert!(busy);
         pump(&mut app);
         assert_eq!(app.session.files.documents.path.as_ref(), Some(&diary_path));
         assert_eq!(app.tabs.len(), 2);
