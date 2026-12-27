@@ -95,6 +95,7 @@ pub(crate) mod typing_pace;
 pub(crate) mod typing_pen;
 pub(crate) mod vector_lace;
 pub(crate) mod viewport;
+pub mod writing;
 use std::sync::Arc;
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Debug, Clone)]

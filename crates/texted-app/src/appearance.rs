@@ -459,6 +459,9 @@ fn is_plain(paper: &Paper) -> bool {
 pub struct Appearance {
     #[serde(skip_serializing_if = "is_plain")]
     pub paper: Paper,
+    /// The hand and the sheet of a letter that is saved as PDF.
+    #[serde(skip_serializing_if = "crate::writing::Writing::is_default")]
+    pub writing: crate::writing::Writing,
     pub editor_render: EditorRender,
     pub vector_typography: VectorTypography,
     /// Show independently configured drop caps while editing.
@@ -488,6 +491,7 @@ impl Default for Appearance {
         Self {
             version: 1,
             paper: Paper::Plain,
+            writing: Default::default(),
             editor_render: EditorRender::Pixel,
             vector_typography: VectorTypography::default(),
             editor_initials: false,
@@ -564,6 +568,7 @@ impl Appearance {
     pub fn normalize(&mut self) -> Result<(), String> {
         self.editor_initial_style.normalize()?;
         self.vector_typography.normalize();
+        self.writing.normalize();
         self.writing_columns = self.writing_columns.clamp(32, 120);
         if self.version != 1 {
             return Err(format!("Unsupported appearance version {}", self.version));

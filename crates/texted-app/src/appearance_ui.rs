@@ -128,7 +128,13 @@ const PEN_GUIDE: usize = TYPEWRITER + 26;
 const CAPITALS: usize = TYPEWRITER + 27;
 const TOOL: usize = TYPEWRITER + 28;
 const PAPER: usize = TYPEWRITER + 29;
-const FIELDS: usize = TYPEWRITER + 30;
+/// The letter that is saved as PDF.
+const WRITER: usize = TYPEWRITER + 30;
+const PRESS: usize = TYPEWRITER + 31;
+const UNEVEN: usize = TYPEWRITER + 32;
+const STOCK: usize = TYPEWRITER + 33;
+const UNDER: usize = TYPEWRITER + 34;
+const FIELDS: usize = TYPEWRITER + 35;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -139,7 +145,7 @@ const fn effect(e: Effect) -> usize {
     FIRST_EFFECT + e as usize
 }
 /// Every row sits on one tab; Tab walks the rows in this order.
-const TABS: [Tab; 14] = [
+const TABS: [Tab; 15] = [
     // The palette row draws as a grid of palette cards.
     Tab {
         name: "Палітра",
@@ -306,8 +312,13 @@ const TABS: [Tab; 14] = [
             BACKGROUND_SPEED,
         ],
     },
+    Tab {
+        name: "Рукопис",
+        fields: &[WRITER, PRESS, UNEVEN, STOCK, UNDER],
+    },
 ];
 const DESIGN_TAB: usize = 11;
+const WRITING_TAB: usize = 14;
 const INITIAL_TAB: usize = 12;
 const PALETTE_TAB: usize = 0;
 const STYLE_TAB: usize = 1;
@@ -332,7 +343,7 @@ fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> boo
         && (cell_backend
             || (terminal_graphics
                 && (!(LACE..FIELDS).contains(&field)
-                    || (field >= BACKGROUND_MODE && field != PEN_GUIDE))))
+                    || ((BACKGROUND_MODE..WRITER).contains(&field) && field != PEN_GUIDE))))
 }
 /// Rows whose values form an ordered scale: they show a slider and never open a list.
 fn slider(field: usize) -> bool {
@@ -366,6 +377,8 @@ fn slider(field: usize) -> bool {
             | SPARK_SWIRL
             | NIB_TILT
             | WRITING_SPEED
+            | PRESS
+            | UNEVEN
     ) || (FLOURISH_SHAPE..FLOURISH_END).contains(&field)
         || (ORN_SHAPE..ORN_SHAPE + 3).contains(&field)
         || ((FIRST_EFFECT..SHADOW).contains(&field)
@@ -976,6 +989,7 @@ impl AppearanceUi {
             (false, PALETTE_TAB) => "Типова палітра",
             (false, STYLE_TAB) => "Скинути текст",
             (false, 13) => "Скинути тло",
+            (false, WRITING_TAB) => "Скинути рукопис",
             (false, INITIAL_TAB) => "Скинути буквиці",
             (false, LACE_TAB) => "Скинути з’єднання",
             (false, FLOURISH_TAB) => "Скинути розчерки",
@@ -1014,6 +1028,7 @@ impl AppearanceUi {
             STYLE_TAB => Reset::Text,
             INITIAL_TAB => Reset::Initials,
             13 => Reset::Background,
+            WRITING_TAB => Reset::Writing,
             LACE_TAB => Reset::Lace,
             ORN_TAB => Reset::Ornament,
             ARCHIVE_TAB => Reset::Archive,
@@ -1089,7 +1104,8 @@ impl AppearanceUi {
                 Some("За папером")
             }
             EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
-            NIB_TILT | WRITING_SPEED | TYPING_PACE | TOOL | PAPER
+            NIB_TILT | WRITING_SPEED | TYPING_PACE | TOOL | PAPER | WRITER | PRESS | UNEVEN
+            | STOCK | UNDER
                 if !self.settings.handwriting() =>
             {
                 Some("Лише рукопис")
@@ -1582,6 +1598,11 @@ impl AppearanceUi {
             WRITING_SPEED => Value::WritingSpeed(self.settings.vector_typography.writing_speed),
             TOOL => Value::Tool(self.settings.vector_typography.tool),
             PAPER => Value::Paper(self.settings.paper),
+            WRITER => Value::Hand(self.settings.writing.hand),
+            PRESS => Value::Press(self.settings.writing.press),
+            UNEVEN => Value::Uneven(self.settings.writing.uneven),
+            STOCK => Value::Stock(self.settings.writing.stock),
+            UNDER => Value::Under(self.settings.writing.under),
             CAPITALS => Value::CapitalFlourishes(self.settings.vector_typography.flourishes),
             TYPING_PACE => Value::TypingPace(self.settings.vector_typography.typing_pace),
             INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
@@ -1765,12 +1786,15 @@ impl AppearanceUi {
             Value::EditorInitials(on) => if on { "Увімк." } else { "Вимк." }.into(),
             Value::Tool(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::Paper(v) => self.idle_row(field).unwrap_or(v.name()).into(),
+            Value::Hand(v) => self.idle_row(field).unwrap_or(v.name()).into(),
+            Value::Stock(v) => self.idle_row(field).unwrap_or(v.name()).into(),
+            Value::Under(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::CapitalFlourishes(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::TypingPace(on) => self
                 .idle_row(field)
                 .unwrap_or(if on { "Увімк." } else { "Вимк." })
                 .into(),
-            Value::NibTilt(v) | Value::WritingSpeed(v) => {
+            Value::NibTilt(v) | Value::WritingSpeed(v) | Value::Press(v) | Value::Uneven(v) => {
                 self.idle_row(field).map_or(format!("{v}%"), Into::into)
             }
             Value::Kerning(on) | Value::FontLigatures(on) => if self.settings.vector_editor() {
@@ -2014,6 +2038,26 @@ impl AppearanceUi {
             PAPER => crate::appearance::Paper::ALL
                 .map(|v| Choice::new(v.name().into(), Value::Paper(v)))
                 .into(),
+            WRITER => crate::writing::Hand::ALL
+                .iter()
+                .map(|&v| Choice::new(v.name().into(), Value::Hand(v)))
+                .collect(),
+            STOCK => crate::writing::Stock::ALL
+                .iter()
+                .map(|&v| Choice::new(v.name().into(), Value::Stock(v)))
+                .collect(),
+            UNDER => crate::writing::Under::ALL
+                .iter()
+                .map(|&v| Choice::new(v.name().into(), Value::Under(v)))
+                .collect(),
+            PRESS => crate::writing::Writing::PRESS
+                .step_by(10)
+                .map(|v| Choice::new(format!("{v}%"), Value::Press(v)))
+                .collect(),
+            UNEVEN => (0..=100)
+                .step_by(5)
+                .map(|v| Choice::new(format!("{v}%"), Value::Uneven(v)))
+                .collect(),
             CAPITALS => crate::appearance::Flourishes::ALL
                 .map(|v| Choice::new(v.name().into(), Value::CapitalFlourishes(v)))
                 .into(),
@@ -3082,6 +3126,12 @@ impl AppearanceUi {
                     "Стрілки: палітра".into()
                 } else if current == PALETTE_TAB {
                     "Ctrl+Tab: група  PgUp/PgDn: розділ  Стрілки: палітра".into()
+                } else if current == WRITING_TAB {
+                    if compact {
+                        "Для PDF рукопису".into()
+                    } else {
+                        "Діє у «Зберегти рукопис як PDF…», не на екрані".into()
+                    }
                 } else if compact {
                     "Tab: поле  Enter: список".into()
                 } else {
@@ -3834,6 +3884,14 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (TOOL, true) => return "Чим",
         (TOOL, false) => return "Чим писати",
         (PAPER, _) => return "Папір",
+        (WRITER, _) => return "Рука",
+        (PRESS, _) => return "Нажим",
+        (UNEVEN, true) => return "Нерівн.",
+        (UNEVEN, false) => return "Нерівність нажиму",
+        (STOCK, true) => return "Гатунок",
+        (STOCK, false) => return "Гатунок паперу",
+        (UNDER, true) => return "Під ним",
+        (UNDER, false) => return "Під аркушем",
         (CAPITALS, true) => return "Розч.",
         (CAPITALS, false) => return "Розчерки",
         (TYPING_PACE, true) => return "Темп",
@@ -4877,7 +4935,8 @@ mod tests {
                 "Рух",
                 "Дизайн",
                 "Буквиці",
-                "Тло"
+                "Тло",
+                "Рукопис"
             ]
         );
         let mut fields: Vec<usize> = TABS.iter().flat_map(|t| t.fields.iter().copied()).collect();
@@ -4997,7 +5056,7 @@ mod tests {
         assert_eq!((ui.focus, ui.tab()), (MOTION_GROW, MOTION_TAB));
         ui.set_focus(5);
         ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
-        assert_eq!((ui.focus, ui.tab()), (EDITOR_INITIALS, INITIAL_TAB));
+        assert_eq!((ui.focus, ui.tab()), (WRITER, WRITING_TAB));
     }
     #[test]
     fn editor_initial_controls_save_their_own_recipe_and_reset_only_that_section() {
@@ -5093,11 +5152,16 @@ mod tests {
         ui.settings.vector_typography.family = crate::appearance::VectorFontFamily::Cursive;
         // Older versions reject unknown settings, so an unused one is not written.
         let json = serde_json::to_string(&ui.settings).unwrap();
+        assert!(!json.contains("\"writing\""));
         assert!(!json.contains("nib_tilt") && !json.contains("writing_speed"));
         assert!(!json.contains("\"modest\"") && !json.contains("\"tool\""));
         assert!(!json.contains("\"paper\""));
         pick(&mut ui, TOOL, "Олівець 2B");
         pick(&mut ui, PAPER, "У клітинку");
+        pick(&mut ui, WRITER, "Ліва, за пером");
+        pick(&mut ui, UNDER, "Скло");
+        ui.step_slider(PRESS, 3);
+        assert_eq!(ui.field_text(PRESS), "130%");
         assert_eq!(ui.field_text(4), "За папером");
         assert!(ui.is_slider(NIB_TILT) && ui.is_slider(WRITING_SPEED));
         ui.step_slider(NIB_TILT, 8);
@@ -5117,6 +5181,10 @@ mod tests {
             )
         );
         assert_eq!(restored.vector_typography.writing_speed, 60);
+        assert_eq!(restored.writing, ui.settings.writing);
+        ui.turn_tab(WRITING_TAB);
+        ui.reset();
+        assert!(ui.settings.writing.is_default() && ui.settings.paper == restored.paper);
     }
     #[test]
     fn editor_render_buttons_keep_pixel_and_vector_preferences_independent() {
@@ -5721,7 +5789,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 71);
+        assert_eq!(FIELDS, INSET_Y + 76);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");

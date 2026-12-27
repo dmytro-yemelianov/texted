@@ -2,7 +2,7 @@
 //! grouping and layout never change the persisted appearance model.
 use super::{
     Rect, ARCHIVE_TAB, DESIGN_TAB, FLOURISH_TAB, INITIAL_TAB, LACE_TAB, MOTION_TAB, ORN_TAB,
-    PALETTE_TAB, STYLE_TAB,
+    PALETTE_TAB, STYLE_TAB, WRITING_TAB,
 };
 
 pub(super) struct Group {
@@ -12,7 +12,7 @@ pub(super) struct Group {
 pub(super) const GROUPS: [Group; 3] = [
     Group {
         name: "Редактор",
-        sections: &[PALETTE_TAB, STYLE_TAB, INITIAL_TAB, DESIGN_TAB],
+        sections: &[PALETTE_TAB, STYLE_TAB, WRITING_TAB, INITIAL_TAB, DESIGN_TAB],
     },
     Group {
         name: "Екран",
