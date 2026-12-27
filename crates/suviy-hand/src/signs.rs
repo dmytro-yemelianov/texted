@@ -7,10 +7,12 @@ pub enum Style {
     Over(Over),
     /// The letters themselves, written with a heavy hand.
     Press,
+    /// Small words above the line, put in later.
+    Insert,
 }
 impl Style {
     /// Every style, its name and the signs around it in a marked text.
-    pub const ALL: [(Self, &'static str, [&'static str; 2]); 9] = [
+    pub const ALL: [(Self, &'static str, [&'static str; 2]); 10] = [
         (Self::Over(Over::Underline), "underline", ["__", "__"]),
         (Self::Over(Over::Double), "double", ["==", "=="]),
         (Self::Over(Over::Wavy), "wavy", ["^^", "^^"]),
@@ -20,6 +22,7 @@ impl Style {
         (Self::Over(Over::Ring), "ring", ["((", "))"]),
         (Self::Over(Over::Frame), "frame", ["[[", "]]"]),
         (Self::Press, "press", ["**", "**"]),
+        (Self::Insert, "insert", ["{{", "}}"]),
     ];
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.iter().find(|s| s.1 == name).map(|s| s.0)
