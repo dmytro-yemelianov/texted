@@ -4,8 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Рука, що пише</title>
 <style>
-  :root { color-scheme: light dark; --back: #e9ecea; --paper: #fdfcf7; --text: #20302c; --dim: #62716c; --line: #c3ccc8; --flesh: #d9a488; --flesh-deep: #7d4038; --bone-lit: #efe6d2; --pull: #c2412d; --ink: #22367f; --zone: #2c8a70; }
-  @media (prefers-color-scheme: dark) { :root { --back: #18201e; --paper: #f3f1e8; --text: #e3eae7; --dim: #93a39d; --line: #38443f; --zone: #1f7a61; } }
+  :root { color-scheme: light dark; --back: #e9ecea; --paper: #fdfcf7; --text: #20302c; --dim: #62716c; --line: #c3ccc8; --hand: #f4f1ea; --bones: #2c8a70; --pen: #26302e; --pull: #c2412d; --ink: #22367f; --zone: #2c8a70; }
+  @media (prefers-color-scheme: dark) { :root { --back: #18201e; --paper: #f3f1e8; --text: #e3eae7; --dim: #93a39d; --line: #38443f; --zone: #1f7a61; --hand: #c9cfca; --bones: #1f7a61; --pen: #4c5a56; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--back); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 20px; max-width: 1500px; margin: auto; }
@@ -20,7 +20,9 @@
   button { min-width: 84px; }
   button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--zone); outline-offset: 2px; }
   aside { display: grid; gap: 18px; align-content: start; }
-  h2 { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
+  h2, summary { font-size: 14px; margin: 0 0 6px; font-weight: 600; }
+  summary { cursor: pointer; margin-bottom: 10px; }
+  summary:focus-visible { outline: 2px solid var(--zone); outline-offset: 2px; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-bottom: 10px; }
   .pair span { font-size: 13px; color: var(--dim); }
   .pair span:nth-child(2) { text-align: right; }
@@ -35,7 +37,7 @@
 <main>
   <section>
     <h1>Рука, що пише</h1>
-    <p>Кожен суглоб тягнуть два м’язи. Перо йде туди, куди вони встигають. Крути пальцем, наближай двома.</p>
+    <p>Крути пальцем, наближай двома.</p>
     <canvas id="scene" role="img" aria-label="Рука в просторі: плече, передпліччя, кисть, пальці й перо над аркушем"></canvas>
     <div class="views">
       <button type="button" data-view="side">Збоку</button>
@@ -51,10 +53,6 @@
   </section>
   <aside>
     <div>
-      <h2>М’язи</h2>
-      <div id="muscles"></div>
-    </div>
-    <div>
       <h2>Сила і висота пера</h2>
       <canvas id="trace" role="img" aria-label="Сила натиску вниз від лінії паперу, висота пера вгору"></canvas>
       <p><output id="numbers"></output></p>
@@ -62,8 +60,12 @@
     <div>
       <label class="check"><input type="checkbox" id="zone" checked> Зона письма, поки кисть лежить</label>
       <label class="check"><input type="checkbox" id="air"> Шлях пера в повітрі</label>
-      <label class="check"><input type="checkbox" id="flesh" checked> Тіло поверх кісток</label>
+      <label class="check"><input type="checkbox" id="bones"> Скелет</label>
     </div>
+    <details>
+      <summary>М’язи</summary>
+      <div id="muscles"></div>
+    </details>
   </aside>
 </main>
 <script>
@@ -101,7 +103,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); };
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
-const gl = by('scene').getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false });
+const gl = by('scene').getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true });
 const shader = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text); gl.compileShader(s); return s; };
 const program = gl.createProgram();
 gl.attachShader(program, shader(gl.VERTEX_SHADER, `attribute vec3 p, n; attribute vec4 c; uniform mat4 m; varying vec3 vn, vp; varying vec4 vc;
@@ -109,8 +111,8 @@ gl.attachShader(program, shader(gl.VERTEX_SHADER, `attribute vec3 p, n; attribut
 gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `precision mediump float; varying vec3 vn, vp; varying vec4 vc; uniform vec3 eye; uniform float flat_;
   void main() { if (flat_ > .5) { gl_FragColor = vc; return; }
     vec3 n = normalize(vn), v = normalize(eye - vp), l = normalize(vec3(-.45, -.35, 1.));
-    float d = .5 + .5 * dot(n, l), rim = pow(1. - abs(dot(n, v)), 2.5), s = pow(max(0., dot(n, normalize(l + v))), 30.);
-    gl_FragColor = vec4(vc.rgb * (.35 + .75 * d) + .10 * s, min(1., vc.a + (1. - vc.a) * rim * .8)); }`));
+    float d = .5 + .5 * dot(n, l), edge = 1. - abs(dot(n, v));
+    gl_FragColor = vec4(vc.rgb * (.5 + .5 * d) * (1. - .3 * edge * edge), vc.a); }`));
 gl.linkProgram(program); gl.useProgram(program);
 const place = ['p', 'n', 'c'].map((name) => gl.getAttribLocation(program, name));
 place.forEach((at) => gl.enableVertexAttribArray(at));
@@ -194,6 +196,7 @@ const VIEWS = {
 };
 const asked = /t=([\d.]+)/.exec(location.hash), named = /(side|top|close|arm)\b/.exec(location.hash);
 let eye = { ...VIEWS[named ? named[1] : 'side'] };
+if (/bones/.test(location.hash)) by('bones').checked = true;
 document.querySelectorAll('[data-view]').forEach((b) => { b.onclick = () => { eye = { ...VIEWS[b.dataset.view] }; }; });
 const touches = new Map();
 by('scene').onpointerdown = (e) => { by('scene').setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]); };
@@ -244,60 +247,32 @@ function draw(now) {
   // The hand's own directions.
   const thumb = unit(sub(bone(INDEX), bone(LITTLE))), ahead = unit(sub(mix(bone(INDEX), bone(LITTLE), .5), W));
   const palmUp = cross(ahead, thumb), backside = palmUp.map((v) => v * (palmUp[2] < 0 ? -1 : 1));
-  const boneC = [...rgb('--bone-lit'), 1], pull = rgb('--pull'), rest = rgb('--flesh-deep');
-  const fore = unit(sub(W, E)), over = unit(sub([0, 0, 1], fore.map((v) => v * fore[2]))), out_ = cross(fore, over).map((v) => v * -side);
-  const turned = unit(sub(thumb, fore.map((v) => v * dot(thumb, fore))));
-  const strand = (points, r, p) => { const c = mix(rest, pull, Math.min(1, p * 1.3)); tube(smooth(points.map((q, i) => [...q, ...Array(2).fill(r * [.35, .9, 1, .6, .3][i] * (1 + .35 * p))])), [...c, 1], [0, 0, 1], 8); };
-  const limb = (t, a, b) => add(add(add(E, sub(W, E), t), out_, a), over, b);
-  // Bones: two in the forearm, which cross as it turns, and those of the hand.
-  tube(thick([S, E], 11, 10), boneC, [1, 0, 0]);
-  tube(smooth([[...add(E, out_, -8), 9, 9], [...add(limb(.5, -7, 0), turned, -2), 5, 5], [...add(W, turned, -11), 5.5, 5.5]]), boneC, over);
-  tube(smooth([[...add(E, out_, 8), 7, 7], [...add(limb(.5, 6, 0), turned, 4), 5.5, 5.5], [...add(W, turned, 9), 8, 8]]), boneC, over);
+  const fore = unit(sub(W, E)), across = unit(mix(unit(cross(fore, [0, 0, 1])).map((v) => v * side), thumb, .5));
   const chain = (i) => [0, 1, 2, 3].map((j) => bone(i + j));
-  const phalanx = (a, b, r) => tube([[...a, r * 1.35, r * 1.35], ...[.2, .8].map((t) => [...mix(a, b, t), r * .8, r * .8]), [...b, r * 1.25, r * 1.25]], boneC, over, 10);
   // Ring and little finger are curled under the hand.
   const curled = [RING, LITTLE].map((i) => { const r = bone(i), s = i === RING ? 1 : .82; const down = backside.map((v) => -v);
     return [r, add(add(r, ahead, 30 * s), down, 13 * s), add(add(r, ahead, 26 * s), down, 32 * s), add(add(r, ahead, 9 * s), down, 32 * s)].map((p) => [p[0], p[1], Math.max(7, p[2])]); });
   const fingers = [chain(THUMB), chain(INDEX), chain(MIDDLE), ...curled];
-  fingers.forEach((c, i) => {
-    phalanx(i ? add(W, thumb, [0, 8, 3, -3, -8][i]) : add(W, thumb, 10), c[0], 3.6);
-    for (let j = 0; j < 3; j++) phalanx(c[j], j === 2 ? mix(c[2], c[3], .85) : c[j + 1], [3.6, 3, 2.6][j]);
-  });
-  // Muscles: each pair on its own sides of the bone it moves.
-  const upper = unit(sub(E, S)), front = unit(sub(W, add(S, upper, dot(sub(W, S), upper))));
-  const along = (t, d, b) => add(add(S, sub(E, S), t), d, b);
-  strand([along(.05, front, 14), along(.3, front, 24), along(.55, front, 26), along(.8, front, 17), limb(.08, 0, 6)], 17, power(1, 1));
-  strand([along(.02, front, -14), along(.3, front, -24), along(.55, front, -23), along(.8, front, -14), add(E, front, -11)], 16, power(1, 0));
-  strand([along(-.12, front, 6), along(-.03, front, 24), along(.08, front, 26), along(.2, front, 20), along(.3, front, 13)], 15, Math.max(power(0, 0), power(0, 1)));
-  const lane = (a, b, end, r, p) => strand([limb(.02, a * 1.1, b * .7), limb(.22, a * 1.5, b * 1.5), limb(.42, a * 1.3, b * 1.4), limb(.7, a * .8, b), end], r, p);
-  const back = (d) => add(add(W, thumb, d), backside, 12), palm = (d) => add(add(W, thumb, d), backside, -12);
-  lane(-4, 13, back(-3), 8, power(6, 0)); lane(4, 13, back(3), 7, power(7, 0)); lane(14, 9, back(12), 8, power(3, 0));
-  lane(-3, -12, palm(-2), 9, power(6, 1)); lane(5, -12, palm(4), 8, power(7, 1)); lane(13, -8, palm(10), 8, power(3, 1));
-  lane(-17, 2, add(W, thumb, -17), 8, power(4, 0)); lane(19, 1, add(W, thumb, 17), 8, power(4, 1));
-  strand([limb(.05, -8, -6), limb(.12, -2, -9), limb(.2, 5, -9), limb(.28, 11, -6), limb(.35, 13, 0)], 7, power(2, 1));
-  strand([limb(.72, 14, 4), limb(.78, 14, 9), limb(.85, 13, 11), limb(.92, 13, 11), add(W, thumb, 14)], 5, power(5, 0));
-  strand([add(add(W, thumb, 8), backside, -9), ...[.3, .55, .8].map((t) => add(mix(W, bone(THUMB + 1), t), backside, -9)), bone(THUMB + 1)], 9, power(5, 1));
+  if (by('bones').checked) {
+    const line = [...rgb('--bones'), 1];
+    for (const c of [[S, E, W], ...fingers.map((c) => [W, ...c])]) {
+      for (let i = 1; i < c.length; i++) tube(thick([c[i - 1], c[i]], 1), line, [.3, .9, .3], 8);
+      for (const p of c.slice(0, -1)) tube(thick([add(p, [0, 0, -.1]), add(p, [0, 0, .1])], 2.6), line, [1, 0, 0], 10);
+    }
+  }
   // The pen.
-  const pen = (t) => mix(tip, tail, t), dark = [.16, .18, .21, 1];
-  tube([[...tip, .35, .35], [...pen(.03), 1, 1]], [.79, .64, .29, 1], [0, 1, 0]);
-  tube([[...pen(.035), 1.6, 1.6], [...pen(.1), 3.4, 3.4], [...pen(.96), 3.8, 3.8]], dark, [0, 1, 0], 18);
-  tube([[...pen(.62), 4.1, 4.1], [...pen(.64), 4.1, 4.1]], [.79, .64, .29, 1], [0, 1, 0], 18);
+  const pen = (t) => mix(tip, tail, t), dark = [...rgb('--pen'), 1];
+  tube([[...tip, .4, .4], [...pen(.1), 3.4, 3.4], [...pen(.98), 3.6, 3.6]], dark, [0, 1, 0], 20);
   const solid = out.length / 10;
 
-  // Flesh. It is laid into the depth first, so that only its nearest side is seen.
-  const flesh = [...rgb('--flesh'), by('flesh').checked ? .55 : 0], nail = [.93, .8, .74, .8];
-  if (by('flesh').checked) {
-    tube(smooth([[...S, 47, 47], [...along(.3, front, 2), 45, 43], [...along(.7, front, 1), 39, 37], [...E, 36, 35]]), flesh, front, 20);
-    const roll = (t) => unit(mix(out_, turned, t));
-    tube(smooth([[...E, 37, 35], [...limb(.2, 1, 0), 42, 37], [...limb(.45, 1, 0), 37, 32], [...limb(.75, 0, 0), 28, 23], [...W, 27, 18.5], [...add(W, ahead, 18), 30, 17]]), flesh, roll(.6), 20);
-    const mid = (t) => add(mix(W, mix(bone(INDEX), bone(LITTLE), .5), t), backside, -4);
-    tube(smooth([[...mid(.12), 28, 16], [...mid(.45), 34, 16.5], [...mid(.8), 38, 14], [...mid(1.), 35, 10.5]]), flesh, thumb, 20);
-    const wide = [[12.5, 11.5, 10.8, 9], [10.8, 9.6, 8.6, 6.8], [10.8, 9.6, 8.6, 6.8], [10.2, 9.2, 8.2, 6.6], [9.2, 8, 7.2, 6]];
-    fingers.forEach((c, i) => tube(smooth(c.map((p, j) => [...p, wide[i][j], wide[i][j] * .93]), 6), flesh, thumb, 16));
-    tube(smooth([[...add(W, thumb, 10), 14, 13], [...add(mix(W, bone(THUMB + 1), .5), backside, -3), 17, 14], [...bone(THUMB + 1), 12, 11.5]]), flesh, thumb, 16);
-    fingers.slice(0, 3).forEach((c, i) => { const d = unit(sub(c[3], c[2])), up = unit(sub(add(c[1], c[2]).map((v) => v / 2), mix(c[0], c[3], .5))), o = unit(sub(up, d.map((v) => v * dot(up, d))));
-      tube([[...add(mix(c[2], c[3], .72), o, wide[i][3] * .78), 4.6, 1.6], [...add(c[3], o, wide[i][3] * .62), 4.2, 1.4]], nail, cross(d, o), 10); });
-  }
+  // The body. It is laid into the depth first, so that only its nearest side is seen.
+  const body = [...rgb('--hand'), by('bones').checked ? .45 : 1];
+  tube(smooth([[...S, 42, 42], [...mix(S, E, .5), 40, 40], [...E, 35, 35]]), body, [1, 0, 0], 24);
+  tube(smooth([[...E, 35, 35], [...mix(E, W, .3), 37, 34], [...mix(E, W, .75), 25, 21], [...mix(E, W, .95), 22, 17], [...add(W, ahead, 12), 23, 15]]), body, across, 24);
+  const palm = (t) => add(mix(W, mix(bone(INDEX), bone(LITTLE), .5), t), backside, -4);
+  tube(smooth([[...palm(-.08), 17, 13], [...palm(.15), 25, 15.5], [...palm(.5), 33, 15.5], [...palm(.85), 34, 12.5], [...palm(1), 32, 9.5]]), body, thumb, 24);
+  fingers.forEach((c, i) => { const w = [10.5, 9.4, 9.4, 8.8, 7.8][i]; tube(smooth(c.map((p, j) => [...p, w * (1 - .11 * j), w * (1 - .11 * j)]), 7), body, thumb, 20); });
+  tube(smooth([[...add(add(W, thumb, 3), ahead, 6), 8, 8], [...add(mix(W, bone(THUMB + 1), .55), backside, -3), 14.5, 13.5], [...bone(THUMB + 1), 9.4, 9.4]]), body, thumb, 20);
   gl.bindBuffer(gl.ARRAY_BUFFER, moving); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.DYNAMIC_DRAW);
   gl.depthMask(false); show(moving, 0, lying); gl.depthMask(true);
   gl.uniform1f(uFlat, 0);
