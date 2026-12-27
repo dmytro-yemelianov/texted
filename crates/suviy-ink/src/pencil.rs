@@ -1,7 +1,7 @@
 //! Graphite: the tops of the relief plane it off the lead, and the hollows stay white.
 use crate::{
     paper::Sheet,
-    path::{Arm, Hand, Touch},
+    path::{Arm, Felt, Hand, Touch, SLANT},
     plane::Plane,
     random::Random,
     Stroke,
@@ -14,6 +14,9 @@ pub struct Pencil {
     /// Clay and sand in a cheap lead, from 0 to 1.
     grit: f32,
     pub hand: Hand,
+    /// What the hand did at each point of the strokes that are written next, for each stroke.
+    /// Without it the tool makes that up from their shape.
+    pub felt: Vec<Vec<Felt>>,
     chance: Random,
     /// How long a grain of sand goes on scratching, in points, and where on the lead it sits.
     scratch: [f32; 2],
@@ -31,6 +34,7 @@ impl Pencil {
             soft: soft.clamp(0., 1.),
             grit: grit.clamp(0., 1.),
             hand: Hand::default(),
+            felt: Vec::new(),
             chance: Random::new(4),
             scratch: [0.; 2],
             colour,
@@ -49,7 +53,12 @@ impl Pencil {
         }
         let give = sheet.backing.give.min(1.5);
         let (ink, pressed) = (&mut sheet.layers[layer].plane, &mut sheet.pressed);
-        let mut arm = Arm::new(self.hand, sheet.seed, strokes);
+        let mut arm = Arm::new(
+            self.hand,
+            sheet.seed,
+            strokes,
+            std::mem::take(&mut self.felt),
+        );
         for at in 0..arm.len() {
             for touch in arm.stroke(at, sheet.scale) {
                 self.rub(touch, &mut felt, ink, pressed, sheet.scale, give);
@@ -67,7 +76,9 @@ impl Pencil {
     ) {
         // A soft lead is crushed broad under a heavy hand.
         let crushed = 1. + (0.12 + 0.2 * self.soft) * (t.lean - 1.);
-        let half = t.half * (1. + 0.14 * self.blunt) * crushed.max(0.6);
+        // A lead that lies lower touches with more of its side.
+        let low = 1. + 1.2 * (t.slant[0].hypot(t.slant[1]) - SLANT);
+        let half = t.half * (1. + 0.14 * self.blunt) * crushed.max(0.6) * low.clamp(0.7, 1.5);
         // One place of the tool is a point further than the last, whatever a point is.
         let step = 47. / scale;
         // The most a hollow holds, and how much rubs off at once.

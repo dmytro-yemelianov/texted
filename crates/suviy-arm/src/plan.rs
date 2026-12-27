@@ -8,6 +8,8 @@ pub const STEP: f32 = 0.002;
 pub const LEAD: f32 = 0.1;
 /// A finger gives way by a millimetre under so many newtons.
 const SPRING: f32 = 1.2;
+/// The pen goes so far up and down the page before the hand follows.
+const HIGH: f32 = 9.;
 /// No writing takes longer, in moments; the rest of it is left out.
 const MOST: usize = 900_000;
 
@@ -16,10 +18,27 @@ const MOST: usize = 900_000;
 pub struct Stroke {
     /// `x`, `y` and the width of the line there.
     pub points: Vec<[f32; 3]>,
-    /// When it began and how long it took. Nothing of what goes in counts here: the arm has
-    /// its own pace.
+}
+/// What a pen did from where it touched the paper to where it left it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    /// `x`, `y` and the width that was asked for there.
+    pub points: Vec<[f32; 3]>,
+    /// One for each point.
+    pub marks: Vec<Mark>,
+    /// When it began and how long it took, in seconds.
     pub start: f32,
     pub seconds: f32,
+}
+/// How a pen touched the paper at one point.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mark {
+    /// In newtons.
+    pub force: f32,
+    /// In millimetres a second.
+    pub speed: f32,
+    /// The way from the pen's tip to its other end, as long as one.
+    pub pen: [f32; 3],
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Goal {
@@ -127,7 +146,9 @@ pub fn plan(writer: &Writer, strokes: &[Stroke], room: [f32; 2], on: f32) -> Vec
         }
     };
     let mut last: Option<[f32; 3]> = None;
-    for points in &moves {
+    let mut gone = 0f32;
+    for (number, points) in moves.iter().enumerate() {
+        let own = wave(writer.seed ^ 0x51, number as f32 * 7.7);
         let first = points[0];
         // Where the hand lies for this stroke.
         let old = ease;
@@ -178,15 +199,22 @@ pub fn plan(writer: &Writer, strokes: &[Stroke], room: [f32; 2], on: f32) -> Vec
             let t = (part / long).min(1.);
             let p = [0, 1, 2].map(|n| a[n] + (b[n] - a[n]) * t);
             now[0] = p[0] - on * off(p[0], now[0]).clamp(-back, ahead);
-            now[1] += (p[1] - now[1]).clamp(-0.02, 0.02) * f32::from((p[1] - now[1]).abs() > 5.);
+            // Letters are made by the fingers, and only a long sweep takes the hand along.
+            now[1] = p[1] - (p[1] - now[1]).clamp(-HIGH, HIGH);
             let down = (b[1] - a[1]) / long;
+            // A hand tires and gathers itself over a word or two, and fingers waver over a
+            // letter.
+            let waver = 0.26 * wave(writer.seed ^ 0x52, gone / 23.)
+                + 0.22 * wave(writer.seed ^ 0x53, gone / 3.1)
+                + 0.1 * own;
+            let hard = 1. + 0.22 * down + 2. * writer.uneven * waver;
             add(
                 &mut all,
                 Goal {
                     at: 0.,
                     tip: [p[0], p[1]],
                     width: p[2],
-                    height: -deep * (1. + 0.22 * down),
+                    height: -deep * hard.max(0.25),
                     ease: now,
                     lifted: false,
                 },
@@ -197,6 +225,7 @@ pub fn plan(writer: &Writer, strokes: &[Stroke], room: [f32; 2], on: f32) -> Vec
             }
             let speed = speeds[at] + (speeds[next] - speeds[at]) * t;
             part += speed.max(1.) * STEP;
+            gone += speed.max(1.) * STEP;
             while at + 1 < points.len() {
                 let long = far(points[at], points[at + 1]);
                 if part < long {

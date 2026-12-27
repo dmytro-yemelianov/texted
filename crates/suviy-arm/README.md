@@ -4,7 +4,7 @@ Strokes in, a movement in space out: the angle of each joint, which muscles pull
 
 ```rust
 let motion = suviy_arm::write(&Writer { pace: 1.4, ..Writer::default() }, &strokes);  // millimetres
-motion.strokes;                      // what the pen left where it touched, with its own times
+motion.strokes;                      // where the pen touched: points, force, speed, slant and time
 let frame = &motion.frames[600];
 frame.steep();                       // the pen over the page, in radians
 let bones = motion.pose(frame);      // where every bone is
@@ -29,6 +29,7 @@ A left hand is worked out as the mirror image of a right one.
 | `hold` | `Right`, `Left`, `LeftSide`, `LeftHook` |
 | `pace` | 1 is ordinary, 2 twice as fast |
 | `press` | in newtons |
+| `uneven` | how much the pressure wavers over words and letters |
 | `skill` | how well the slowness of the muscles is made up for |
 | `tremor` | from a steady hand, 0, to a shaking one, 1 |
 | `tone` | how far the muscles are tensed against each other; tense ones are quicker |
@@ -40,10 +41,11 @@ hand write cursive "Мамо, я пишу рукою!" arm.html --width 90
 hand write cursive "Мамо, я пишу рукою!" arm.html --width 90 --pace 2.2 --skill 0.3 --side left_hook
 ```
 
+`Live::on_paper` of [suviy-live](../suviy-live/README.md) gives these strokes to [suviy-ink](../suviy-ink/README.md).
+
 ## Limits
 
 - The numbers are chosen to look right. They are not measured on people.
 - Pulls are what moves a joint by itself. Weight, and how one bone's movement pulls at the next, are left out.
 - The far joint of a finger bends with the one before it. The shoulder stays where it is. Ring and little finger are only drawn.
 - Muscles do not tire, and the hand slides without friction.
-- `suviy-ink` and live forms do not use it yet: they have a simpler hand of their own.

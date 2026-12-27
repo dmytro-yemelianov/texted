@@ -1,9 +1,9 @@
 //! A writing as a pen leaves it on paper, point by point: see the crate `suviy-ink`.
-use crate::{Live, Tool};
+use crate::{arm, Live, Tool};
 use serde::Deserialize;
+use suviy_arm::Hold;
 use suviy_ink::{
-    Backing, Ballpoint, Grip, Hand, Ink, Loose, Nib, Palm, Pencil, Point, Refill, Sheet, Stock,
-    Timed,
+    Backing, Ballpoint, Grip, Ink, Loose, Nib, Palm, Pencil, Point, Refill, Sheet, Stock,
 };
 
 /// What real paper and a real pen need besides [`crate::Options`].
@@ -22,6 +22,9 @@ pub struct Real {
     pub press: f32,
     /// How much its pressure wavers, from 0 to 1.
     pub uneven: f32,
+    /// How fast the hand writes, from 0.3 to 3; 1 is ordinary. Letters lose their shape when it
+    /// hurries.
+    pub pace: f32,
     /// right, left, left_side or left_hook: which hand, and how it is held. It smears what it
     /// slides over before that is dry.
     pub hand: String,
@@ -39,8 +42,9 @@ impl Default for Real {
             unit: 1.,
             stock: "notebook".into(),
             under: "sheets".into(),
-            press: Hand::default().press,
-            uneven: Hand::default().uneven,
+            press: 1.,
+            uneven: 0.5,
+            pace: 1.,
             hand: "right".into(),
             quality: "plain".into(),
             ink: "school".into(),
@@ -67,17 +71,17 @@ impl Live {
     pub fn on_paper(&mut self, real: &Real) -> Result<Written, String> {
         let stock = Stock::named(&real.stock)
             .ok_or_else(|| format!("there is no paper \"{}\"", real.stock))?;
-        let grip =
-            Grip::named(&real.hand).ok_or_else(|| format!("no hand is held \"{}\"", real.hand))?;
+        let (grip, hold) = Grip::named(&real.hand)
+            .zip(Hold::named(&real.hand))
+            .ok_or_else(|| format!("no hand is held \"{}\"", real.hand))?;
         let backing = Backing::named(&real.under)
             .ok_or_else(|| format!("nothing called \"{}\" can lie under a sheet", real.under))?;
         if !(0.3..=2.5).contains(&real.press) || !(0. ..=1.).contains(&real.uneven) {
             return Err("press goes from 0.3 to 2.5 and uneven from 0 to 1".into());
         }
-        let hand = Hand {
-            press: real.press,
-            uneven: real.uneven,
-        };
+        if !(0.3..=3.).contains(&real.pace) {
+            return Err("pace goes from 0.3 to 3".into());
+        }
         let ink =
             Ink::named(&real.ink).ok_or_else(|| format!("there is no ink \"{}\"", real.ink))?;
         let (refill, point, grit) = match real.quality.as_str() {
@@ -115,26 +119,29 @@ impl Live {
         // The page lists letter by letter; a hand puts dots and lines over words later.
         let mut strokes: Vec<_> = page.strokes.iter().collect();
         strokes.sort_by(|a, b| a.start.total_cmp(&b.start));
-        let mut timed: Vec<_> = strokes
+        let strokes: Vec<Vec<_>> = strokes
             .iter()
-            .map(|s| Timed {
-                points: s
-                    .points
-                    .iter()
+            .map(|s| {
+                let points = s.points.iter();
+                points
                     .map(|&[x, y, w]| [x + edge, y + edge, w].map(|v| v * real.unit))
-                    .collect(),
-                start: s.start as f32,
-                seconds: s.seconds as f32,
+                    .collect()
             })
             .collect();
         // One letter to a box is written with care.
-        let bend = if boxes { 0. } else { (2. * life).min(1.) };
-        let palm = Palm::follow(grip, bend, &mut timed);
+        let life = if boxes { 0. } else { life };
+        let writer = arm::writer(hold, real.press, real.uneven, real.pace, life, seed);
+        let arm::Made {
+            strokes: timed,
+            mut felt,
+            places,
+        } = arm::made(&writer, strokes);
+        let palm = Palm::new(grip, places);
         let strokes = timed.iter().map(|s| s.points.as_slice());
         let mut graphite = |soft| {
             let colour = said.unwrap_or(Pencil::GRAPHITE);
             let mut pencil = Pencil::new(soft, grit, colour);
-            pencil.hand = hand;
+            pencil.felt = std::mem::take(&mut felt);
             pencil.write(&mut sheet, strokes.clone());
         };
         let flowing = |ink: Ink| Ink {
@@ -149,17 +156,17 @@ impl Live {
             Tool::Ballpoint => {
                 let colour = said.unwrap_or([38, 58, 150]);
                 let mut pen = Ballpoint::new(colour, refill, seed);
-                pen.hand = hand;
+                pen.felt = felt;
                 pen.write(&mut sheet, strokes);
             }
             Tool::Pen => {
                 let mut nib = Nib::new(flowing(ink), point, seed);
-                nib.hand = hand;
+                nib.felt = felt;
                 nib.write(&mut sheet, strokes);
             }
             Tool::Gel => {
                 let mut pen = Nib::new(flowing(Ink::GEL), Point::GEL, seed);
-                pen.hand = hand;
+                pen.felt = felt;
                 pen.write(&mut sheet, strokes);
             }
         }

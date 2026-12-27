@@ -62,6 +62,8 @@ for (const hand of engine.hands) {
   assert.throws(() => live.picture({ hand: 'third' }), /third/);
   assert.throws(() => live.picture({ under: 'water' }), /water/);
   assert.throws(() => live.picture({ press: 9 }), /press/);
+  assert.throws(() => live.picture({ pace: 9 }), /pace/);
+  assert.notEqual(inked({ pace: 2.5 }), inked({}));
   live.free();
 }
 // Memory given back is used again.

@@ -161,7 +161,7 @@
   addEventListener('afterprint', () => { for (const f of Object.values(fields)) { f.real?.remove(); f.ink.style.display = ''; } });
   // The form is printed already; ink soaks into the paper it is printed on.
   function leaveInk(field) {
-    const { image, place } = field.live.picture({ dpi: 600, quality: by('quality').value, under: by('under').value, hand: by('side').value, press: +by('press').value, uneven: +by('uneven').value, color: by('color').value });
+    const { image, place } = field.live.picture({ dpi: 600, quality: by('quality').value, under: by('under').value, hand: by('side').value, press: +by('press').value, uneven: +by('uneven').value, pace: .8 + 1.2 * by('speed').value, color: by('color').value });
     const canvas = document.createElement('canvas');
     [canvas.width, canvas.height] = [image.width, image.height];
     canvas.getContext('2d').putImageData(image, 0, 0);

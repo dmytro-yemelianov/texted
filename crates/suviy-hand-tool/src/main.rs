@@ -18,11 +18,12 @@ hand trace INDEX [OUT.txt]    read letters off scanned pages
 hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda
     --tool pencil_2b --paper grid --size 24 …   the options in crates/suviy-live/README.md
 hand write HAND TEXT OUT.html  a page where an arm writes it
-    --pace 1 --press 1.2 --skill 0.8 --tremor 0.1 --tone 0.2 --side right
+    --pace 1 --press 1.2 --uneven 0.5 --skill 0.8 --tremor 0.1 --tone 0.2 --side right
 hand write HAND TEXT OUT.jpg  the same as a picture of real paper, in millimetres; or .png
     --stock notebook | office | glossy | drawing | newsprint | kraft
     --under sheets | pad | table | glass | cloth  what the sheet lies on
     --press 1 --uneven 0.5                      how hard the hand presses, how much that wavers
+    --pace 1                                    how fast it writes; hurry spoils letters
     --side right | left | left_side | left_hook  which hand, and how it is held
     --quality good | plain | cheap | dying      of the pen or the pencil
     --ink school | india | gall | watery        for --tool pen

@@ -35,6 +35,8 @@ A stroke is a list of `x`, `y` and the width of the line there. Strokes come in 
 
 Every tool has a `hand`. `press` is how heavy it is, and `uneven` how much its pressure wavers: over a word or two, within a letter, and as a tremble. A hand also leans where it is slow, presses harder on the way down and on the broad lines of a face, and lets go as it leaves the paper. A nib spreads under it, a soft lead is crushed broad, a ball gives more paste and digs a deeper groove.
 
+That is made up from the shape of the strokes. When something knows better, such as [suviy-arm](../suviy-arm/README.md), a tool takes it as `felt`: the pressure, the speed and the slant of the pen at each point. A nib that is pushed ahead of the pen catches on the paper, one that is drawn after it does not, so a left hand spatters more. A lead that lies lower draws a broader line. Live forms and `hand write` do so.
+
 `Sheet::lay_on` puts the sheet on something, before anyone writes:
 
 | Backing | |
@@ -47,7 +49,7 @@ Every tool has a `hand`. `press` is how heavy it is, and `uneven` how much its p
 
 ### The hand rests
 
-The outer side of the hand lies on the sheet, and wrist and fingers swing the pen around it. `Palm::follow` moves such a hand along the strokes. The pen reaches 11 mm to either side; then the rest slides on, or is lifted for a new line. While it swings, a line sinks along an arc and letters lean a little; outstretched fingers press less. `Palm::smear` then drags along what was loose where the hand slid.
+The outer side of the hand lies on the sheet and goes along with the pen. `Palm::new` is told where the hand is at each moment, and `Palm::smear` drags along what was loose where it slid.
 
 | Grip | |
 |---|---|
@@ -67,6 +69,7 @@ hand write cursive "Люба Маріє!" letter.jpg --tool ballpoint --paper gr
 hand write bastarda "Люба Маріє!" letter.jpg --ink gall --width 120
 hand write cursive "Люба Маріє!" letter.jpg --tool pencil_2b --under table --press 1.3 --uneven 0.8
 hand write cursive "Люба Маріє!" letter.jpg --tool gel --side left_side --width 120
+hand write cursive "Люба Маріє!" letter.jpg --tool pen --pace 1.8
 ```
 
 A `.jpg` is about a tenth of a `.png` and sooner done; a `.png` loses nothing.

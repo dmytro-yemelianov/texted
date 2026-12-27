@@ -20,6 +20,7 @@ pub fn take(said: &mut Said) -> Result<Writer, String> {
     for (name, own) in [
         ("pace", &mut writer.pace),
         ("press", &mut writer.press),
+        ("uneven", &mut writer.uneven),
         ("skill", &mut writer.skill),
         ("tremor", &mut writer.tremor),
         ("tone", &mut writer.tone),
@@ -41,7 +42,6 @@ pub fn show(writer: &Writer, live: &mut Live) -> Result<Vec<u8>, String> {
         .iter()
         .map(|s| Stroke {
             points: s.points.iter().map(place).collect(),
-            ..Stroke::default()
         })
         .collect();
     let widths = || strokes.iter().flat_map(|s| &s.points).map(|p| p[2]);

@@ -336,7 +336,7 @@ fn an_uneven_hand_presses_now_more_and_now_less() {
     let stroke: Vec<[f32; 3]> = (0..=60).map(|i| [i as f32, 5., 0.5]).collect();
     let spread = |uneven| {
         let hand = Hand { press: 1., uneven };
-        let all = crate::path::Arm::new(hand, 5, [&stroke[..]]).stroke(0, 10.);
+        let all = crate::path::Arm::new(hand, 5, [&stroke[..]], vec![]).stroke(0, 10.);
         let middle = &all[50..all.len() - 50];
         let leans = || middle.iter().map(|t| t.lean);
         leans().fold(0f32, f32::max) - leans().fold(9f32, f32::min)
@@ -356,6 +356,7 @@ fn a_joined_stroke_goes_on_without_a_lift() {
         },
         5,
         parts,
+        vec![],
     );
     assert!(!arm.stays(0) && arm.stays(1) && !arm.stays(2));
     let [a, b] = [0, 1].map(|i| arm.stroke(i, 10.));
@@ -432,10 +433,24 @@ fn page_of_waves() -> Vec<Timed> {
         })
         .collect()
 }
+/// A hand that goes with the pen, and is lifted for another row.
+fn places(strokes: &[Timed]) -> Vec<(f32, [f32; 2], bool)> {
+    let mut all: Vec<(f32, [f32; 2], bool)> = Vec::new();
+    for stroke in strokes {
+        let new = all
+            .last()
+            .is_some_and(|(_, [_, y], _)| (stroke.points[0][1] - y).abs() > 6.);
+        all.extend(stroke.points.iter().enumerate().map(|(i, p)| {
+            let at = stroke.start + stroke.seconds * i as f32 / stroke.points.len() as f32;
+            (at, [p[0] + 7., stroke.points[0][1]], new && i == 0)
+        }));
+    }
+    all
+}
 /// How much ink a hand moved, and how much there was.
 fn smeared(grip: Grip, loose: Loose) -> (f32, f32) {
-    let mut strokes = page_of_waves();
-    let palm = Palm::follow(grip, 0., &mut strokes);
+    let strokes = page_of_waves();
+    let palm = Palm::new(grip, places(&strokes));
     let mut sheet = Sheet::new(90., 20., 300., Stock::NOTEBOOK, 3).unwrap();
     Pencil::new(0.6, 0., Pencil::GRAPHITE).write(&mut sheet, strokes.iter().map(|s| &s.points[..]));
     let before = sheet.clone();
@@ -465,30 +480,37 @@ fn a_left_hand_smears_what_a_right_one_does_not_touch() {
     assert!(paste < 0.3 * side, "{paste} {side}");
 }
 #[test]
-fn a_hand_swings_around_its_rest() {
-    let line = |bend| {
-        let points = (0..=300).map(|i| [i as f32 / 5., 5., 0.4]).collect();
-        let mut all = [Timed {
-            points,
-            start: 0.,
-            seconds: 6.,
-        }];
-        let palm = Palm::follow(Grip::Right, bend, &mut all);
-        (all[0].points.clone(), palm.slid())
+fn a_lifted_hand_does_not_slide() {
+    let strokes = page_of_waves();
+    let slid = Palm::new(Grip::Right, places(&strokes)).slid();
+    // Two rows of 81 mm, and nothing for the way back.
+    assert!((155. ..165.).contains(&slid), "{slid}");
+    assert_eq!(Palm::new(Grip::Left, []).slid(), 0.);
+    let odd = [
+        (0., [f32::NAN, 0.], false),
+        (1., [0., 0.], false),
+        (2., [9., 0.], true),
+    ];
+    assert_eq!(Palm::new(Grip::LeftHook, odd).slid(), 0.);
+}
+#[test]
+fn a_tool_does_what_the_hand_says() {
+    let line = wave(3.);
+    let drawn = |press, slant| {
+        let mut sheet = Sheet::new(24., 8., 600., Stock::NOTEBOOK, 1).unwrap();
+        let mut pencil = Pencil::new(0.5, 0., Pencil::GRAPHITE);
+        let felt = Felt {
+            press,
+            speed: 0.6,
+            slant,
+        };
+        pencil.felt = vec![vec![felt; line.len()]];
+        pencil.write(&mut sheet, [&line[..]]);
+        assert!(pencil.felt.is_empty());
+        total(&sheet)
     };
-    let (straight, _) = line(0.);
-    assert!(straight.iter().all(|p| p[1] == 5.));
-    let (bent, slid) = line(1.);
-    // It never jumps within a stroke.
-    assert!(bent.windows(2).all(|p| (p[1][1] - p[0][1]).abs() < 0.1));
-    let low = bent.iter().map(|p| p[1]).fold(0., f32::max);
-    assert!((5.2..6.5).contains(&low), "{low}");
-    assert!(slid > 30.);
-    let mut strange = [Timed {
-        points: vec![[f32::NAN; 3], [1., 1., 0.4]],
-        start: 0.,
-        seconds: 0.,
-    }];
-    Palm::follow(Grip::LeftHook, 1., &mut strange);
-    Palm::follow(Grip::Left, 1., &mut []);
+    let usual = drawn(1., [0.4, 0.46]);
+    assert!(drawn(0.5, [0.4, 0.46]) < 0.85 * usual);
+    // Laid lower, the lead covers more.
+    assert!(drawn(1., [0.6, 0.6]) > 1.1 * usual);
 }

@@ -1,9 +1,5 @@
-//! The hand that holds the pen. Its outer side rests on the sheet, and three fingers and the
-//! wrist swing the pen around that rest. When the pen has gone too far the rest moves on, and
-//! drags what is not yet dry with it.
-//!
-//! Five things move: the rest, along and across the sheet, the swing around it, the reach of the
-//! fingers, and how hard they press.
+//! The hand that holds the pen. Its outer side rests on the sheet, and when it moves on it drags
+//! what is not yet dry with it. How it moves is said from outside: see the crate `suviy-arm`.
 use crate::{
     paper::Sheet,
     plane::{rows, Plane},
@@ -97,64 +93,28 @@ pub struct Palm {
     grip: Grip,
     slides: Vec<Slide>,
 }
-/// How far the pen reaches to either side before the rest must follow, in millimetres.
-const REACH: f32 = 11.;
-/// From the rest to the pen, across the joints that turn it.
-const RADIUS: f32 = 48.;
-
 impl Palm {
-    /// Moves a hand along strokes in millimetres and bends them as it swings. `bend` goes from
-    /// a hand that makes up for its swing, 0, to one that does not, 1.
-    pub fn follow(grip: Grip, bend: f32, strokes: &mut [Timed]) -> Self {
-        let mut slides: Vec<Slide> = Vec::new();
+    /// A hand that rests on the sheet. The places say when, where the pen would be if the hand
+    /// were at ease, and whether the hand is off the paper; in seconds and millimetres.
+    pub fn new(grip: Grip, places: impl IntoIterator<Item = (f32, [f32; 2], bool)>) -> Self {
+        /// It is looked at again when it has gone so far.
+        const APART: f32 = 1.;
         let [side, below] = grip.rest();
-        let bend = 0.5 * bend.clamp(0., 1.);
-        // Where the pen would be if hand and fingers were at ease.
-        let mut ease: Option<[f32; 2]> = None;
+        let mut slides = Vec::new();
         let mut last: Option<[f32; 2]> = None;
-        for stroke in strokes {
-            let count = stroke.points.len().max(2) - 1;
-            for (i, point) in stroke.points.iter_mut().enumerate() {
-                let [x, y, _] = *point;
-                if !(x.is_finite() && y.is_finite()) {
-                    continue;
+        for (at, [x, y], lifted) in places {
+            if !(x.is_finite() && y.is_finite()) {
+                continue;
+            }
+            let to = [x + side, y + below];
+            match last {
+                Some(_) if lifted => last = None,
+                Some(from) if (to[0] - from[0]).hypot(to[1] - from[1]) >= APART => {
+                    slides.push(Slide { from, to, at });
+                    last = Some(to);
                 }
-                let at = stroke.start + stroke.seconds * i as f32 / count as f32;
-                let lifted = i == 0 && last.is_none_or(|p| (p[0] - x).hypot(p[1] - y) > 0.2);
-                last = Some([x, y]);
-                let old = *ease.get_or_insert([x + 0.7 * REACH, y]);
-                let mut new = old;
-                let [far, high] = [x - old[0], y - old[1]];
-                if lifted && (far.abs() > 2.5 * REACH || high.abs() > 6.) {
-                    // To another line or word: the hand is taken off the paper.
-                    ease = Some([x + 0.7 * REACH, y]);
-                } else {
-                    // Between strokes it moves ahead at once, within one only as far as it must.
-                    if lifted && far > 0.6 * REACH {
-                        new[0] = x + 0.7 * REACH;
-                    } else {
-                        new[0] = x - far.clamp(-REACH, REACH);
-                    }
-                    if new != old {
-                        let place = |p: [f32; 2]| [p[0] + side, p[1] + below];
-                        slides.push(Slide {
-                            from: place(old),
-                            to: place(new),
-                            at,
-                        });
-                        ease = Some(new);
-                    }
-                }
-                let ease = ease.unwrap_or(old);
-                let turn = (x - ease[0]).clamp(-2. * REACH, 2. * REACH) / RADIUS;
-                // The pen goes along an arc around the rest, and letters lean with it.
-                let round = below.signum() * RADIUS * (1. - turn.cos());
-                let lean = -below.signum() * (y - ease[1]).clamp(-15., 15.) * turn.sin();
-                point[0] += bend * lean;
-                point[1] += bend * round;
-                // Outstretched fingers press less.
-                let out = (x - ease[0]) * -side.signum() / REACH;
-                point[2] *= 1. - 0.1 * bend * out.clamp(-1., 1.);
+                None if !lifted => last = Some(to),
+                _ => {}
             }
         }
         Self { grip, slides }

@@ -95,7 +95,9 @@ context.putImageData(image, 0, 0);  // only the ink, to lay over a form at `plac
 live.picture({ stock: 'newsprint', sheet: true });  // the paper as well
 ```
 
-`under` says what the sheet lies on, `press` how hard the hand presses and `uneven` how much that wavers from letter to letter. `hand` is `right`, `left`, `left_side` or `left_hook`: a left hand that follows the pen smears what is not dry. On the screen lines stay as they are; only `picture` knows all this.
+`under` says what the sheet lies on, `press` how hard the hand presses and `uneven` how much that wavers from letter to letter. `hand` is `right`, `left`, `left_side` or `left_hook`: a left hand that follows the pen smears what is not dry. `pace` is how fast it writes: in a hurry letters become round and flat.
+
+All of this comes of one arm, [suviy-arm](../suviy-arm/README.md): its muscles press the pen, are late, and slide the hand along. On the screen lines stay as they are; only `picture` knows all this.
 
 `unit` tells how many millimetres your unit is. Papers and qualities are listed in [suviy-ink](../suviy-ink/README.md). In Rust it is `Live::on_paper`, in C `live_picture`.
 

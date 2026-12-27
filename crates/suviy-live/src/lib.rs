@@ -8,6 +8,7 @@
 //! Lengths are in the caller's own unit: millimetres of a form, points or pixels. The page
 //! begins at the top left corner, with `y` down. Places in a text count characters.
 mod abi;
+mod arm;
 mod grain;
 mod ink;
 mod layout;
