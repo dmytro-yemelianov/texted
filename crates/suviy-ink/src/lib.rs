@@ -6,6 +6,7 @@
 //! they were written in. Lengths are in millimetres, with `y` down.
 //!
 //! The numbers are chosen by eye and not yet measured on real writing.
+mod backing;
 mod ballpoint;
 mod nib;
 mod paper;
@@ -13,9 +14,11 @@ mod path;
 mod pencil;
 mod plane;
 mod random;
+pub use backing::{Backing, Surface};
 pub use ballpoint::{Ballpoint, Refill};
 pub use nib::{Ink, Nib, Point};
 pub use paper::{Sheet, Stock};
+pub use path::Hand;
 pub use pencil::Pencil;
 
 /// One movement of a tool without lifting it: `x`, `y` and the width of its line there.

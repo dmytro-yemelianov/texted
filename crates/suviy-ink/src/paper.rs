@@ -1,5 +1,6 @@
 //! A sheet of paper and how it looks.
 use crate::{
+    backing::Backing,
     plane::{rows, Plane},
     random::Random,
 };
@@ -15,7 +16,7 @@ pub struct Stock {
     pub fibres: f32,
     /// How uneven the pulp is when held against the light, from 0 to 1.
     pub clouds: f32,
-    /// How deep a pen presses into it: 0 is a glass table, 1 a soft pad.
+    /// How deep a pen presses into it, from 0 to 1, when more of it lies under.
     pub soft: f32,
     /// How fast ink soaks into it and creeps along its fibres: 0 for paper with much size, 1
     /// for blotting paper.
@@ -132,6 +133,9 @@ pub struct Sheet {
     pub(crate) relief: Plane,
     /// How deep a ball has pressed them.
     pub(crate) pressed: Plane,
+    pub(crate) backing: Backing,
+    /// The hills of what it lies on, as far as they come through, and dents from the page above.
+    pub(crate) under: Option<Plane>,
     pub(crate) layers: Vec<Layer>,
 }
 impl Sheet {
@@ -172,12 +176,66 @@ impl Sheet {
             stock,
             relief: relief(w, h, scale, stock, seed),
             pressed: Plane::new(w, h),
+            backing: Backing::SHEETS,
+            under: None,
             layers: vec![],
         };
         if stock.specks > 0. {
             sheet.speck();
         }
         Ok(sheet)
+    }
+    /// Puts the sheet on something, before anyone writes on it and before it takes dents.
+    pub fn lay_on(&mut self, backing: Backing) -> Result<(), String> {
+        let fits = |v: f32, most: f32| (0. ..=most).contains(&v);
+        if !fits(backing.give, 3.) || !fits(backing.broad, 2.) || !fits(backing.grain, 1.) {
+            return Err("nothing like that can lie under a sheet".into());
+        }
+        self.backing = backing;
+        self.under = backing.hills(self.size(), self.scale, self.seed);
+        Ok(())
+    }
+    /// How far a pen sinks in here: about 0.6 for a notebook.
+    pub(crate) fn give(&self) -> f32 {
+        (self.stock.soft * self.backing.give).min(1.4)
+    }
+    /// Takes the dents of a sheet that lay on this one while it was written on.
+    pub fn take_dents(&mut self, above: &Self) -> Result<(), String> {
+        if above.size() != self.size() {
+            return Err("the sheets differ in size".into());
+        }
+        let mut dents = above.dents();
+        let (width, share) = (self.pressed.width, 0.75 * above.give().min(1.));
+        rows(&mut dents.at, width, |_, row| {
+            row.iter_mut().for_each(|v| *v = (*v * share).max(0.));
+        });
+        self.pressed.add(&dents);
+        // A tool passes over a dent as over a hollow.
+        rows(&mut dents.at, width, |_, row| {
+            row.iter_mut().for_each(|v| *v *= -1.1);
+        });
+        match &mut self.under {
+            Some(under) => under.add(&dents),
+            None => self.under = Some(dents),
+        }
+        Ok(())
+    }
+    /// The shape of the sheet around the lines: broader than they are if it lies soft, with the
+    /// paper pushed up beside them.
+    fn dents(&self) -> Plane {
+        let sigma = (self.backing.broad * self.scale).max(0.5);
+        let mut near = self.pressed.clone();
+        near.smooth(sigma, true);
+        let mut far = near.clone();
+        far.smooth(1.6 * sigma, true);
+        let width = near.width;
+        rows(&mut near.at, width, |y, row| {
+            let far = &far.at[y * width..][..width];
+            row.iter_mut()
+                .zip(far)
+                .for_each(|(v, f)| *v = 1.7 * *v - 0.6 * f);
+        });
+        near
     }
     /// Splinters of wood, short and brown.
     fn speck(&mut self) {
@@ -294,9 +352,10 @@ impl Sheet {
             .collect();
         // The spread of the relief already has how rough the paper is.
         let steep = 0.2 * self.scale / 47.;
+        let (dents, deep) = (self.dents(), 1.7 * self.give());
         let high = |x: usize, y: usize| {
             let at = y * width + x;
-            self.relief.at[at] * steep - 0.75 * self.stock.soft * self.pressed.at[at]
+            self.relief.at[at] * steep - deep * dents.at[at]
         };
         let mut out = vec![0; width * height * 3];
         rows(&mut out, width * 3, |y, row| {

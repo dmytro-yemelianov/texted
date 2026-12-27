@@ -3,7 +3,7 @@
 //! blot, and a nib that is not fed fast enough splits its line in two.
 use crate::{
     paper::Sheet,
-    path::{along, Touch},
+    path::{Arm, Hand, Touch},
     pencil::disc,
     plane::{rows, Plane},
     random::Random,
@@ -85,29 +85,36 @@ pub struct Point {
     pub supply: f32,
     /// How easily it catches in paper, from a polished ball, 0, to a scratchy steel point, 1.
     pub sharp: f32,
+    /// How far its halves spread when pressed, from a nail, 0, to a soft nib, 1.
+    pub spring: f32,
 }
 impl Point {
     pub const GOOD: Self = Self {
         supply: 1.8,
         sharp: 0.08,
+        spring: 0.8,
     };
     pub const PLAIN: Self = Self {
         supply: 1.3,
         sharp: 0.27,
+        spring: 0.55,
     };
     pub const CHEAP: Self = Self {
         supply: 0.95,
         sharp: 0.5,
+        spring: 0.35,
     };
     /// Nearly dry.
     pub const DYING: Self = Self {
         supply: 0.6,
         sharp: 0.35,
+        spring: 0.5,
     };
     /// The ball of a gel pen gives ink evenly and catches nowhere.
     pub const GEL: Self = Self {
         supply: 9.,
         sharp: 0.,
+        spring: 0.1,
     };
 }
 /// A nib with the ink in it.
@@ -115,6 +122,8 @@ impl Point {
 pub struct Nib {
     ink: Ink,
     point: Point,
+    pub hand: Hand,
+    seed: u32,
     chance: Random,
     /// Ink between the two halves of the point, from 0 to 1.
     film: f32,
@@ -140,6 +149,8 @@ impl Nib {
         Self {
             ink,
             point,
+            hand: Hand::default(),
+            seed,
             chance: Random::new(u64::from(seed) << 8 | 9),
             film: 1.,
             split: false,
@@ -157,17 +168,22 @@ impl Nib {
             ink: Plane::new(width, height),
             torn: Plane::new(width, height),
         };
-        for stroke in strokes {
-            // While the pen is in the air, ink catches up.
-            self.film = (self.film + 0.25 * self.point.supply).min(1.);
-            (self.split, self.spring, self.flies, self.aside) = (false, 0., 0., 0.);
-            for touch in along(stroke, sheet.scale) {
+        let mut arm = Arm::new(self.hand, self.seed, strokes);
+        for at in 0..arm.len() {
+            if !arm.stays(at) {
+                // While the pen is in the air, ink catches up.
+                self.film = (self.film + 0.25 * self.point.supply).min(1.);
+                (self.split, self.spring, self.flies, self.aside) = (false, 0., 0., 0.);
+            }
+            for touch in arm.stroke(at, sheet.scale) {
                 self.draw(touch, sheet, &mut wet);
             }
         }
         dry(sheet, &wet, self.ink);
     }
-    fn draw(&mut self, t: Touch, sheet: &Sheet, wet: &mut Wet) {
+    fn draw(&mut self, mut t: Touch, sheet: &mut Sheet, wet: &mut Wet) {
+        // The halves of the point spread under the hand; a ball has none.
+        t.half *= t.lean.powf(0.5 * self.point.spring);
         let scale = sheet.scale;
         let step = 47. / scale;
         let (width, height) = (wet.ink.width, wet.ink.height);
@@ -178,6 +194,8 @@ impl Nib {
         let ahead = [t.x + t.to[0] * 2., t.y + t.to[1] * 2.];
         let hill = (sheet.relief.near(ahead[0], ahead[1]) - sheet.relief.near(t.x, t.y)).max(0.);
         let rub = (0.25 + 5. * hill + 1.1 * soft) * (0.35 + against) * self.point.sharp;
+        // It digs into a sheet that gives way, the more the harder it is pressed.
+        let rub = rub * (0.8 + 0.33 * sheet.give()) * (0.6 + 0.4 * t.lean);
         let keep = 0.93f32.powf(step);
         self.spring = self.spring * keep + rub * (1. - keep);
         self.flies = (self.flies - step).max(0.);
@@ -200,6 +218,7 @@ impl Nib {
         let flow = (0.5 / t.speed.max(0.05).powf(0.55)).clamp(0.6, 1.7);
         let flow = (1. + (flow - 1.) * self.ink.shade) * (0.45 + 0.55 * (1.6 * self.film).min(1.));
         let bare = self.split.then_some(self.film);
+        let sink = 0.2 * t.press * t.press.sqrt() * (0.6 + 0.8 * self.point.sharp);
         let tears = 0.004 * thirst * (1. + 2. * soft) * t.press * step;
         disc(width, height, at[0], at[1], half + 0.5, |i, dx, dy| {
             let mut cover = (half + 0.5 - dx.hypot(dy)).clamp(0., 1.);
@@ -212,6 +231,10 @@ impl Nib {
             }
             wet.ink.at[i] = wet.ink.at[i].max(cover * flow);
             wet.torn.at[i] = (wet.torn.at[i] + cover * tears).min(1.);
+            // Its two halves leave a groove each.
+            let side = ((dx * t.to[1] - dy * t.to[0]) / half).abs();
+            let groove = cover * sink * (0.45 + 0.55 * side);
+            sheet.pressed.at[i] = sheet.pressed.at[i].max(groove);
         });
     }
     /// The point comes free: it drops a blot, flicks ink ahead and jumps.
