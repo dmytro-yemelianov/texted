@@ -128,13 +128,14 @@ const PEN_GUIDE: usize = TYPEWRITER + 26;
 const CAPITALS: usize = TYPEWRITER + 27;
 const TOOL: usize = TYPEWRITER + 28;
 const PAPER: usize = TYPEWRITER + 29;
-/// The letter that is saved as PDF.
+/// Who writes with real ink, and on what.
 const WRITER: usize = TYPEWRITER + 30;
 const PRESS: usize = TYPEWRITER + 31;
 const UNEVEN: usize = TYPEWRITER + 32;
 const STOCK: usize = TYPEWRITER + 33;
 const UNDER: usize = TYPEWRITER + 34;
-const FIELDS: usize = TYPEWRITER + 35;
+const SCREEN_INK: usize = TYPEWRITER + 35;
+const FIELDS: usize = TYPEWRITER + 36;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -314,7 +315,7 @@ const TABS: [Tab; 15] = [
     },
     Tab {
         name: "Рукопис",
-        fields: &[WRITER, PRESS, UNEVEN, STOCK, UNDER],
+        fields: &[SCREEN_INK, WRITER, PRESS, UNEVEN, STOCK, UNDER],
     },
 ];
 const DESIGN_TAB: usize = 11;
@@ -1105,7 +1106,7 @@ impl AppearanceUi {
             }
             EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
             NIB_TILT | WRITING_SPEED | TYPING_PACE | TOOL | PAPER | WRITER | PRESS | UNEVEN
-            | STOCK | UNDER
+            | STOCK | UNDER | SCREEN_INK
                 if !self.settings.handwriting() =>
             {
                 Some("Лише рукопис")
@@ -1603,6 +1604,7 @@ impl AppearanceUi {
             UNEVEN => Value::Uneven(self.settings.writing.uneven),
             STOCK => Value::Stock(self.settings.writing.stock),
             UNDER => Value::Under(self.settings.writing.under),
+            SCREEN_INK => Value::ScreenInk(self.settings.writing.screen),
             CAPITALS => Value::CapitalFlourishes(self.settings.vector_typography.flourishes),
             TYPING_PACE => Value::TypingPace(self.settings.vector_typography.typing_pace),
             INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
@@ -1790,7 +1792,7 @@ impl AppearanceUi {
             Value::Stock(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::Under(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::CapitalFlourishes(v) => self.idle_row(field).unwrap_or(v.name()).into(),
-            Value::TypingPace(on) => self
+            Value::TypingPace(on) | Value::ScreenInk(on) => self
                 .idle_row(field)
                 .unwrap_or(if on { "Увімк." } else { "Вимк." })
                 .into(),
@@ -2060,6 +2062,14 @@ impl AppearanceUi {
                 .collect(),
             CAPITALS => crate::appearance::Flourishes::ALL
                 .map(|v| Choice::new(v.name().into(), Value::CapitalFlourishes(v)))
+                .into(),
+            SCREEN_INK => [false, true]
+                .map(|on| {
+                    Choice::new(
+                        if on { "Увімк." } else { "Вимк." }.into(),
+                        Value::ScreenInk(on),
+                    )
+                })
                 .into(),
             TYPING_PACE => [false, true]
                 .map(|on| {
@@ -3890,6 +3900,8 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (UNEVEN, false) => return "Нерівність нажиму",
         (STOCK, true) => return "Гатунок",
         (STOCK, false) => return "Гатунок паперу",
+        (SCREEN_INK, true) => return "Екран",
+        (SCREEN_INK, false) => return "Чорнило на екрані",
         (UNDER, true) => return "Під ним",
         (UNDER, false) => return "Під аркушем",
         (CAPITALS, true) => return "Розч.",
@@ -5056,7 +5068,7 @@ mod tests {
         assert_eq!((ui.focus, ui.tab()), (MOTION_GROW, MOTION_TAB));
         ui.set_focus(5);
         ui.key(&key_input(NamedKey::Tab, false), 320, 200, true);
-        assert_eq!((ui.focus, ui.tab()), (WRITER, WRITING_TAB));
+        assert_eq!((ui.focus, ui.tab()), (SCREEN_INK, WRITING_TAB));
     }
     #[test]
     fn editor_initial_controls_save_their_own_recipe_and_reset_only_that_section() {
@@ -5160,6 +5172,8 @@ mod tests {
         pick(&mut ui, PAPER, "У клітинку");
         pick(&mut ui, WRITER, "Ліва, за пером");
         pick(&mut ui, UNDER, "Скло");
+        pick(&mut ui, SCREEN_INK, "Вимк.");
+        assert!(!ui.settings.writing.screen);
         ui.step_slider(PRESS, 3);
         assert_eq!(ui.field_text(PRESS), "130%");
         assert_eq!(ui.field_text(4), "За папером");
@@ -5789,7 +5803,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 76);
+        assert_eq!(FIELDS, INSET_Y + 77);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");

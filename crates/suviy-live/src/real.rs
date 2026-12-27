@@ -78,30 +78,102 @@ impl Real {
         Ok(())
     }
 }
+/// Writes strokes on a clean sheet of `size` with a hand and a tool. Strokes are lists of
+/// `[x, y, width]` in the order they are made; all is in millimetres. `life` from 0 to 1 is how
+/// freely the hand moves.
+pub fn trace(
+    size: [f32; 2],
+    ruling: &[[f32; 4]],
+    strokes: Vec<Vec<[f32; 3]>>,
+    tool: Tool,
+    life: f32,
+    seed: u32,
+    real: &Real,
+) -> Result<Sheet, String> {
+    let stock =
+        Stock::named(&real.stock).ok_or_else(|| format!("there is no paper \"{}\"", real.stock))?;
+    let (grip, hold) = Grip::named(&real.hand)
+        .zip(Hold::named(&real.hand))
+        .ok_or_else(|| format!("no hand is held \"{}\"", real.hand))?;
+    let backing = Backing::named(&real.under)
+        .ok_or_else(|| format!("nothing called \"{}\" can lie under a sheet", real.under))?;
+    real.check()?;
+    let ink = Ink::named(&real.ink).ok_or_else(|| format!("there is no ink \"{}\"", real.ink))?;
+    let (refill, point, grit) = match real.quality.as_str() {
+        "good" => (Refill::GOOD, Point::GOOD, 0.),
+        "plain" => (Refill::PLAIN, Point::PLAIN, 0.15),
+        "cheap" => (Refill::CHEAP, Point::CHEAP, 0.6),
+        "dying" => (Refill::DYING, Point::DYING, 1.),
+        other => return Err(format!("there is no quality \"{other}\"")),
+    };
+    let said = real.color.as_deref().map(rgb).transpose()?;
+    let mut sheet = Sheet::new(size[0], size[1], real.dpi, stock, seed)?;
+    sheet.lay_on(backing)?;
+    if !ruling.is_empty() {
+        sheet.print(ruling, 0.15, [169, 189, 221]);
+    }
+    let writer = arm::writer(hold, real.press, real.uneven, real.pace, life, seed);
+    let arm::Made {
+        strokes: timed,
+        mut felt,
+        places,
+    } = arm::made(&writer, strokes);
+    let palm = Palm::new(grip, places);
+    let strokes = timed.iter().map(|s| s.points.as_slice());
+    let mut graphite = |soft| {
+        let colour = said.unwrap_or(Pencil::GRAPHITE);
+        let mut pencil = Pencil::new(soft, grit, colour);
+        pencil.felt = std::mem::take(&mut felt);
+        pencil.write(&mut sheet, strokes.clone());
+    };
+    let flowing = |ink: Ink| Ink {
+        colour: said.unwrap_or(ink.colour),
+        ..ink
+    };
+    match tool {
+        Tool::Pencil2H => graphite(0.),
+        Tool::PencilHB => graphite(0.3),
+        Tool::Pencil2B => graphite(0.6),
+        Tool::Pencil6B => graphite(1.),
+        Tool::Ballpoint => {
+            let colour = said.unwrap_or([38, 58, 150]);
+            let mut pen = Ballpoint::new(colour, refill, seed);
+            pen.felt = felt;
+            pen.write(&mut sheet, strokes);
+        }
+        Tool::Pen => {
+            let mut nib = Nib::new(flowing(ink), point, seed);
+            nib.felt = felt;
+            nib.write(&mut sheet, strokes);
+        }
+        Tool::Gel => {
+            let mut pen = Nib::new(flowing(Ink::GEL), Point::GEL, seed);
+            pen.felt = felt;
+            pen.write(&mut sheet, strokes);
+        }
+    }
+    palm.smear(
+        &mut sheet,
+        &timed,
+        match tool {
+            Tool::Pencil2H => Loose::graphite(0.),
+            Tool::PencilHB => Loose::graphite(0.3),
+            Tool::Pencil2B => Loose::graphite(0.6),
+            Tool::Pencil6B => Loose::graphite(1.),
+            Tool::Ballpoint => Loose::PASTE,
+            Tool::Pen => Loose::INK,
+            Tool::Gel => Loose::GEL,
+        },
+    );
+    Ok(sheet)
+}
 impl Live {
     /// Writes the whole text on real paper.
     pub fn on_paper(&mut self, real: &Real) -> Result<Written, String> {
-        let stock = Stock::named(&real.stock)
-            .ok_or_else(|| format!("there is no paper \"{}\"", real.stock))?;
-        let (grip, hold) = Grip::named(&real.hand)
-            .zip(Hold::named(&real.hand))
-            .ok_or_else(|| format!("no hand is held \"{}\"", real.hand))?;
-        let backing = Backing::named(&real.under)
-            .ok_or_else(|| format!("nothing called \"{}\" can lie under a sheet", real.under))?;
         real.check()?;
-        let ink =
-            Ink::named(&real.ink).ok_or_else(|| format!("there is no ink \"{}\"", real.ink))?;
-        let (refill, point, grit) = match real.quality.as_str() {
-            "good" => (Refill::GOOD, Point::GOOD, 0.),
-            "plain" => (Refill::PLAIN, Point::PLAIN, 0.15),
-            "cheap" => (Refill::CHEAP, Point::CHEAP, 0.6),
-            "dying" => (Refill::DYING, Point::DYING, 1.),
-            other => return Err(format!("there is no quality \"{other}\"")),
-        };
         if !(real.unit > 0. && real.unit.is_finite()) {
             return Err("unit must be more than 0".into());
         }
-        let said = real.color.as_deref().map(rgb).transpose()?;
         let (tool, seed) = (self.options().tool, self.options().seed);
         let (life, boxes) = (self.options().life, self.options().cell.is_some());
         let page = self.page();
@@ -113,16 +185,11 @@ impl Live {
             page.height + 2. * edge,
         ];
         let [width, height] = [place[2], place[3]].map(|v| v * real.unit);
-        let mut sheet = Sheet::new(width, height, real.dpi, stock, seed)?;
-        sheet.lay_on(backing)?;
         let ruling: Vec<_> = page
             .ruling
             .iter()
             .map(|l| l.map(|v| (v + edge) * real.unit))
             .collect();
-        if !ruling.is_empty() {
-            sheet.print(&ruling, 0.15, [169, 189, 221]);
-        }
         // The page lists letter by letter; a hand puts dots and lines over words later.
         let mut strokes: Vec<_> = page.strokes.iter().collect();
         strokes.sort_by(|a, b| a.start.total_cmp(&b.start));
@@ -137,59 +204,7 @@ impl Live {
             .collect();
         // One letter to a box is written with care.
         let life = if boxes { 0. } else { life };
-        let writer = arm::writer(hold, real.press, real.uneven, real.pace, life, seed);
-        let arm::Made {
-            strokes: timed,
-            mut felt,
-            places,
-        } = arm::made(&writer, strokes);
-        let palm = Palm::new(grip, places);
-        let strokes = timed.iter().map(|s| s.points.as_slice());
-        let mut graphite = |soft| {
-            let colour = said.unwrap_or(Pencil::GRAPHITE);
-            let mut pencil = Pencil::new(soft, grit, colour);
-            pencil.felt = std::mem::take(&mut felt);
-            pencil.write(&mut sheet, strokes.clone());
-        };
-        let flowing = |ink: Ink| Ink {
-            colour: said.unwrap_or(ink.colour),
-            ..ink
-        };
-        match tool {
-            Tool::Pencil2H => graphite(0.),
-            Tool::PencilHB => graphite(0.3),
-            Tool::Pencil2B => graphite(0.6),
-            Tool::Pencil6B => graphite(1.),
-            Tool::Ballpoint => {
-                let colour = said.unwrap_or([38, 58, 150]);
-                let mut pen = Ballpoint::new(colour, refill, seed);
-                pen.felt = felt;
-                pen.write(&mut sheet, strokes);
-            }
-            Tool::Pen => {
-                let mut nib = Nib::new(flowing(ink), point, seed);
-                nib.felt = felt;
-                nib.write(&mut sheet, strokes);
-            }
-            Tool::Gel => {
-                let mut pen = Nib::new(flowing(Ink::GEL), Point::GEL, seed);
-                pen.felt = felt;
-                pen.write(&mut sheet, strokes);
-            }
-        }
-        palm.smear(
-            &mut sheet,
-            &timed,
-            match tool {
-                Tool::Pencil2H => Loose::graphite(0.),
-                Tool::PencilHB => Loose::graphite(0.3),
-                Tool::Pencil2B => Loose::graphite(0.6),
-                Tool::Pencil6B => Loose::graphite(1.),
-                Tool::Ballpoint => Loose::PASTE,
-                Tool::Pen => Loose::INK,
-                Tool::Gel => Loose::GEL,
-            },
-        );
+        let sheet = trace([width, height], &ruling, strokes, tool, life, seed, real)?;
         Ok(Written { sheet, place })
     }
 }

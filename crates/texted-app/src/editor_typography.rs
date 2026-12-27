@@ -65,6 +65,11 @@ pub(crate) struct VectorFont {
     rows: Option<f32>,
     /// Where those words were drawn since the document was bound, and where their end is in it.
     pub(crate) lifted: Vec<([f32; 4], (usize, usize))>,
+    /// Whether rows are kept as they are drawn, for real ink to take their place.
+    pub(crate) keeps: bool,
+    pub(crate) kept: Vec<crate::row_ink::Drawn>,
+    /// The top of the page, over which no words above a line may go.
+    ceiling: f32,
 }
 fn writer<'a>(
     face: &'a Option<hands::Held>,
@@ -110,6 +115,9 @@ impl VectorFont {
             share: 1.,
             rows: None,
             lifted: Vec::new(),
+            keeps: false,
+            kept: Vec::new(),
+            ceiling: 0.,
             source: None,
             editing: true,
             shapes: RefCell::new(BoundedCache::new(256, 8 * 1024 * 1024)),
@@ -454,6 +462,48 @@ impl VectorFont {
         line: usize,
         source_col: usize,
     ) {
+        self.ceiling = area[1];
+        let Some(small) = self.face.as_ref().filter(|_| self.keeps) else {
+            self.draw_row(target, text, origin, area, color, line, source_col);
+            return;
+        };
+        let small = small.x_height() * self.settings.pixels();
+        // The whole row, though only a part of it may be on the page.
+        let mut row = DrawList::default();
+        let all = [area[0], f32::MIN / 4., area[2], f32::MAX / 4.];
+        self.draw_row(&mut row, text, origin, all, color, line, source_col);
+        let from = target.draws.len();
+        for draw in &row.draws {
+            target.push_again(draw, area);
+        }
+        let chars = text.chars().count();
+        let hidden = self.hidden(text, (line, source_col));
+        let marked = self.marked(text, chars, (line, source_col));
+        // Signs that are shown are being edited.
+        let edited = (0..chars).any(|at| marked[at].sign && hidden.get(at) != Some(&true));
+        if !edited && target.draws.len() > from {
+            self.kept.push(crate::row_ink::Drawn {
+                row: row.draws,
+                range: from..target.draws.len(),
+                area,
+                origin,
+                small,
+                tool: self.settings.tool,
+                place: (line, source_col..source_col + chars),
+            });
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_row(
+        &mut self,
+        target: &mut DrawList,
+        text: &str,
+        origin: [f32; 2],
+        area: [f32; 4],
+        color: u32,
+        line: usize,
+        source_col: usize,
+    ) {
         let hidden = self.hidden(text, (line, source_col));
         let shaped = self.shape_hiding(text, hidden.clone());
         let em = self.settings.pixels();
@@ -760,10 +810,11 @@ impl VectorFont {
             let mut y = origin[1] + own * em - high - own * size;
             if place.0 == 0 && col == 0 {
                 // Nothing is above the first row, so tall letters would be cut off there.
-                y = y.max(area[1] - (own - 0.78) * size);
+                y = y.max(self.ceiling - (own - 0.78) * size);
             }
             small.source = Some(snap.clone());
-            small.draw_at(target, &written, [left, y], area, color, there.0, there.1);
+            small.ceiling = self.ceiling;
+            small.draw_row(target, &written, [left, y], area, color, there.0, there.1);
             small.source = None;
             self.small.push(small);
             self.lifted
