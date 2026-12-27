@@ -374,6 +374,37 @@ mod tests {
         (reader, root)
     }
     #[test]
+    fn a_ruled_page_has_room_over_its_first_row_and_never_jumps() {
+        let mut rows = 60;
+        for long in [true, false] {
+            let text = "Рядок.\n".repeat(rows - 1) + "Кінець.";
+            let (mut reader, root) = reader(&format!("ruled-{long}"), Some(&text));
+            reader.set_hand(0);
+            reader.set_ruling(1);
+            reader.frame();
+            let top = |reader: &mut Reader| reader.app.caret_box(0)[1];
+            let [_, _, _, high] = reader.app.caret_box(0);
+            let first = top(&mut reader);
+            assert!(first > 0.6 * high, "{first} of {high}");
+            assert!(!reader.scroll(-5.));
+            let mut last = first;
+            while last > 16. - high && reader.scroll(8.) {
+                reader.frame();
+                let now = top(&mut reader);
+                assert!((0.0..16.).contains(&(last - now)), "{last} {now}");
+                last = now;
+            }
+            while reader.scroll(50.) {}
+            reader.frame();
+            let bottom = reader.app.last_row_bottom();
+            assert!((bottom - 1200.).abs() <= 2., "{rows}: {bottom}");
+            // The next page has room for its rows, but not for the paper over them.
+            rows = (1200. / high) as usize;
+            drop(reader);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test]
     fn a_page_moves_by_pixels_and_stops_at_both_ends() {
         let text: String = (0..60)
             .map(|i| format!("Рядок {i} про море, степ і дорогу додому, де чекають.\n"))

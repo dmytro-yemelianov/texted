@@ -88,6 +88,11 @@ impl VectorFont {
         let face = self.face.as_ref()?;
         Some((face.x_height() * self.settings.pixels()).round().max(1.))
     }
+    /// How far apart this paper sets the rows of a hand, in whole pixels.
+    pub(crate) fn row(&self, paper: crate::appearance::Paper) -> Option<f32> {
+        let pitch = paper.pitch(self.face.as_ref()?.x_height())?;
+        Some((pitch * self.cell()?).round())
+    }
     /// The foot of the letters under the top of their line, in pixels, for a hand.
     pub(crate) fn baseline(&self) -> Option<f32> {
         let face = self.face.as_ref()?;

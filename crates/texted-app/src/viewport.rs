@@ -136,7 +136,12 @@ impl Viewport {
         let above = (page - 1.0).max(0.0);
         let whole = above.ceil() as i32;
         let end_rows = end.scroll_rows_counted_with(snapshot, -whole, font.measurer());
-        let rest = if end_rows < whole as usize {
+        let head = f64::from(font.head()) / line;
+        let rest = if (end.top_line, end.top_wrap_row) == (0, 0) {
+            // The room over the first row pushes the last one down.
+            let over = end_rows as f64 + head - above;
+            (over / (1. + head)).clamp(0., 1.)
+        } else if end_rows < whole as usize {
             0.0
         } else {
             f64::from(whole) - above
@@ -431,6 +436,15 @@ impl Viewport {
             0
         };
         config.text_top_px = self.top_padding_rows as f32 * font.line_height_px;
+        if !self.typewriter && (config.top_line, config.top_wrap_row) == (0, 0) {
+            // It goes away little by little with the first row, so the page never jumps.
+            let gone = if self.reading {
+                self.vertical_remainder as f32
+            } else {
+                0.
+            };
+            config.text_top_px = (font.head() * (1. - gone)).round();
+        }
         self.top_line = config.top_line;
         self.top_wrap_row = config.top_wrap_row;
         self.snap = false;
