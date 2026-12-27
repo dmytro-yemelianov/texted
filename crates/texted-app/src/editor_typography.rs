@@ -1210,6 +1210,11 @@ mod tests {
             let (plain, _) = paint("тут синє море є", 900.);
             for (style, name, [open, close]) in Style::ALL {
                 let (draws, _) = paint(&format!("тут {open}синє море{close} є"), 900.);
+                if style == Style::Insert {
+                    // Words above the line stay where the caret can reach them.
+                    assert_eq!(widest(&draws), widest(&plain));
+                    continue;
+                }
                 if style == Style::Press {
                     let ink = |draws: &[crate::graphics::Draw]| {
                         let glyphs = draws.iter().filter_map(|d| d.glyph.as_ref());

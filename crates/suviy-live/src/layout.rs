@@ -154,7 +154,204 @@ fn wave(seed: u32, x: f32) -> f32 {
     value(at) * (1. - t) + value(at + 1.) * t
 }
 
+/// Words above the line are this small, and their baseline is this high, in ems.
+const SMALL: f32 = 0.62;
+const RAISED: f32 = 0.56;
+
+/// Words put in above the line, before the letter `at` of the others.
+struct Insertion {
+    at: usize,
+    /// The place of its first character in the whole text.
+    from: usize,
+    letters: Vec<Letter>,
+}
+/// Takes the words above the line out of the text. Gives the rest, with the places its
+/// letters had, and the insertions.
+fn lift(letters: &[Letter]) -> (Vec<Letter>, Vec<usize>, Vec<Insertion>) {
+    let bit = crate::Style::Insert.bit();
+    let (mut rest, mut places, mut insertions) = (Vec::new(), Vec::new(), Vec::new());
+    let mut from = 0;
+    for run in letters.chunk_by(|a, b| (a.styles ^ b.styles) & bit == 0) {
+        let (above, open) = (run[0].styles & bit != 0, |l: &Letter| l.ch == ' ');
+        if above && run.iter().any(|l| !l.ch.is_whitespace()) {
+            let plain = |l: &Letter| Letter {
+                styles: l.styles & !bit,
+                ch: if l.ch == '\n' { ' ' } else { l.ch },
+                ..*l
+            };
+            insertions.push(Insertion {
+                at: rest.len(),
+                from,
+                letters: run.iter().map(plain).collect(),
+            });
+        } else {
+            // The gaps on both sides of an insertion are one gap in the line.
+            let double = from > 0 && rest.last().is_none_or(open) && open(&run[0]);
+            let skip = usize::from(double && !above);
+            // Nor is there one before a comma that follows an insertion.
+            let closes = run[0].ch.is_ascii_punctuation() || run[0].ch == '…';
+            let inserted = insertions
+                .last_mut()
+                .filter(|i: &&mut Insertion| i.at == rest.len());
+            if let (true, true, Some(insertion)) = (closes, rest.last().is_some_and(open), inserted)
+            {
+                rest.pop();
+                places.pop();
+                insertion.at = rest.len();
+            }
+            rest.extend_from_slice(&run[skip..]);
+            places.extend(from + skip..from + run.len());
+        }
+        from += run.len();
+    }
+    places.push(letters.len());
+    (rest, places, insertions)
+}
+
 pub(crate) fn write(face: &Face, options: &Options, letters: &[Letter]) -> Page {
+    // A box holds one letter, whatever its style.
+    if options.cell.is_none()
+        && letters
+            .iter()
+            .any(|l| l.styles & crate::Style::Insert.bit() != 0)
+    {
+        let (rest, places, insertions) = lift(letters);
+        let mut page = lines(face, options, &rest);
+        for insertion in &insertions {
+            put_above(&mut page, face, options, &rest, insertion);
+        }
+        // Everything so far counts the letters of the line only.
+        for row in &mut page.rows {
+            (row.from, row.to) = (places[row.from], places[row.to]);
+        }
+        for stroke in &mut page.strokes {
+            // Those above know their places already.
+            stroke.letter = match stroke.letter.checked_sub(ABOVE) {
+                Some(place) => place,
+                None => places[stroke.letter],
+            };
+        }
+        page.rest = page.rest.map(|at| places[at]);
+        page.seconds = page
+            .strokes
+            .iter()
+            .map(|s| s.start + s.seconds)
+            .fold(0., f64::max);
+        return page;
+    }
+    lines(face, options, letters)
+}
+/// Added to the places of letters above the line until all are counted alike.
+const ABOVE: usize = 1 << 30;
+
+fn put_above(
+    page: &mut Page,
+    face: &Face,
+    options: &Options,
+    line: &[Letter],
+    insertion: &Insertion,
+) {
+    let at = insertion.at;
+    // After the letter before it, or at the very beginning of a row.
+    let row = page.rows.iter().position(|r| r.from < at && at <= r.to);
+    let row = row.or_else(|| page.rows.iter().position(|r| r.from <= at && at <= r.to));
+    let Some(row) = row.map(|i| page.rows[i].clone()) else {
+        return;
+    };
+    let small = Options {
+        size: page.size * SMALL,
+        line: None,
+        width: None,
+        height: None,
+        align: Align::Start,
+        fit: false,
+        ..options.clone()
+    };
+    let words = lines(face, &small, &insertion.letters);
+    let writer = Writer {
+        face,
+        options,
+        size: page.size,
+    };
+    let own = &line[row.from..row.to];
+    let chars: Vec<_> = own.iter().map(|l| l.ch).collect();
+    let mut places = vec![row.x];
+    for i in 0..own.len() {
+        places.push(places[i] + writer.cell(own, &chars, i).advance);
+    }
+    let here = at - row.from;
+    // Struck out words are replaced by those above them.
+    let gone = stretches(own).into_iter().rev().find(|(over, range)| {
+        matches!(over, Over::Strike | Over::Scribble | Over::Crosses)
+            && range.end <= here
+            && chars[range.end..here].iter().all(|c| c.is_whitespace())
+    });
+    let middle = match &gone {
+        Some((_, range)) => (places[range.start] + places[range.end]) / 2.,
+        // In the gap before it, if there is one.
+        None if here > 0 && chars[here - 1].is_whitespace() => {
+            (places[here - 1] + places[here]) / 2.
+        }
+        None => places[here],
+    };
+    let right = options.width.unwrap_or(f32::MAX) - words.width;
+    let left = (middle - words.width / 2.).min(right).max(0.);
+    // Clear of whatever covers the old words.
+    let cover = gone.iter().flat_map(|(_, range)| {
+        let own = row.from + range.start..row.from + range.end;
+        let strokes = page
+            .strokes
+            .iter()
+            .filter(move |s| s.part == Part::Over && own.contains(&s.letter));
+        strokes
+            .flat_map(|s| &s.points)
+            .map(|p| p[1] - 0.06 * page.size)
+    });
+    let foot = cover.fold(row.baseline - RAISED * page.size, f32::min);
+    let down = foot - words.rows.first().map_or(0., |r| r.baseline);
+    let id = insertion.letters[0].id;
+    let mut clock = page
+        .strokes
+        .iter()
+        .map(|s| s.start + s.seconds)
+        .fold(0., f64::max)
+        + WORD;
+    if gone.is_none() {
+        let seed = seed(options, id, 8);
+        let high = (RAISED - 0.07) * page.size;
+        let strokes = face.over(Over::Caret, 0., high / page.size, seed);
+        let place = |p: [f32; 3]| {
+            let [x, y, w] = p.map(|v| v * page.size);
+            [middle + x, row.baseline + y, w]
+        };
+        let layer = Layer {
+            seconds: strokes.iter().map(|s| s.1).sum(),
+            strokes: strokes
+                .into_iter()
+                .map(|(points, _)| points.into_iter().map(place).collect())
+                .collect(),
+            letter: ABOVE + insertion.from,
+            part: Part::Over,
+            id: id ^ 0xf << 28,
+        };
+        clock = layer.lay(page, clock) + WORD;
+    }
+    for mut stroke in words.strokes {
+        for p in &mut stroke.points {
+            (p[0], p[1]) = (p[0] + left, p[1] + down);
+        }
+        stroke.start += clock;
+        stroke.letter += ABOVE + insertion.from;
+        page.strokes.push(stroke);
+    }
+    for ch in words.missing.chars() {
+        if !page.missing.contains(ch) {
+            page.missing.push(ch);
+        }
+    }
+}
+
+fn lines(face: &Face, options: &Options, letters: &[Letter]) -> Page {
     let mut share = 1.;
     loop {
         let size = options.size * share;
