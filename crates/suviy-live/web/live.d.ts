@@ -17,6 +17,16 @@ export interface Options {
   speed?: number;
   nib?: number;
   life?: number;
+  /** The share of words with a letter skipped, doubled or swapped, 0 to 1. The text stays as it is. */
+  typos?: number;
+  /** The share of words that are misspelt, 0 to 1. */
+  mistakes?: number;
+  /** The share of words begun twice, repeated, or put in later above the line, 0 to 1. */
+  doubts?: number;
+  /** How many typos and mistakes are seen and put right, 0 to 1; 0.8 unless said. */
+  mended?: number;
+  /** How: `any` takes turns. */
+  mend?: 'any' | 'strike' | 'scribble' | 'above';
   flourishes?: 'off' | 'modest' | 'rich' | 'grand';
   tool?: Tool;
   /** Sets how far apart lines are, unless `line` does. */

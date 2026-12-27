@@ -167,7 +167,17 @@ impl Drawn {
     /// cut off at a side or something in it is not written by hand.
     fn key(&self, writing: Writing) -> Option<u64> {
         let mut hash = DefaultHasher::new();
-        writing.hash(&mut hash);
+        // Slips are only made in a saved letter.
+        let plain = Writing::default();
+        Writing {
+            typos: plain.typos,
+            mistakes: plain.mistakes,
+            doubts: plain.doubts,
+            mended: plain.mended,
+            mend: plain.mend,
+            ..writing
+        }
+        .hash(&mut hash);
         (self.tool as u8, self.small.to_bits()).hash(&mut hash);
         for draw in &self.row {
             let glyph = draw.glyph.as_ref().filter(|g| g.pen.is_some())?;
