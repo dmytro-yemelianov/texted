@@ -59,6 +59,8 @@ export interface Real {
   press?: number;
   /** How much its pressure wavers, 0 to 1; 0.5 unless said. */
   uneven?: number;
+  /** Which hand writes and how it is held; a left one may smear. `right` unless said. */
+  hand?: 'right' | 'left' | 'left_side' | 'left_hook';
   quality?: 'good' | 'plain' | 'cheap' | 'dying';
   /** For the pen. */
   ink?: 'school' | 'india' | 'gall' | 'watery';

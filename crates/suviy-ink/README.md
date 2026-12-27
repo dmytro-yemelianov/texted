@@ -45,6 +45,19 @@ Every tool has a `hand`. `press` is how heavy it is, and `uneven` how much its p
 | `glass` | hardly a groove; a ball finds less hold and leaves hollows white |
 | `cloth` | the softest, with threads that come through |
 
+### The hand rests
+
+The outer side of the hand lies on the sheet, and wrist and fingers swing the pen around it. `Palm::follow` moves such a hand along the strokes. The pen reaches 11 mm to either side; then the rest slides on, or is lifted for a new line. While it swings, a line sinks along an arc and letters lean a little; outstretched fingers press less. `Palm::smear` then drags along what was loose where the hand slid.
+
+| Grip | |
+|---|---|
+| `right` | below the line and to the right, on empty paper: smears nothing |
+| `left` | below the line and to the left: next to nothing |
+| `left_side` | behind the pen, on its own line: smears wet ink and graphite |
+| `left_hook` | bent around from above: ink there is dry, graphite is not |
+
+`Loose` tells how long ink stays wet, longer on glossy paper than on newsprint. Only the way of the hand along the lines smears; what it carries from one line to another, and the grease it leaves on paper, are not there yet.
+
 `next.take_dents(&sheet)` gives the next page the grooves of the one above. A pencil that passes over them leaves them pale.
 
 From a terminal, with `hand` of `suviy-hand-tool`:
@@ -53,6 +66,7 @@ From a terminal, with `hand` of `suviy-hand-tool`:
 hand write cursive "Люба Маріє!" letter.jpg --tool ballpoint --paper grid --stock notebook --quality cheap
 hand write bastarda "Люба Маріє!" letter.jpg --ink gall --width 120
 hand write cursive "Люба Маріє!" letter.jpg --tool pencil_2b --under table --press 1.3 --uneven 0.8
+hand write cursive "Люба Маріє!" letter.jpg --tool gel --side left_side --width 120
 ```
 
 A `.jpg` is about a tenth of a `.png` and sooner done; a `.png` loses nothing.
@@ -63,7 +77,7 @@ A letter there is as high as people write: 3 mm, or 5 mm on ruled paper; `--size
 
 - The numbers are chosen by eye, not measured on real writing.
 - Strokes of one `write` dry together: a line that crosses another is not darker there.
-- No smudges, no waves in a sheet that was wet, nothing on its back.
+- No waves in a sheet that was wet, nothing on its back.
 - A sheet has at most 40 million points: an A4 page at 600 dpi.
 
 ## Speed

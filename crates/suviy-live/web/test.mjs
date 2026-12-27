@@ -59,6 +59,7 @@ for (const hand of engine.hands) {
   live.set({ tool: 'pencil_2b', size: 8, width: 60 });
   assert.ok(inked({ under: 'glass', press: 0.7 }) < inked({ under: 'cloth', press: 1.5 }));
   assert.throws(() => live.picture({ stock: 'silk' }), /silk/);
+  assert.throws(() => live.picture({ hand: 'third' }), /third/);
   assert.throws(() => live.picture({ under: 'water' }), /water/);
   assert.throws(() => live.picture({ press: 9 }), /press/);
   live.free();

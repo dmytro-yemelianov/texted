@@ -54,6 +54,9 @@
     <label>Під аркушем<select id="under">
       <option value="sheets" selected>Інші аркуші</option><option value="pad">Товстий блокнот</option><option value="table">Дерев’яний стіл</option><option value="glass">Скло</option><option value="cloth">Скатертина</option>
     </select></label>
+    <label>Рука<select id="side">
+      <option value="right" selected>Права</option><option value="left">Ліва, під рядком</option><option value="left_side">Ліва, слідом за пером</option><option value="left_hook">Ліва, згори</option>
+    </select></label>
     <label>Нажим<input type="range" id="press" min="0.6" max="1.8" step=".1" value="1"></label>
     <label>Нерівність нажиму<input type="range" id="uneven" min="0" max="1" step=".05" value=".5"></label>
     <label>Живість<input type="range" id="life" min="0" max="1" step=".05" value=".5"></label>
@@ -63,7 +66,7 @@
     <button type="button" id="again">Написати наново</button>
     <button type="button" id="print">Друк або PDF</button>
   </div>
-  <label class="check"><input type="checkbox" id="real" checked> Друкувати справжнім чорнилом: з розтіканням, ляпками й перебоями. Нажим і те, що під аркушем, видно лише на друку</label>
+  <label class="check"><input type="checkbox" id="real" checked> Друкувати справжнім чорнилом: з розтіканням, ляпками й перебоями. Нажим, руку і те, що під аркушем, видно лише на друку</label>
   <p id="note" role="status"></p>
 </form>
 <svg id="sheet" viewBox="0 0 148 105" role="img" aria-label="Бланк листівки">
@@ -158,7 +161,7 @@
   addEventListener('afterprint', () => { for (const f of Object.values(fields)) { f.real?.remove(); f.ink.style.display = ''; } });
   // The form is printed already; ink soaks into the paper it is printed on.
   function leaveInk(field) {
-    const { image, place } = field.live.picture({ dpi: 600, quality: by('quality').value, under: by('under').value, press: +by('press').value, uneven: +by('uneven').value, color: by('color').value });
+    const { image, place } = field.live.picture({ dpi: 600, quality: by('quality').value, under: by('under').value, hand: by('side').value, press: +by('press').value, uneven: +by('uneven').value, color: by('color').value });
     const canvas = document.createElement('canvas');
     [canvas.width, canvas.height] = [image.width, image.height];
     canvas.getContext('2d').putImageData(image, 0, 0);
