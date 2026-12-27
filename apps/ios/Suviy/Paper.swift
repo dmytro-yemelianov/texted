@@ -127,8 +127,13 @@ final class Paper: UIView {
         guard let reader else { return }
         suviy_set_pen(reader, writes && !UIAccessibility.isReduceMotionEnabled)
         suviy_set_dark(reader, traitCollection.userInterfaceStyle == .dark)
-        coloured(UIColor(rgb: suviy_paper(reader)))
+        recoloured()
         start()
+    }
+
+    /// The view around the page has the colour of its paper.
+    private func recoloured() {
+        if let reader { coloured(UIColor(rgb: suviy_paper(reader))) }
     }
 
     // MARK: Frames. The screen's clock runs only while something changes.
@@ -174,6 +179,7 @@ final class Paper: UIView {
     /// Letters have another form or size, so the caret may have left the page.
     func restyled() {
         showsCaret = writes
+        recoloured()
         start()
     }
 

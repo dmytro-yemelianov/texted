@@ -14,7 +14,9 @@ mod folder;
 pub mod hands;
 pub mod proof;
 pub mod signs;
+mod tool;
 pub use face::{curve, Context, Error, Face, Flourishes, Over, Source, Tone};
+pub use tool::Tool;
 
 pub type Point = [f32; 2];
 /// Points of a pen's path, each with its pressure as a share of the pen's radius.
@@ -126,14 +128,18 @@ impl Writing {
             .flatten()
             .fold(0., |w: f32, p| w.max(p.1));
         let room = (widest * self.radius * (HEAVY - 1.)).ceil();
+        self.widen(room, |w| w * HEAVY);
+        self
+    }
+    /// Gives every point another pressure, and the frame `room` pixels more on each side.
+    fn widen(&mut self, room: f32, width: impl Fn(f32) -> f32) {
         for (p, w) in self.strokes.iter_mut().flatten() {
             *p = p.map(|v| v + room);
-            *w *= HEAVY;
+            *w = width(*w);
         }
         self.origin = self.origin.map(|v| v + room);
         self.width += 2 * room as u32;
         self.height += 2 * room as u32;
-        self
     }
 }
 

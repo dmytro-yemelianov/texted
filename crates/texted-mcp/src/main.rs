@@ -614,6 +614,8 @@ impl SuviyServer {
             "editor_vector_ornaments": {"settings":"visuals.lace","connections":true,"dividers":true,"flourishes":true,"upa_archive":true,"attachment":"glyph_outlines"},
             "editor_vector_typography_limits": {"size_px":[12,96],"zoom_percent":[10,800],"line_spacing":[100,180],"nib_tilt":[0,100],"writing_speed":[0,100]},
             "editor_vector_handwriting": {"family":"cursive","nib_tilt":"vector_typography.nib_tilt","writing_speed":"vector_typography.writing_speed","typing_pace":"vector_typography.typing_pace","typing_pace_default":true,"omitted_when_default":true},
+            "editor_handwriting_tool": {"setting":"vector_typography.tool","values":texted_app::appearance::Tool::ALL.into_iter().map(|t|serde_json::json!({"id":t,"name":t.name()})).collect::<Vec<_>>(),"default":"pen","omitted_when_default":true},
+            "editor_paper": {"setting":"paper","values":texted_app::appearance::Paper::ALL.into_iter().map(|p|serde_json::json!({"id":p,"name":p.name()})).collect::<Vec<_>>(),"default":"plain","needs":"a handwriting font","omitted_when_default":true},
             "editor_vector_fonts": texted_app::appearance::VectorFontFamily::ALL.into_iter().map(|f|serde_json::json!({"id":f,"name":f.name()})).collect::<Vec<_>>(),
             "editor_vector_font_setting":"vector_typography.family",
             "editor_vector_chancery": {"family":"chancery","flourishes":"vector_typography.flourishes","flourishes_values":["off","modest","rich","grand"],"flourishes_default":"modest","omitted_when_default":true,"writing_speed":"vector_typography.writing_speed","typing_pace":"vector_typography.typing_pace","letters":"ukrainian, english, digits, punctuation; other characters use the cursive hand"},

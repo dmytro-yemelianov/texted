@@ -126,7 +126,9 @@ const WRITING_SPEED: usize = TYPEWRITER + 24;
 const TYPING_PACE: usize = TYPEWRITER + 25;
 const PEN_GUIDE: usize = TYPEWRITER + 26;
 const CAPITALS: usize = TYPEWRITER + 27;
-const FIELDS: usize = TYPEWRITER + 28;
+const TOOL: usize = TYPEWRITER + 28;
+const PAPER: usize = TYPEWRITER + 29;
+const FIELDS: usize = TYPEWRITER + 30;
 /// A panel tab: its title and its rows, in order.
 struct Tab {
     name: &'static str,
@@ -153,6 +155,7 @@ const TABS: [Tab; 14] = [
             4,
             EDITOR_KERN,
             EDITOR_LIGA,
+            TOOL,
             NIB_TILT,
             WRITING_SPEED,
             TYPING_PACE,
@@ -296,7 +299,12 @@ const TABS: [Tab; 14] = [
     },
     Tab {
         name: "Тло",
-        fields: &[BACKGROUND_MODE, BACKGROUND_STRENGTH, BACKGROUND_SPEED],
+        fields: &[
+            PAPER,
+            BACKGROUND_MODE,
+            BACKGROUND_STRENGTH,
+            BACKGROUND_SPEED,
+        ],
     },
 ];
 const DESIGN_TAB: usize = 11;
@@ -319,7 +327,7 @@ fn tab_of(field: usize) -> usize {
 fn window_only(field: usize, cell_backend: bool, terminal_graphics: bool) -> bool {
     !matches!(
         field,
-        TYPEWRITER | NIB_TILT | WRITING_SPEED | TYPING_PACE | CAPITALS
+        TYPEWRITER | NIB_TILT | WRITING_SPEED | TYPING_PACE | CAPITALS | TOOL | PAPER
     ) && field >= STYLE_FIELDS
         && (cell_backend
             || (terminal_graphics
@@ -1077,8 +1085,15 @@ impl AppearanceUi {
     /// Why a text row has no effect with the chosen rendering or face.
     fn idle_row(&self, row: usize) -> Option<&'static str> {
         match row {
+            4 if self.settings.handwriting()
+                && self.settings.paper == crate::appearance::Paper::Grid =>
+            {
+                Some("За клітинками")
+            }
             EDITOR_KERN | EDITOR_LIGA if !self.settings.vector_editor() => Some("Лише вектор"),
-            NIB_TILT | WRITING_SPEED | TYPING_PACE if !self.settings.handwriting() => {
+            NIB_TILT | WRITING_SPEED | TYPING_PACE | TOOL | PAPER
+                if !self.settings.handwriting() =>
+            {
                 Some("Лише рукопис")
             }
             CAPITALS
@@ -1567,6 +1582,8 @@ impl AppearanceUi {
             EDITOR_LIGA => Value::FontLigatures(self.settings.vector_typography.ligatures),
             NIB_TILT => Value::NibTilt(self.settings.vector_typography.nib_tilt),
             WRITING_SPEED => Value::WritingSpeed(self.settings.vector_typography.writing_speed),
+            TOOL => Value::Tool(self.settings.vector_typography.tool),
+            PAPER => Value::Paper(self.settings.paper),
             CAPITALS => Value::CapitalFlourishes(self.settings.vector_typography.flourishes),
             TYPING_PACE => Value::TypingPace(self.settings.vector_typography.typing_pace),
             INITIAL_PEN => Value::InitialPen(self.settings.editor_initial_style.pen),
@@ -1694,6 +1711,7 @@ impl AppearanceUi {
         let t = self.settings.editor_typography();
         match field {
             0 => self.settings.theme.name().into(),
+            4 if self.idle_row(4).is_some() => "За клітинками".into(),
             1 if self.settings.framebuffer == Framebuffer::Auto => self
                 .settings
                 .resolution()
@@ -1747,6 +1765,8 @@ impl AppearanceUi {
             Value::VectorFont(family) => family.name().into(),
             Value::EditorRender(mode) => mode.name().into(),
             Value::EditorInitials(on) => if on { "Увімк." } else { "Вимк." }.into(),
+            Value::Tool(v) => self.idle_row(field).unwrap_or(v.name()).into(),
+            Value::Paper(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::CapitalFlourishes(v) => self.idle_row(field).unwrap_or(v.name()).into(),
             Value::TypingPace(on) => self
                 .idle_row(field)
@@ -1990,6 +2010,12 @@ impl AppearanceUi {
                 })
                 .into_iter()
                 .collect(),
+            TOOL => crate::appearance::Tool::ALL
+                .map(|v| Choice::new(v.name().into(), Value::Tool(v)))
+                .into(),
+            PAPER => crate::appearance::Paper::ALL
+                .map(|v| Choice::new(v.name().into(), Value::Paper(v)))
+                .into(),
             CAPITALS => crate::appearance::Flourishes::ALL
                 .map(|v| Choice::new(v.name().into(), Value::CapitalFlourishes(v)))
                 .into(),
@@ -3807,6 +3833,9 @@ fn field_title(field: usize, compact: bool) -> &'static str {
         (TYPEWRITER, true) => return "Машинка",
         (NIB_TILT, true) => return "Нахил",
         (NIB_TILT, false) => return "Нахил пера",
+        (TOOL, true) => return "Чим",
+        (TOOL, false) => return "Чим писати",
+        (PAPER, _) => return "Папір",
         (CAPITALS, true) => return "Розч.",
         (CAPITALS, false) => return "Розчерки",
         (TYPING_PACE, true) => return "Темп",
@@ -4867,6 +4896,7 @@ mod tests {
                 4,
                 EDITOR_KERN,
                 EDITOR_LIGA,
+                TOOL,
                 NIB_TILT,
                 WRITING_SPEED,
                 TYPING_PACE,
@@ -4917,7 +4947,7 @@ mod tests {
             assert_eq!(effect(e), FIRST_EFFECT + index, "{}", e.title());
         }
         assert_eq!(ROWS, TABS.iter().map(|t| t.fields.len()).max().unwrap());
-        assert_eq!(ROWS, 13, "Text includes the handwriting controls");
+        assert_eq!(ROWS, 14, "Text includes the handwriting controls");
     }
     #[test]
     fn a_window_shows_every_tab_without_scrolling() {
@@ -5066,7 +5096,11 @@ mod tests {
         // Older versions reject unknown settings, so an unused one is not written.
         let json = serde_json::to_string(&ui.settings).unwrap();
         assert!(!json.contains("nib_tilt") && !json.contains("writing_speed"));
-        assert!(!json.contains("\"modest\""));
+        assert!(!json.contains("\"modest\"") && !json.contains("\"tool\""));
+        assert!(!json.contains("\"paper\""));
+        pick(&mut ui, TOOL, "Олівець 2B");
+        pick(&mut ui, PAPER, "У клітинку");
+        assert_eq!(ui.field_text(4), "За клітинками");
         assert!(ui.is_slider(NIB_TILT) && ui.is_slider(WRITING_SPEED));
         ui.step_slider(NIB_TILT, 8);
         ui.step_slider(WRITING_SPEED, 12);
@@ -5077,6 +5111,13 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&ui.settings).unwrap()).unwrap();
         assert!(!restored.vector_typography.typing_pace);
         assert_eq!(restored.vector_typography.nib_tilt, 40);
+        assert_eq!(
+            (restored.vector_typography.tool, restored.paper),
+            (
+                crate::appearance::Tool::Pencil2B,
+                crate::appearance::Paper::Grid
+            )
+        );
         assert_eq!(restored.vector_typography.writing_speed, 60);
     }
     #[test]
@@ -5682,7 +5723,7 @@ mod tests {
                 "Розчерки"
             ]
         );
-        assert_eq!(FIELDS, INSET_Y + 69);
+        assert_eq!(FIELDS, INSET_Y + 71);
         let mut ui = AppearanceUi::new(Appearance::default());
         ui.set_open(true);
         assert_eq!(ui.field_text(LACE), "Вимк.");

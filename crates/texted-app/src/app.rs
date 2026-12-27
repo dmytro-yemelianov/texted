@@ -1368,7 +1368,8 @@ impl App {
                 self.session.viewport.horizontal.end_drag();
             }
             let outline_changed = before.editor_render != self.appearance.settings.editor_render
-                || before.vector_typography != self.appearance.settings.vector_typography;
+                || before.vector_typography != self.appearance.settings.vector_typography
+                || before.paper != self.appearance.settings.paper;
             if (previous != typography || resolution_changed || outline_changed)
                 && !self.window.is_cells()
             {
@@ -1379,6 +1380,7 @@ impl App {
                 self.session.viewport.input(true);
             }
         }
+        self.font.paper = self.appearance.settings.paper;
         if (changed && !self.appearance.previewing()) || accepted {
             if let Some(preferences) = &mut self.preferences {
                 match preferences.save(self.appearance.settings.clone()) {

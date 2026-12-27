@@ -14,6 +14,7 @@ mod read;
 mod sweeps;
 mod tails;
 use dividers::Divider;
+pub(crate) use ink::Coat;
 use ink::Ink;
 pub use ink::Tone;
 pub use over::Over;
@@ -305,8 +306,10 @@ impl Face {
     fn tone(&self, seed: u32, em: f32) -> Option<Tone> {
         (self.ink.pale > 0.).then_some(Tone {
             seed,
-            pale: self.ink.pale,
             unit: self.pen.x_height * em,
+            coat: Coat::Fluid {
+                pale: self.ink.pale,
+            },
         })
     }
     /// The height of small letters in ems.
