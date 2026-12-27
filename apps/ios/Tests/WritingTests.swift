@@ -183,9 +183,10 @@ final class WritingTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         keep("above")
         // A rubber leaves a trace of the word at the caret.
+        touch(40, 30)
         let erase = app.buttons["Стерти"]
         erase.tap()
-        wait { self.text.contains("||") }
+        wait { self.text.contains("||Лист||") }
         XCTAssertTrue(erase.isSelected)
         touch(Double(paper.frame.width) - 60, 120)
         Thread.sleep(forTimeInterval: 2)
