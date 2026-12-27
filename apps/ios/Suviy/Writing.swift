@@ -128,6 +128,7 @@ extension Paper: UITextInput {
         showCaret(now)
         writing(now)
         if let reader { suviy_set_editing(reader, now); start() }
+        if now { if phone { bar.follow() } else { followShortcuts() } }
         followCaret()
     }
     private var marks: [UITextSelectionDisplayInteraction] {
@@ -172,7 +173,7 @@ extension Paper: UITextInput {
         guard let reader else { return }
         _ = suviy_reveal(reader)
         if suviy_unsaved(reader) { changed() }
-        if phone { bar.follow() }
+        if phone { bar.follow() } else { followShortcuts() }
         start()
     }
 
@@ -417,11 +418,23 @@ extension Paper: UITextInput {
     }
 
     func styles() -> UIMenu {
-        UIMenu(title: "Від руки", image: UIImage(systemName: "pencil.and.outline"), children: styleNames().enumerated().map {
-            let style = $0.offset
-            return UIAction(title: $0.element, image: Bar.picture(style)) { [weak self] _ in self?.style(style) }
-        })
+        // Asked each time it opens, since the caret has moved.
+        let items = UIDeferredMenuElement.uncached { [weak self] show in show(self?.styleItems() ?? []) }
+        return UIMenu(title: "Від руки", image: UIImage(systemName: "pencil.and.outline"), children: [items])
     }
+    private func styleItems() -> [UIMenuElement] {
+        let styles = styleNames().enumerated().map { style, name in
+            UIAction(title: name, image: Bar.picture(style), state: has(style) ? .on : .off) { [weak self] _ in self?.style(style) }
+        }
+        let clear = UIAction(title: Bar.clearName, image: Bar.clearPicture, attributes: styled ? [] : .disabled) { [weak self] _ in
+            self?.clearStyles()
+        }
+        return styles + [UIMenu(options: .displayInline, children: [clear])]
+    }
+    /// The selection or the place of the caret has this style.
+    func has(_ style: Int) -> Bool { reader.map { suviy_styles_here($0) & (1 << UInt32(style)) != 0 } ?? false }
+    /// There is a style to clear.
+    var styled: Bool { reader.map { suviy_styled($0) } ?? false }
 
     private var phone: Bool { traitCollection.userInterfaceIdiom == .phone }
     override var inputAccessoryView: UIView? { writes && reader != nil && phone ? bar : nil }
@@ -429,13 +442,30 @@ extension Paper: UITextInput {
     /// The usual styles in the row iPad has above its keyboard; the button above the page has all.
     private func fillShortcuts() {
         let names = styleNames()
-        inputAssistantItem.trailingBarButtonGroups = [UIBarButtonItemGroup(
-            barButtonItems: [0, 3, 4, 6].filter { $0 < names.count }.map { style in
-                let act = UIAction(image: Bar.picture(style)) { [weak self] _ in self?.style(style) }
-                let item = UIBarButtonItem(primaryAction: act)
-                item.accessibilityLabel = names[style]
-                return item
-            }, representativeItem: nil)]
+        let shortcuts = [0, 3, 4, 6].filter { $0 < names.count }.map { style in
+            let act = UIAction(image: Bar.picture(style)) { [weak self] _ in self?.style(style) }
+            let item = UIBarButtonItem(primaryAction: act)
+            item.accessibilityLabel = names[style]
+            item.tag = style
+            return item
+        }
+        let clear = UIBarButtonItem(primaryAction: UIAction(image: Bar.clearPicture) { [weak self] _ in self?.clearStyles() })
+        clear.accessibilityLabel = Bar.clearName
+        clear.tag = -1
+        inputAssistantItem.trailingBarButtonGroups = [
+            UIBarButtonItemGroup(barButtonItems: shortcuts + [clear], representativeItem: nil),
+        ]
+    }
+    private func followShortcuts() {
+        for item in inputAssistantItem.trailingBarButtonGroups.flatMap(\.barButtonItems) {
+            if item.tag < 0 { item.isEnabled = styled } else { item.isSelected = has(item.tag) }
+        }
+    }
+
+    @objc func clearStyles() {
+        guard writes else { return }
+        unmarkText()
+        change { suviy_clear_styles($0) }
     }
 
     func style(_ style: Int) {
@@ -454,6 +484,7 @@ extension Paper: UITextInput {
         return [
             UIKeyCommand(title: "Підкреслити", action: #selector(underline), input: "u", modifierFlags: .command),
             UIKeyCommand(title: "Закреслити", action: #selector(strike), input: "x", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: Bar.clearName, action: #selector(clearStyles), input: "\\", modifierFlags: .command),
         ]
     }
 

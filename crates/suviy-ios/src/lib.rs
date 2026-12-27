@@ -185,6 +185,12 @@ readers! {
     }
     /// Puts a style on the selection or the word at the caret, or takes it away.
     suviy_style(reader, style: usize) -> bool { reader.page().style(style) }
+    /// Takes every style from the selection or the stretch the caret stands in.
+    suviy_clear_styles(reader) -> bool { reader.page().clear_styles() }
+    /// The styles of the selection or at the caret, a bit for each.
+    suviy_styles_here(reader) -> u32 { reader.page().styles_here().0.into() }
+    /// Whether any of the selection has a style to clear.
+    suviy_styled(reader) -> bool { reader.page().styles_here().1 }
     suviy_can_undo(reader) -> bool { reader.page().history().0 }
     suviy_can_redo(reader) -> bool { reader.page().history().1 }
     suviy_undo(reader) -> bool { reader.page().undo(true) }

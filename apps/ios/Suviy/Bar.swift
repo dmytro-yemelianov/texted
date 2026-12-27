@@ -6,19 +6,40 @@ final class Bar: UIInputView {
     private weak var paper: Paper?
     private let undo = UIButton(type: .system)
     private let redo = UIButton(type: .system)
+    private let clear = UIButton(type: .system)
+    private var styles: [UIButton] = []
+    private let row = UIScrollView()
+    private var unseen = false
+    static let clearName = "Очистити форматування"
+    static var clearPicture: UIImage? { UIImage(systemName: "eraser") }
 
     init(paper: Paper) {
         self.paper = paper
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 56), inputViewStyle: .default)
         backgroundColor = .clear
         autoresizingMask = .flexibleWidth
-        let keys = UIStackView(arrangedSubviews: paper.styleNames().enumerated().map { style, name in
-            key(UIButton(type: .system), Bar.picture(style), name) { [weak paper] in paper?.style(style) }
+        let keys = UIStackView(arrangedSubviews: paper.styleNames().enumerated().map { style, name -> UIView in
+            let button = UIButton(type: .custom)
+            styles.append(button)
+            return key(button, Bar.picture(style), name) { [weak paper] in paper?.style(style) }
         })
-        let row = UIScrollView()
+        for button in styles {
+            // On: a dark plate with a light picture, so it is told apart without colour too.
+            button.configurationUpdateHandler = { button in
+                var look = UIButton.Configuration.plain()
+                look.image = button.configuration?.image
+                look.contentInsets = .zero
+                look.baseForegroundColor = button.isSelected ? .systemBackground : .label
+                look.background.backgroundColor = button.isSelected ? .label : .clear
+                look.background.cornerRadius = 10
+                look.background.backgroundInsets = NSDirectionalEdgeInsets(top: 5, leading: 3, bottom: 5, trailing: 3)
+                button.configuration = look
+            }
+        }
         row.showsHorizontalScrollIndicator = false
         row.addSubview(keys)
         let history = UIStackView(arrangedSubviews: [
+            key(clear, Bar.clearPicture, Bar.clearName) { [weak paper] in paper?.clearStyles() },
             key(undo, UIImage(systemName: "arrow.uturn.backward"), "Скасувати") { [weak paper] in paper?.history.undo() },
             key(redo, UIImage(systemName: "arrow.uturn.forward"), "Повторити") { [weak paper] in paper?.history.redo() },
         ])
@@ -54,8 +75,14 @@ final class Bar: UIInputView {
     required init?(coder: NSCoder) { fatalError("made in code") }
 
     private func key(_ button: UIButton, _ image: UIImage?, _ name: String, _ act: @escaping () -> Void) -> UIView {
-        button.setImage(image, for: .normal)
-        button.tintColor = .label
+        if button.buttonType == .custom {
+            var look = UIButton.Configuration.plain()
+            look.image = image
+            button.configuration = look
+        } else {
+            button.setImage(image, for: .normal)
+            button.tintColor = .label
+        }
         button.accessibilityLabel = name
         button.showsLargeContentViewer = true
         button.largeContentTitle = name
@@ -66,10 +93,26 @@ final class Bar: UIInputView {
         return button
     }
 
-    /// The text changed.
+    /// The text changed or the caret moved.
     func follow() {
         undo.isEnabled = paper?.history.canUndo ?? false
         redo.isEnabled = paper?.history.canRedo ?? false
+        clear.isEnabled = paper?.styled ?? false
+        let before = styles.filter(\.isSelected)
+        for (style, button) in styles.enumerated() { button.isSelected = paper?.has(style) ?? false }
+        let on = styles.filter(\.isSelected)
+        if on != before { unseen = !on.isEmpty; setNeedsLayout() }
+    }
+
+    /// A key that is on past the edge of the row would tell nothing, so the row goes to it. Only
+    /// a row on the screen has its real width.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard unseen, window != nil else { return }
+        unseen = false
+        row.layoutIfNeeded()
+        let places = styles.filter(\.isSelected).map { $0.convert($0.bounds, to: row) }
+        if let first = places.first, !places.contains(where: row.bounds.contains) { row.scrollRectToVisible(first, animated: true) }
     }
 
     /// A letter with the line of a style, in the order the editor keeps them.

@@ -54,6 +54,10 @@ bool suviy_replace(SuviyReader *reader, uintptr_t start, uintptr_t end, const ch
 char *suviy_style_name(SuviyReader *reader, uintptr_t style);  // free it with suviy_free
 // On the selection or the word at the caret; the second time takes it away.
 bool suviy_style(SuviyReader *reader, uintptr_t style);
+bool suviy_clear_styles(SuviyReader *reader);
+// The styles all of the selection has, or the place of the caret, a bit for each.
+uint32_t suviy_styles_here(SuviyReader *reader);
+bool suviy_styled(SuviyReader *reader);  // there is a style to clear
 bool suviy_can_undo(SuviyReader *reader);
 bool suviy_can_redo(SuviyReader *reader);
 bool suviy_undo(SuviyReader *reader);

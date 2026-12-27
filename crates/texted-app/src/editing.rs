@@ -188,7 +188,8 @@ impl EditorModel {
             }
             EditorCommand::DuplicateLines => self.duplicate_lines(),
             EditorCommand::MoveLines { up } => self.move_lines(up),
-            EditorCommand::Sign(style) => self.sign(style),
+            EditorCommand::Sign(style) => self.sign(Some(style)),
+            EditorCommand::ClearSigns => self.sign(None),
             EditorCommand::TrimTrailingWhitespace => self.trim_trailing_whitespace(),
             EditorCommand::SetSelection(selection) => {
                 self.selection = selection;
@@ -281,97 +282,45 @@ impl EditorModel {
         });
         self.follow_lines(caret, if up { -1 } else { 1 });
     }
-    /// Spaces and tabs only, so a raw `\r` before a newline is kept.
-    fn sign(&mut self, style: usize) {
-        let Some((_, _, signs)) = suviy_hand::signs::Style::ALL.get(style) else {
-            return;
-        };
-        let [open, close] = *signs;
+    /// Gives the selection or the word at the caret a style by its place in `Style::ALL`, or
+    /// takes it away if all of it has the style. No style takes every one away.
+    fn sign(&mut self, style: Option<usize>) {
         let snap = self.buffer.create_snapshot();
-        let (first, last) = match self.selection.mode {
-            SelectionMode::Stream => {
-                let (a, b) = self.selection.offsets(&snap);
-                (snap.offset_to_line_col(a), snap.offset_to_line_col(b))
-            }
-            SelectionMode::Block => return,
-            SelectionMode::None => {
-                let (line, col) = snap.offset_to_line_col(snap.cursor_offset);
-                let text: Vec<char> = snap.line(line).chars().collect();
-                let part = |c: &char| c.is_alphanumeric() || "'’ʼ-\u{301}".contains(*c);
-                let col = col.min(text.len());
-                let before = text[..col].iter().rev().take_while(|c| part(c)).count();
-                let after = text[col..].iter().take_while(|c| part(c)).count();
-                ((line, col - before), (line, col + after))
-            }
-        };
-        // Signs work within one line, so every line gets its own.
-        let mut spans = Vec::new();
-        for line in first.0..=last.0 {
-            let text: Vec<char> = snap.line(line).chars().collect();
-            let mut from = if line == first.0 { first.1 } else { 0 };
-            let mut to = if line == last.0 { last.1 } else { text.len() };
-            to = to.min(text.len());
-            while from < to && text[from].is_whitespace() {
-                from += 1;
-            }
-            while from < to && text[to - 1].is_whitespace() {
-                to -= 1;
-            }
-            if from >= to {
-                continue;
-            }
-            let is = |at: usize, sign: &str| {
-                sign.chars()
-                    .eq(text[at.min(text.len())..].iter().copied().take(2))
-            };
-            // Either sign may be selected too.
-            let inner = from + if is(from, open) { 2 } else { 0 };
-            let outer = to
-                - if to >= inner + 2 && is(to - 2, close) {
-                    2
-                } else {
-                    0
-                };
-            let signed = inner >= 2 && inner < outer && is(inner - 2, open) && is(outer, close);
-            if signed {
-                (from, to) = (inner, outer);
-            }
-            spans.push((line, from, to, signed));
-        }
-        let Some(&(top, start, ..)) = spans.first() else {
+        let (changes, caret) = crate::styles::changes(&snap, &self.selection, style);
+        if changes.is_empty() {
             return;
-        };
-        let &(bottom, _, end, _) = spans.last().unwrap();
-        let away = spans.iter().all(|s| s.3);
+        }
         self.buffer.transaction(|buffer| {
             // Bottom-up, so the snapshot's offsets stay valid for what is above.
-            for &(line, from, to, signed) in spans.iter().rev() {
-                let at = |col| snap.line_col_to_offset(line, col);
-                if away {
-                    buffer.delete(at(to), at(to + 2));
-                    buffer.delete(at(from - 2), at(from));
-                } else if !signed {
-                    buffer.insert(at(to), close);
-                    buffer.insert(at(from), open);
+            for change in &changes {
+                let at = |col| snap.line_col_to_offset(change.line, col);
+                match change.sign {
+                    Some(sign) => {
+                        buffer.insert(at(change.col), sign);
+                    }
+                    None => {
+                        buffer.delete(at(change.col), at(change.col + 2));
+                    }
                 }
             }
         });
-        let shift = |col: usize, signed: bool| match (away, signed) {
-            (true, _) => col - 2,
-            (_, false) => col + 2,
-            _ => col,
-        };
         let now = self.buffer.create_snapshot();
-        let start = now.line_col_to_offset(top, shift(start, spans[0].3));
-        let end = now.line_col_to_offset(bottom, shift(end, spans[spans.len() - 1].3));
+        let place = |offset: usize, inside: bool| {
+            let at = snap.offset_to_line_col(offset);
+            let (line, col) = crate::styles::moved(&changes, at, inside);
+            now.line_col_to_offset(line, col)
+        };
         if self.selection.mode == SelectionMode::Stream {
-            self.select_offsets(start, end);
+            let (a, b) = self.selection.offsets(&snap);
+            self.select_offsets(place(a, true), place(b, false));
         } else {
-            // Behind the word, where writing goes on.
-            let end = if away { end } else { end + close.len() };
-            self.buffer.set_cursor_offset(end);
+            // Behind a word that got a style, where writing goes on.
+            let caret = caret.map(|(line, col)| snap.line_col_to_offset(line, col));
+            let at = place(caret.unwrap_or(snap.cursor_offset), caret.is_some());
+            self.buffer.set_cursor_offset(at);
         }
     }
+    /// Spaces and tabs only, so a raw `\r` before a newline is kept.
     fn trim_trailing_whitespace(&mut self) {
         let snap = self.buffer.create_snapshot();
         let caret = snap.offset_to_line_col(snap.cursor_offset);
@@ -1021,5 +970,90 @@ two",
         e.buffer.set_cursor_offset("перша думка\n".len());
         e.apply(EditorCommand::Sign(0)).unwrap();
         assert_eq!(text(&e), "перша думка\n\n  друга  ");
+    }
+    #[test]
+    fn styles_are_known_where_the_caret_stands_and_can_be_cleared() {
+        use suviy_hand::signs::Style;
+        let bits = |names: &[&str]| {
+            let one = |name: &&str| Style::named(name).unwrap().bit();
+            names.iter().map(one).sum::<u16>()
+        };
+        let start = |text: &str| EditorModel::new(ropey::Rope::from_str(text));
+        let text = |e: &EditorModel| e.buffer.create_snapshot().content.to_string();
+        let caret = |e: &mut EditorModel, col: usize| {
+            let snap = e.buffer.create_snapshot();
+            e.selection.mode = SelectionMode::None;
+            e.buffer.set_cursor_offset(snap.line_col_to_offset(0, col));
+        };
+        let select = |e: &mut EditorModel, a: usize, b: usize| {
+            let snap = e.buffer.create_snapshot();
+            let at = |col| snap.line_col_to_offset(0, col);
+            e.select_offsets(at(a), at(b));
+        };
+        let col = |e: &EditorModel| {
+            let snap = e.buffer.create_snapshot();
+            snap.offset_to_line_col(snap.cursor_offset).1
+        };
+        let at = |e: &EditorModel| crate::styles::at(&e.buffer.create_snapshot(), &e.selection);
+
+        // Right after a style is put on, it is on, takes another, and goes away again.
+        let mut e = start("синє море");
+        e.apply(EditorCommand::Sign(3)).unwrap();
+        assert_eq!((at(&e), col(&e)), ((bits(&["strike"]), true), 8));
+        e.apply(EditorCommand::Sign(8)).unwrap();
+        assert_eq!(text(&e), "**~~синє~~** море");
+        assert_eq!((at(&e), col(&e)), ((bits(&["strike", "press"]), true), 12));
+        e.apply(EditorCommand::Sign(3)).unwrap();
+        assert_eq!(text(&e), "**синє** море");
+        e.apply(EditorCommand::ClearSigns).unwrap();
+        assert_eq!((text(&e).as_str(), col(&e)), ("синє море", 4));
+        assert_eq!(at(&e), (0, false));
+        e.apply(EditorCommand::Undo).unwrap();
+        assert_eq!(text(&e), "**синє** море");
+
+        // In a stretch of several words one press takes it from all, and the caret stays.
+        let mut e = start("а __синє море__ {{б}}");
+        for (place, on) in [(1, 0), (2, 1), (6, 1), (15, 1), (16, 0), (18, 0)] {
+            caret(&mut e, place);
+            assert_eq!(at(&e).0, on, "{place}");
+        }
+        caret(&mut e, 6);
+        e.apply(EditorCommand::Sign(0)).unwrap();
+        assert_eq!((text(&e).as_str(), col(&e)), ("а синє море {{б}}", 4));
+        // Words above the line are not a look to be cleared.
+        caret(&mut e, 14);
+        e.apply(EditorCommand::ClearSigns).unwrap();
+        assert_eq!(text(&e), "а синє море {{б}}");
+
+        // A selection has a style only if all of it has.
+        let mut e = start("__синє__ море");
+        for (a, b, on) in [(0, 8, 1), (2, 6, 1), (1, 7, 1), (3, 4, 1), (2, 13, 0)] {
+            select(&mut e, a, b);
+            assert_eq!(at(&e), (on, true), "{a} {b}");
+        }
+        // The rest gets it too, as one stretch.
+        e.apply(EditorCommand::Sign(0)).unwrap();
+        assert_eq!(text(&e), "__синє море__");
+        e.apply(EditorCommand::ClearSigns).unwrap();
+        assert_eq!(text(&e), "синє море");
+        // Half of a hidden sign is not cut off.
+        let mut e = start("~~синє~~ море");
+        for (a, b, text_now) in [
+            (1, 13, "__~~синє~~ море__"),
+            (7, 13, "~~синє~~ __море__"),
+            (0, 7, "__~~синє~~__ море"),
+        ] {
+            select(&mut e, a, b);
+            e.apply(EditorCommand::Sign(0)).unwrap();
+            assert_eq!(text(&e), text_now);
+            e.apply(EditorCommand::Undo).unwrap();
+            assert_eq!(text(&e), "~~синє~~ море");
+        }
+        // Every style in every line at once.
+        let mut e = start("**а** __б__\n\n==~~в~~==");
+        e.apply(EditorCommand::SelectAll).unwrap();
+        assert_eq!(at(&e), (0, true));
+        e.apply(EditorCommand::ClearSigns).unwrap();
+        assert_eq!(text(&e), "а б\n\nв");
     }
 }

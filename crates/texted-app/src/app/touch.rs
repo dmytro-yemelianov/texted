@@ -187,6 +187,16 @@ impl App {
     pub fn style(&mut self, style: usize) -> bool {
         self.now(EditorCommand::Sign(style))
     }
+    /// Takes every style from the selection or the stretch the caret stands in.
+    pub fn clear_styles(&mut self) -> bool {
+        self.now(EditorCommand::ClearSigns)
+    }
+    /// The styles all of the selection has, or the place of the caret, a bit for each; and
+    /// whether there is one to clear.
+    pub fn styles_here(&self) -> (u16, bool) {
+        let p = self.text();
+        texted_app::styles::at(&p.snapshot, &p.selection)
+    }
     pub fn undo(&mut self, back: bool) -> bool {
         self.now(if back {
             EditorCommand::Undo

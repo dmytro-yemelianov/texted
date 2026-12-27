@@ -83,6 +83,7 @@ pub(crate) mod session;
 pub(crate) mod session_persistence;
 pub(crate) mod session_store;
 pub(crate) mod status_ui;
+pub(crate) mod styles;
 pub(crate) mod surface;
 pub(crate) mod terminal;
 pub(crate) mod terminal_input;

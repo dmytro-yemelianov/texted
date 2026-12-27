@@ -162,8 +162,15 @@ final class WritingTests: XCTestCase {
         // The last styles are further along the row.
         app.buttons["Обвести"].swipeLeft()
         app.buttons["Написати з натиском"].tap()
-        wait { self.text.contains("**") }
+        wait { self.text.contains("**~~Лист~~**") }
+        // The keys of what the word has are on, and one key takes it all away.
+        let press = app.buttons["Написати з натиском"], clear = app.buttons["Очистити форматування"]
+        XCTAssertTrue(press.isSelected && app.buttons["Закреслити"].isSelected)
+        XCTAssertFalse(app.buttons["Обвести"].isSelected)
         keep("row-end")
+        clear.tap()
+        wait { !self.text.contains("~~") && !self.text.contains("**") }
+        XCTAssertFalse(press.isSelected || clear.isEnabled)
     }
 
     /// Touches only: after a hardware key the simulator hides the keyboard on the screen from

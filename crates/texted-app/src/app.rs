@@ -1994,6 +1994,7 @@ impl App {
             diagnostics: self.hud,
             block: p.selection.mode == texted_app::selection::SelectionMode::Block,
             commands: self.commands,
+            styles: texted_app::styles::at(&p.snapshot, &p.selection),
         }
     }
     fn menu_command(&mut self, command: MenuCommand) {
