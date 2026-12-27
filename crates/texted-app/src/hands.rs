@@ -7,7 +7,19 @@ use crate::{
 use std::sync::Arc;
 pub(crate) mod library;
 pub(crate) use suviy_hand::Context;
-use suviy_hand::{hands, Face, Flourishes, Style};
+use suviy_hand::{hands, Face, Flourishes, Over, Style, Writing};
+
+/// How a character looks beside its neighbours.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub(crate) enum Look {
+    #[default]
+    Plain,
+    Heavy,
+    /// A sign that gives others their style. It is there to be edited, not read.
+    Sign,
+}
+/// How pale a sign is.
+const SIGN: f32 = 0.3;
 
 /// A face that stays as it is while someone writes with it.
 pub(crate) enum Held {
@@ -108,9 +120,37 @@ pub(crate) fn render(
     seed: u32,
     em: f32,
     style: Style,
+    look: Look,
 ) -> Vec<Arc<CachedGlyph>> {
     let layers = face.render(ch, context, seed, em, style);
-    layers.into_iter().filter_map(paint).collect()
+    layers.into_iter().filter_map(|w| shown(w, look)).collect()
+}
+fn shown(writing: Writing, look: Look) -> Option<Arc<CachedGlyph>> {
+    match look {
+        Look::Plain => paint(writing),
+        Look::Heavy => paint(writing.pressed()),
+        Look::Sign => {
+            let mut mask = Arc::into_inner(paint(writing)?)?;
+            for ink in &mut mask.coverage {
+                *ink = (f32::from(*ink) * SIGN).round() as u8;
+            }
+            Some(Arc::new(mask))
+        }
+    }
+}
+/// A stroke over finished words, `width` pixels long. `owner` is where the character begins
+/// that completes it, from the start of the stretch: the pen makes the stroke after it.
+pub(crate) fn cross(
+    face: &Face,
+    over: Over,
+    [width, top]: [f32; 2],
+    seed: u32,
+    em: f32,
+    owner: f32,
+) -> Option<Arc<CachedGlyph>> {
+    let mut writing = face.cross(over, width, top, seed, em)?;
+    writing.origin[0] += owner;
+    paint(writing)
 }
 /// The stroke towards whatever follows.
 pub(crate) fn connection(
@@ -118,6 +158,7 @@ pub(crate) fn connection(
     this: (u32, Style),
     next: (u32, Style),
     em: f32,
+    look: Look,
 ) -> Option<Arc<CachedGlyph>> {
     let Writer {
         face,
@@ -126,7 +167,7 @@ pub(crate) fn connection(
         context,
         ..
     } = *writer;
-    paint(face.connection(chars, at, context, this, next, em)?)
+    shown(face.connection(chars, at, context, this, next, em)?, look)
 }
 
 #[cfg(test)]
@@ -149,7 +190,16 @@ mod tests {
                     return 0;
                 };
                 assert!(w.face.advance(chars[at], w.context).unwrap() > 0.);
-                render(w.face, chars[at], w.context, 3, 40., Style::default()).len()
+                render(
+                    w.face,
+                    chars[at],
+                    w.context,
+                    3,
+                    40.,
+                    Style::default(),
+                    Look::Plain,
+                )
+                .len()
             });
             layers.collect()
         };
@@ -173,7 +223,7 @@ mod tests {
                 let context = face.context(&chars, chars.len() - 1);
                 for (seed, speed) in [(0, 0.), (1, 0.), (2, 1.)] {
                     let style = Style { nib: 0., speed };
-                    let layers = render(face, ch, context, seed, 32., style);
+                    let layers = render(face, ch, context, seed, 32., style, Look::Plain);
                     assert!(!layers.is_empty(), "{before}{ch}");
                     for layer in layers {
                         assert!(
@@ -378,5 +428,34 @@ mod tests {
             }
             crate::cursive::tests::save_review(&dir, &format!("chancery-{name}"), &draws);
         }
+    }
+    #[test]
+    fn signs_review() {
+        let Some(dir) = std::env::var_os("SUVIY_CURSIVE_REVIEW") else {
+            return;
+        };
+        let mut draws = DrawList::default();
+        draws.reset(0x23201b);
+        let families = [
+            VectorFontFamily::Cursive,
+            VectorFontFamily::Chancery,
+            VectorFontFamily::Bastarda,
+        ];
+        let rows = [
+            "Чекай ~~у четвер~~ __у п’ятницю__, ##не пізніше## о ==сьомій==",
+            "^^може^^ %%ні%% ((так)) [[адреса]] **обов’язково**",
+        ];
+        for (i, family) in families.into_iter().enumerate() {
+            for (j, row) in rows.iter().enumerate() {
+                let mut font = VectorFont::new(VectorTypography {
+                    family,
+                    size_px: 40,
+                    ..Default::default()
+                });
+                let at = [40., 20. + (i * 2 + j) as f32 * 100.];
+                font.draw_at(&mut draws, row, at, [0., 0., 1200., 660.], 0xf2e5cd, i, 0);
+            }
+        }
+        crate::cursive::tests::save_review(&dir, "signs-over", &draws);
     }
 }

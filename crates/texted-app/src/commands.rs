@@ -83,6 +83,9 @@ pub enum EditorCommand {
     MoveLines {
         up: bool,
     },
+    /// Puts the signs of a style, by its place in `suviy_hand::signs::Style::ALL`, around the
+    /// selection or the word at the caret, or takes them away.
+    Sign(usize),
     /// Removes spaces and tabs at the end of every line.
     TrimTrailingWhitespace,
 }

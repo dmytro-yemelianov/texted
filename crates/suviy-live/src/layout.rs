@@ -14,8 +14,6 @@ const GAP: f32 = 0.3;
 const LIFT: f64 = 0.04;
 const WORD: f64 = 0.12;
 const LINE: f64 = 0.3;
-/// How much wider the ink of a heavy hand is.
-const HEAVY: f32 = 1.75;
 
 struct Writer<'a> {
     face: &'a Face,
@@ -292,7 +290,7 @@ impl Writer<'_> {
                 let own = seed(options, letter.id, 0);
                 let scale = cell.size / EM;
                 let heavy = letter.styles & crate::Style::Press.bit() != 0;
-                let press = if heavy { HEAVY } else { 1. };
+                let press = if heavy { suviy_hand::HEAVY } else { 1. };
                 let mut origin = [pen, top + cell.drop];
                 if options.cell.is_some() {
                     // In the middle of its box, more or less.

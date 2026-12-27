@@ -109,7 +109,15 @@ fn shortcut(input: &KeyInput<'_>) -> Option<Intent> {
         }
         _ => {}
     }
+    if shift && is(input, KeyCode::KeyX, 'x') {
+        return Some(Intent::Edit(EditorCommand::Sign(STRIKE)));
+    }
     let bindings = [
+        (
+            KeyCode::KeyU,
+            'u',
+            Intent::Edit(EditorCommand::Sign(UNDERLINE)),
+        ),
         (KeyCode::KeyA, 'a', Intent::Edit(EditorCommand::SelectAll)),
         (KeyCode::KeyC, 'c', Intent::Copy { cut: false }),
         (KeyCode::KeyX, 'x', Intent::Copy { cut: true }),
@@ -144,6 +152,9 @@ fn shortcut(input: &KeyInput<'_>) -> Option<Intent> {
         .into_iter()
         .find_map(|(code, letter, intent)| is(input, code, letter).then_some(intent))
 }
+/// Places in `suviy_hand::signs::Style::ALL`.
+const UNDERLINE: usize = 0;
+const STRIKE: usize = 3;
 /// Shared by the visible command bar and physical function keys.
 pub fn function_key(index: usize) -> Option<Intent> {
     Some(match index {
