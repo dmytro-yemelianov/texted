@@ -15,11 +15,15 @@ pub(crate) enum Look {
     #[default]
     Plain,
     Heavy,
+    /// Rubbed out: a trace of it is left.
+    Gone,
     /// A sign that gives others their style. It is there to be edited, not read.
     Sign,
 }
 /// How pale a sign is.
 const SIGN: f32 = 0.3;
+/// How pale the trace of a letter is.
+const TRACE: f32 = 0.17;
 
 /// A face that stays as it is while someone writes with it.
 pub(crate) enum Held {
@@ -142,10 +146,15 @@ fn shown(writing: Writing, look: Look) -> Option<Arc<CachedGlyph>> {
     match look {
         Look::Plain => paint(writing),
         Look::Heavy => paint(writing.pressed()),
-        Look::Sign => {
+        Look::Sign | Look::Gone => {
             let mut mask = Arc::into_inner(paint(writing)?)?;
+            let gone = look == Look::Gone;
+            if let Some(pen) = mask.pen.as_mut().and_then(Arc::get_mut) {
+                pen.gone = gone;
+            }
+            let pale = if gone { TRACE } else { SIGN };
             for ink in &mut mask.coverage {
-                *ink = (f32::from(*ink) * SIGN).round() as u8;
+                *ink = (f32::from(*ink) * pale).round() as u8;
             }
             Some(Arc::new(mask))
         }

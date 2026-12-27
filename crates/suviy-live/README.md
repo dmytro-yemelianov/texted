@@ -62,7 +62,8 @@ A pen marks words that are already written, each time a little differently. The 
 | `ring` | `((text))` | a ring around them |
 | `frame` | `[[text]]` | four lines around them |
 | `press` | `**text**` | the letters themselves, with a heavy hand |
-| `insert` | `{{text}}` | small words above the line: over the words struck out before them, or over a tick. The pen is the same, so their line is as wide; the letters are wider and have shorter tails |
+| `insert` | `{{text}}` | small words above the line: over the words struck or rubbed out before them, or over a tick. The pen is the same, so their line is as wide; the letters are wider and have shorter tails |
+| `erase` | `\|\|text\|\|` | rubs them out: their grooves and a pale trace stay. For ink the rubber has sand in it and takes the top of the paper too |
 
 ```js
 live.marked = 'Чекай ~~у четвер~~ {{у п’ятницю}}';  // a text with signs
@@ -103,7 +104,7 @@ All of this comes of one arm, [suviy-arm](../suviy-arm/README.md): its muscles p
 
 Slips change only what the pen writes: `text` and the places in a page stay those of the text. The same word with the same `seed` always goes wrong in the same way. Words with digits, words with a style, the word being typed and boxes of a form are always written as they stand.
 
-With `erase` a pencil's wrong word is rubbed out and the right one written in its place. The strokes that are gone have `erased` set: `path` leaves them out, an SVG shows them faintly, and real paper keeps their grooves, a little graphite and a grey haze. A pen cannot do that and strikes out instead.
+With `erase` a pencil's wrong word is rubbed out and the right one written in its place. The strokes that are gone have `erased` set: `path` leaves them out, an SVG shows them faintly, and real paper keeps their grooves, a little graphite and a grey haze. A pen strikes out instead.
 
 `web/rukopys.html` shows all of this: a text of your own, tools, inks, papers and hands, a magnifier, and the arm at work. Serve the folder `web` after `build-web.sh`. The arm is `live.arm({ hand, press, uneven, pace })`: its answer goes in place of `/*DATA*/null` in `web/arm.html`. In C it is `live_arm`.
 

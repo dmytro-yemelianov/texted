@@ -62,7 +62,7 @@ The outer side of the hand lies on the sheet and goes along with the pen. `Palm:
 
 ### A rubber
 
-`Eraser::CLEAN.rub(&mut sheet, strokes)` goes over the sheet along strokes as wide as its edge. It takes graphite off the tops of the relief, reaches less of what lies in hollows and grooves, spreads a grey haze, and leaves the fibres a little rougher. `Eraser::OLD` is the hard end of an old pencil: it smears more than it takes. Ink and paste hardly come off. A pencil may write over the place again.
+`Eraser::CLEAN.rub(&mut sheet, strokes)` goes over the sheet along strokes as wide as its edge. It takes graphite off the tops of the relief, reaches less of what lies in hollows and grooves, spreads a grey haze, and leaves the fibres a little rougher. `Eraser::OLD` is the hard end of an old pencil: it smears more than it takes. `Eraser::INK` has sand in it and grinds ink off with the top of the paper. For the others ink and paste hardly come off. A pencil may write over the place again.
 
 `next.take_dents(&sheet)` gives the next page the grooves of the one above. A pencil that passes over them leaves them pale.
 

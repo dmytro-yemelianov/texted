@@ -84,7 +84,7 @@ export interface Real {
   sheet?: boolean;
 }
 export type Style =
-  | 'underline' | 'double' | 'wavy' | 'strike' | 'scribble' | 'crosses' | 'ring' | 'frame' | 'press' | 'insert';
+  | 'underline' | 'double' | 'wavy' | 'strike' | 'scribble' | 'crosses' | 'ring' | 'frame' | 'press' | 'insert' | 'erase';
 export interface Live {
   text: string;
   /** Sets a text with signs around what stands out, such as `~~struck out~~`. */

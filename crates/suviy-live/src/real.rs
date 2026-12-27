@@ -81,11 +81,14 @@ impl Real {
 }
 /// Writes strokes on a clean sheet of `size` with a hand and a tool. Strokes are lists of
 /// `[x, y, width]` in the order they are made; all is in millimetres. `life` from 0 to 1 is how
-/// freely the hand moves.
+/// freely the hand moves. What lies in the boxes `erased`, each with its left, top, right and
+/// foot, is rubbed out in the end.
+#[allow(clippy::too_many_arguments)]
 pub fn trace(
     size: [f32; 2],
     ruling: &[[f32; 4]],
     strokes: Vec<Vec<[f32; 3]>>,
+    erased: &[[f32; 4]],
     tool: Tool,
     life: f32,
     seed: u32,
@@ -93,7 +96,8 @@ pub fn trace(
 ) -> Result<Sheet, String> {
     let once = Turns {
         first: strokes,
-        ..Turns::default()
+        rubbed: erased.iter().copied().map(over).collect(),
+        then: Vec::new(),
     };
     lay(size, ruling, once, tool, life, seed, real)
 }
@@ -109,22 +113,25 @@ struct Turns {
 fn over([left, top, right, foot]: [f32; 4]) -> Vec<[f32; 3]> {
     /// The edge of the rubber, and how far apart the pulls are.
     const EDGE: f32 = 3.;
-    const STEP: f32 = 0.7;
+    const STEP: f32 = 0.55;
+    /// Pulls that stay at each end, or its letters would be rubbed less than the others.
+    const ENDS: usize = 3;
     let inside = 0.5 * EDGE - 0.7;
     let (from, to) = (left + inside, (right - inside).max(left + inside));
     let (top, foot) = (top + inside, (foot - inside).max(top + inside));
     let count = ((to - from) / STEP).ceil().max(3.) as usize;
     let pull = |i: usize| {
-        let x = from + (to - from) * i as f32 / count as f32;
+        let along = i.saturating_sub(ENDS).min(count);
+        let x = from + (to - from) * along as f32 / count as f32;
         let stray = 0.35 * (i as f32 * 2.3 + left).sin();
         // Down it leans to the left, as a hand does.
         let (x, y) = match i % 2 {
             0 => (x + 0.8, top + stray),
             _ => (x - 0.8, foot + stray),
         };
-        [x.clamp(from, to), y, EDGE]
+        [x.clamp(from - 0.4, to + 0.4), y, EDGE]
     };
-    (0..=count).map(pull).collect()
+    (0..=count + 2 * ENDS).map(pull).collect()
 }
 fn lay(
     size: [f32; 2],
@@ -217,6 +224,13 @@ fn lay(
             pen.write(&mut sheet, strokes);
         }
     }
+    let pencil = matches!(
+        tool,
+        Tool::Pencil2H | Tool::PencilHB | Tool::Pencil2B | Tool::Pencil6B
+    );
+    if !pencil && !turns.rubbed.is_empty() {
+        Eraser::INK.rub(&mut sheet, turns.rubbed.iter().map(Vec::as_slice));
+    }
     palm.smear(
         &mut sheet,
         &timed,
@@ -241,6 +255,7 @@ impl Live {
         }
         let (tool, seed) = (self.options().tool, self.options().seed);
         let (life, boxes) = (self.options().life, self.options().cell.is_some());
+        let gaps: Vec<bool> = self.letters.iter().map(|l| l.ch.is_whitespace()).collect();
         let page = self.page();
         let edge = page.size / 2.;
         let place = [
@@ -261,12 +276,18 @@ impl Live {
         let mut turns = Turns::default();
         // Strokes of one word that is rubbed out follow one another.
         let mut word: Option<[f32; 4]> = None;
+        let mut last = 0;
         for stroke in strokes {
             let points = stroke.points.iter();
             let points: Vec<_> = points
                 .map(|&[x, y, w]| [x + edge, y + edge, w].map(|v| v * real.unit))
                 .collect();
             if stroke.erased {
+                let between = last.min(stroke.letter)..last.max(stroke.letter);
+                if gaps[between].iter().any(|gap| *gap) {
+                    turns.rubbed.extend(word.take().map(over));
+                }
+                last = stroke.letter;
                 let [left, top, right, foot] =
                     word.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
                 word = Some(points.iter().fold([left, top, right, foot], |b, p| {

@@ -17,16 +17,26 @@ pub struct Eraser {
     pub grip: f32,
     /// How much of what it took it leaves behind as a grey haze, from 0 to 1.
     pub dirt: f32,
+    /// How much of the paper itself it grinds off, and any ink with it, from 0 to 1.
+    pub grit: f32,
 }
 impl Eraser {
     pub const CLEAN: Self = Self {
         grip: 1.,
         dirt: 0.12,
+        grit: 0.,
     };
     /// The hard end of an old pencil.
     pub const OLD: Self = Self {
         grip: 0.55,
         dirt: 0.45,
+        grit: 0.,
+    };
+    /// The hard grey end with sand in it, for ink: it takes the top of the paper too.
+    pub const INK: Self = Self {
+        grip: 1.,
+        dirt: 0.05,
+        grit: 0.9,
     };
     /// Rubs over the sheet along strokes as wide as its edge. The dents of the pencil stay, and
     /// the paper is a little rougher after it.
@@ -48,8 +58,9 @@ impl Eraser {
             let [i, j] = [x, y].map(|v| v as f32 / scale * FINE);
             passes.between(i, j)
         };
+        let grit = self.grit.clamp(0., 1.);
         for layer in sheet.layers.iter_mut().filter(|l| l.comes_off > 0.) {
-            let rate = 0.8 * self.grip.max(0.) * layer.comes_off;
+            let rate = 0.8 * self.grip.max(0.) * layer.comes_off.max(grit);
             let before = share(&layer.plane, scale, cells);
             rows(&mut layer.plane.at, width, |y, row| {
                 for (x, ink) in row.iter_mut().enumerate() {
@@ -76,7 +87,7 @@ impl Eraser {
                 .zip(&before.at)
                 .for_each(|(after, before)| *after = (before - *after).max(0.));
             dust.blur(1.3 * FINE);
-            let dirt = self.dirt.clamp(0., 1.) * layer.comes_off.min(1.);
+            let dirt = self.dirt.clamp(0., 1.) * layer.comes_off.max(grit).min(1.);
             rows(&mut layer.plane.at, width, |y, row| {
                 for (x, ink) in row.iter_mut().enumerate() {
                     let much = much(x, y);
@@ -94,7 +105,8 @@ impl Eraser {
                 let worn = 1. - (-much(x, y) / 4.).exp();
                 if worn > 0. {
                     let [x, y] = [x, y].map(|v| v as f32 / scale);
-                    *high += worn * 0.09 * hills(seed ^ 0xe7, x / 0.12, y / 0.035);
+                    *high +=
+                        worn * 0.09 * (1. + 2. * grit) * hills(seed ^ 0xe7, x / 0.12, y / 0.035);
                 }
             }
         });

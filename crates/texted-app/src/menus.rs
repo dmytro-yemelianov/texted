@@ -5,9 +5,8 @@ use texted_app::{
 };
 /// What takes the styles away.
 pub(crate) const CLEAR: &str = "Очистити форматування";
-/// What the styles of `suviy_hand::signs::Style::ALL` are called, in the same order. The
-/// editor does not lift words above the line, so the last has no command.
-pub(crate) const SIGNS: [&str; 10] = [
+/// What the styles of `suviy_hand::signs::Style::ALL` are called, in the same order.
+pub(crate) const SIGNS: [&str; 11] = [
     "Підкреслити",
     "Підкреслити двічі",
     "Підкреслити хвилею",
@@ -18,6 +17,7 @@ pub(crate) const SIGNS: [&str; 10] = [
     "Узяти в рамку",
     "Написати з натиском",
     "Вписати над рядком",
+    "Стерти",
 ];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
@@ -567,6 +567,7 @@ mod tests {
         assert_eq!(SIGNS[named("underline")], "Підкреслити");
         assert_eq!(SIGNS[named("strike")], "Закреслити");
         assert_eq!(SIGNS[named("scribble")], "Вичоркати");
+        assert_eq!(SIGNS[named("erase")], "Стерти");
         assert_eq!(SIGNS[named("press")], "Написати з натиском");
     }
 }
