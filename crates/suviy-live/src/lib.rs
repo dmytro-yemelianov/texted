@@ -251,6 +251,10 @@ impl Live {
             _ => suviy_hand::hands::cursive(),
         }
     }
+    /// The height of small letters as a share of [`Options::size`].
+    pub fn x_height(&self) -> f32 {
+        self.face().x_height()
+    }
     /// The written page.
     pub fn page(&mut self) -> &Page {
         if self.page.is_none() {

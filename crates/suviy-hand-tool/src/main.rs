@@ -1,4 +1,5 @@
 //! What the author of a face needs besides a text editor, and `hand write` for everybody else.
+mod letter;
 mod sheet;
 mod trace;
 use std::{path::Path, process::ExitCode};
@@ -14,7 +15,11 @@ hand proof FOLDER [OUT.png]  find letters that sit badly next to others, and dra
 hand sheet FOLDER [OUT.png]  draw its letters, joins and words
 hand trace INDEX [OUT.txt]    read letters off scanned pages
 hand write HAND TEXT [OUT.svg]  write a text; HAND is a folder, cursive, chancery or bastarda
-    --tool pencil_2b --paper grid --size 24 …   the options in crates/suviy-live/README.md";
+    --tool pencil_2b --paper grid --size 24 …   the options in crates/suviy-live/README.md
+hand write HAND TEXT OUT.png  the same as a picture of real paper, in millimetres
+    --stock notebook | office | glossy | drawing | newsprint | kraft
+    --quality good | plain | cheap | dying      of the pen or the pencil
+    --dpi 1200                                  only with a pencil or a ballpoint so far";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -32,8 +37,8 @@ fn main() -> ExitCode {
             // A name of a file is no option.
             let out = more.first().filter(|w| !w.starts_with("--"));
             let from = usize::from(out.is_some());
-            options(&more[from..])
-                .and_then(|o| write(&args[1], text, out.map(|_| Path::new(&args[3])), o))
+            let out = out.map_or(Path::new("written.svg"), |_| Path::new(&args[3]));
+            options(&more[from..]).and_then(|o| write(&args[1], text, out, o))
         }
         ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
@@ -50,9 +55,10 @@ fn main() -> ExitCode {
         }
     }
 }
-/// `--size 24 --tool gel` as the options of a writing.
-fn options(words: &[&str]) -> Result<Options, String> {
-    let mut all = serde_json::Map::new();
+/// `--size 24 --tool gel` by their names.
+type Said = serde_json::Map<String, serde_json::Value>;
+fn options(words: &[&str]) -> Result<Said, String> {
+    let mut all = Said::new();
     for pair in words.chunks(2) {
         let (Some(name), Some(value)) = (pair[0].strip_prefix("--"), pair.get(1)) else {
             return Err(format!("{}: expected --option value", pair[0]));
@@ -60,14 +66,16 @@ fn options(words: &[&str]) -> Result<Options, String> {
         let value = serde_json::from_str(value).unwrap_or_else(|_| (*value).into());
         all.insert(name.into(), value);
     }
-    serde_json::from_value(all.into()).map_err(|e| e.to_string())
+    Ok(all)
 }
-fn write(
-    hand: &std::ffi::OsStr,
-    text: &str,
-    out: Option<&Path>,
-    options: Options,
-) -> Result<bool, String> {
+fn write(hand: &std::ffi::OsStr, text: &str, out: &Path, mut said: Said) -> Result<bool, String> {
+    let real = match out.extension().and_then(|e| e.to_str()) {
+        Some("svg") => None,
+        Some("png") => Some(letter::Real::take(&mut said)?),
+        _ => return Err(format!("{}: a writing is a .svg or a .png", out.display())),
+    };
+    let sized = said.contains_key("size");
+    let options: Options = serde_json::from_value(said.into()).map_err(|e| e.to_string())?;
     let mut live = Live::new(options.clone())?;
     match hand
         .to_str()
@@ -80,15 +88,15 @@ fn write(
         None => live.set_face(Face::open(Path::new(hand)).map_err(|e| e.to_string())?),
     }
     live.set_marked(text);
+    let made = match real {
+        None => live.svg().into_bytes(),
+        Some(real) => real.draw(&mut live, sized)?,
+    };
     let missing = &live.page().missing;
     if !missing.is_empty() {
         eprintln!("no hand has: {missing}");
     }
-    let out = out.unwrap_or(Path::new("written.svg"));
-    if out.extension().is_none_or(|e| e != "svg") {
-        return Err(format!("{}: a writing is a .svg", out.display()));
-    }
-    std::fs::write(out, live.svg()).map_err(|e| format!("{}: {e}", out.display()))?;
+    std::fs::write(out, made).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("{}", out.display());
     Ok(true)
 }

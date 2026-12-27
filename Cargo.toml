@@ -7,6 +7,7 @@ members = [
     "crates/suviy-hand",
     "crates/suviy-hand-tool",
     "crates/suviy-live",
+    "crates/suviy-ink",
     "crates/suviy-ios",
     "crates/texted-app",
     "crates/texted-mcp",
@@ -25,3 +26,6 @@ crossbeam-channel = "0.5"
 # Its tests write every pair of letters, which takes a minute without optimisation.
 [profile.dev.package.suviy-hand]
 opt-level = 2
+# It counts every point of a sheet of paper.
+[profile.dev.package.suviy-ink]
+opt-level = 3

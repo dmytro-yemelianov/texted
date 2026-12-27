@@ -81,7 +81,7 @@ live.play(path);
 live.page.ruling;                                   // the printed lines, if you draw them yourself
 ```
 
-In C, `live_grain` gives the `<pattern>`. From a terminal: `hand write cursive "Люба Маріє!" letter.svg --tool pencil_2b --paper grid --width 300`. Forms with lines of their own leave `paper` out and set `line`.
+In C, `live_grain` gives the `<pattern>`. From a terminal: `hand write cursive "Люба Маріє!" letter.svg --tool pencil_2b --paper grid --width 300`. Forms with lines of their own leave `paper` out and set `line`. A name that ends in `.png` gives a picture of [real paper](../suviy-ink/README.md) instead.
 
 ## Options
 
