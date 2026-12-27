@@ -84,8 +84,12 @@ jobs:
           xcodebuild -project Suviy.xcodeproj -scheme Suviy -destination "id=$device" \
             -derivedDataPath build -resultBundlePath build/tests.xcresult test
           # The row above the keyboard is only on iPhone.
-          xcrun simctl shutdown "$device"
           phone=$(xcrun simctl list devices available | grep -m1 'iPhone 16 (' | grep -oE '[0-9A-F-]{36}')
+          # The keyboard's introduction would cover the row.
+          xcrun simctl bootstatus "$phone" -b
+          xcrun simctl spawn "$phone" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl spawn "$phone" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl shutdown "$phone"
           xcodebuild -project Suviy.xcodeproj -scheme Suviy -destination "id=$phone" \
             -derivedDataPath build -resultBundlePath build/phone.xcresult \
             -only-testing:SuviyTests/WritingTests/testTheRowAboveTheKeyboardOfAPhone test
