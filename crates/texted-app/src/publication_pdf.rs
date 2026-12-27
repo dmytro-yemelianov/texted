@@ -71,6 +71,11 @@ pub fn export_snapshot(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Report, String> {
     let (bytes, mut report) = build(snapshot, settings, cancelled)?;
+    save(path, &bytes, cancelled)?;
+    report.bytes = bytes.len();
+    Ok(report)
+}
+pub(crate) fn save(path: &Path, bytes: &[u8], cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     check_cancel(cancelled)?;
     // Keep an existing destination intact until composition and writing succeed.
     let parent = path
@@ -103,11 +108,9 @@ pub fn export_snapshot(
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result?;
-    report.bytes = bytes.len();
-    Ok(report)
+    result
 }
-fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+pub(crate) fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     if cancelled() {
         Err("PDF export cancelled".into())
     } else {

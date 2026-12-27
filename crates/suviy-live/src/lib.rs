@@ -138,6 +138,19 @@ struct Letter {
     id: u32,
     /// The bits of its [`Style`]s.
     styles: u16,
+    /// How much faster than the rest it is written, from 0 to 1.
+    hurry: f32,
+}
+/// A character as another program wrote it before, for [`Live::set_written`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Known {
+    pub ch: char,
+    /// The number its shape was made from.
+    pub seed: u32,
+    /// The bits of its [`Style`]s.
+    pub styles: u16,
+    /// How much faster than the rest it was written, from 0 to 1.
+    pub hurry: f32,
 }
 /// A text that is being written.
 #[derive(Default)]
@@ -199,6 +212,7 @@ impl Live {
                     ch,
                     id: *next,
                     styles,
+                    hurry: 0.,
                 }
             })
             .collect();
@@ -243,6 +257,31 @@ impl Live {
         for (letter, (_, marked)) in self.letters.iter_mut().zip(seen()) {
             letter.styles = marked.styles;
         }
+        self.page = None;
+    }
+    /// Takes characters with the shapes they have in another program, such as an editor. They
+    /// are kept as long as [`Options::seed`] is.
+    pub fn set_written(&mut self, letters: impl IntoIterator<Item = Known>) {
+        let mut all: Vec<Letter> = Vec::new();
+        for known in letters {
+            // A mark typed apart belongs to the letter before it.
+            let whole = all.last().and_then(|last| compose(last.ch, known.ch));
+            if let (Some(whole), Some(last)) = (whole, all.last_mut()) {
+                last.ch = whole;
+                continue;
+            }
+            if known.ch == '\r' || all.len() == LONGEST {
+                continue;
+            }
+            all.push(Letter {
+                ch: if known.ch == '\t' { ' ' } else { known.ch },
+                id: layout::id_of(self.options.seed, known.seed),
+                styles: known.styles,
+                hurry: known.hurry.clamp(0., 1.),
+            });
+        }
+        self.letters = all;
+        self.next = 0;
         self.page = None;
     }
     fn face(&self) -> &Face {
@@ -303,15 +342,22 @@ fn composed(text: &str) -> impl Iterator<Item = char> + '_ {
     let mut chars = text.chars().filter(|&c| c != '\r').peekable();
     std::iter::from_fn(move || {
         let ch = chars.next()?;
-        let whole = match (ch, chars.peek()) {
-            ('и', Some('\u{306}')) => 'й',
-            ('И', Some('\u{306}')) => 'Й',
-            ('і', Some('\u{308}')) => 'ї',
-            ('І', Some('\u{308}')) => 'Ї',
-            _ => return Some(if ch == '\t' { ' ' } else { ch }),
+        let whole = chars.peek().and_then(|&mark| compose(ch, mark));
+        let Some(whole) = whole else {
+            return Some(if ch == '\t' { ' ' } else { ch });
         };
         chars.next();
         Some(whole)
+    })
+}
+/// The letter that a mark after `ch` makes of it.
+fn compose(ch: char, mark: char) -> Option<char> {
+    Some(match (ch, mark) {
+        ('и', '\u{306}') => 'й',
+        ('И', '\u{306}') => 'Й',
+        ('і', '\u{308}') => 'ї',
+        ('І', '\u{308}') => 'Ї',
+        _ => return None,
     })
 }
 #[cfg(test)]

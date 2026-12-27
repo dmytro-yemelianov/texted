@@ -74,8 +74,15 @@ fn writer<'a>(
 ) -> Option<hands::Writer<'a>> {
     hands::Writer::new(face.as_ref()?, settings.flourishes, chars, at)
 }
+/// What gives a character its shape: its id, or its place if it has none.
+pub(crate) fn seed_of(id: Option<u64>, line: usize, column: usize, ch: char) -> u32 {
+    id.map_or_else(
+        || (line as u32).wrapping_mul(0x9e3779b9) ^ (column as u32).wrapping_mul(0x85ebca6b),
+        |id| (id as u32).wrapping_mul(0x85ebca6b) ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9),
+    ) ^ ch as u32
+}
 /// A share of the fastest pace.
-fn hurry(pace: u8) -> f32 {
+pub(crate) fn hurry(pace: u8) -> f32 {
     f32::from(pace) / f32::from(texted_buffer::character_ids::MAX_PACE)
 }
 impl VectorFont {
@@ -247,12 +254,7 @@ impl VectorFont {
                 .then(|| snap.content.line_to_char(line) + column)
                 .and_then(|at| snap.character_ids.written(at))
         });
-        let seed = identity.map_or_else(
-            || (line as u32).wrapping_mul(0x9e3779b9) ^ (column as u32).wrapping_mul(0x85ebca6b),
-            |(id, _)| {
-                (id as u32).wrapping_mul(0x85ebca6b) ^ ((id >> 32) as u32).wrapping_mul(0x9e3779b9)
-            },
-        ) ^ ch as u32;
+        let seed = seed_of(identity.map(|(id, _)| id), line, column, ch);
         let pace = identity
             .filter(|_| self.settings.typing_pace)
             .map_or(0, |(_, pace)| pace);
