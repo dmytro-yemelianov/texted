@@ -247,15 +247,8 @@ fn lay(
     Ok(sheet)
 }
 impl Live {
-    /// Writes the whole text on real paper.
+    /// Writes the whole text on real paper, cut a little way around the field.
     pub fn on_paper(&mut self, real: &Real) -> Result<Written, String> {
-        real.check()?;
-        if !(real.unit > 0. && real.unit.is_finite()) {
-            return Err("unit must be more than 0".into());
-        }
-        let (tool, seed) = (self.options().tool, self.options().seed);
-        let (life, boxes) = (self.options().life, self.options().cell.is_some());
-        let gaps: Vec<bool> = self.letters.iter().map(|l| l.ch.is_whitespace()).collect();
         let page = self.page();
         let edge = page.size / 2.;
         let place = [
@@ -264,11 +257,32 @@ impl Live {
             page.width + 2. * edge,
             page.height + 2. * edge,
         ];
+        let ruling = page.ruling.clone();
+        self.on_sheet(real, place, &ruling)
+    }
+    /// Writes the whole text on a sheet that lies at `place` around the field: its left and top
+    /// corner, width and height. `ruling` are the lines printed on it. All is in the unit of the
+    /// options and counts from the corner of the field.
+    pub fn on_sheet(
+        &mut self,
+        real: &Real,
+        place: [f32; 4],
+        ruling: &[[f32; 4]],
+    ) -> Result<Written, String> {
+        real.check()?;
+        if !(real.unit > 0. && real.unit.is_finite()) {
+            return Err("unit must be more than 0".into());
+        }
+        let (tool, seed) = (self.options().tool, self.options().seed);
+        let (life, boxes) = (self.options().life, self.options().cell.is_some());
+        let gaps: Vec<bool> = self.letters.iter().map(|l| l.ch.is_whitespace()).collect();
+        let page = self.page();
         let [width, height] = [place[2], place[3]].map(|v| v * real.unit);
-        let ruling: Vec<_> = page
-            .ruling
+        let [left, top] = [place[0], place[1]];
+        let ruling: Vec<_> = ruling
             .iter()
-            .map(|l| l.map(|v| (v + edge) * real.unit))
+            .map(|&[x, y, to_x, to_y]| [x - left, y - top, to_x - left, to_y - top])
+            .map(|l| l.map(|v| v * real.unit))
             .collect();
         // The page lists letter by letter; a hand puts dots and lines over words later.
         let mut strokes: Vec<_> = page.strokes.iter().collect();
@@ -280,7 +294,7 @@ impl Live {
         for stroke in strokes {
             let points = stroke.points.iter();
             let points: Vec<_> = points
-                .map(|&[x, y, w]| [x + edge, y + edge, w].map(|v| v * real.unit))
+                .map(|&[x, y, w]| [x - left, y - top, w].map(|v| v * real.unit))
                 .collect();
             if stroke.erased {
                 let between = last.min(stroke.letter)..last.max(stroke.letter);
@@ -288,9 +302,8 @@ impl Live {
                     turns.rubbed.extend(word.take().map(over));
                 }
                 last = stroke.letter;
-                let [left, top, right, foot] =
-                    word.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
-                word = Some(points.iter().fold([left, top, right, foot], |b, p| {
+                let none = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                word = Some(points.iter().fold(word.unwrap_or(none), |b, p| {
                     [
                         b[0].min(p[0]),
                         b[1].min(p[1]),
