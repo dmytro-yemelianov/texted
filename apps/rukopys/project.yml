@@ -13,7 +13,7 @@ targets:
   Rukopys:
     type: application
     platform: macOS
-    sources: [Rukopys]
+    sources: [Rukopys, ../shared]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.texted.rukopys

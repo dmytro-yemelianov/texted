@@ -1,13 +1,13 @@
 //! Lays the text out on sheets and draws them: as outlines, as points or on real paper.
 //! Lengths are in millimetres from the corner of a sheet.
 use crate::{
-    hands::Hands,
     look::{self, rgb, Look},
     text::{self, Text},
 };
 use rukopys_kernel::State;
 use serde_json::json;
 use std::sync::{Arc, Mutex, PoisonError};
+use suviy_live::hands::Hands;
 use suviy_live::{Known, Options, Page, Real, Shape};
 
 /// Far more letters than a sheet holds; longer texts go on with the next one.

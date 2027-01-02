@@ -20,14 +20,15 @@ It needs macOS 15. The build is signed for this Mac only.
 |---|---|
 | `crates/rukopys-kernel` | slices of state, commands, undo, a journal of who changed what. Nothing of handwriting |
 | `crates/rukopys` | the modules `text`, `look`, `pages`, `file` and `export`; each reads the others only through the state |
-| `crates/rukopys-mcp` | a door for agents. Its tools come from the modules, none is listed there |
+| `crates/rukopys-mcp`, `crates/rukopys-door` | a door for agents. Its tools come from the modules, none is listed there |
+| `crates/blank` | of it only the module `fill`, which writes into the zones of a PDF form |
 | `apps/rukopys` | the window. Its panel is built from what `look` says of its settings, icons and groups included |
 
 `suviy-live`, `suviy-hand`, `suviy-arm` and `suviy-ink` do the writing. Nothing here depends on the editor Suviy; hands of one's own are read from the folder they share, `~/Library/Application Support/Texted/hands`, when the window opens.
 
 ### A new module
 
-Implement `Module`: a name, a clean slice, a check of slices from files, commands with a JSON Schema, and `call`. Add it to the list in `Host::new`. Its commands are then there for the window and for agents, its slice is kept in files and can be undone. A new setting of the look is one line in `fields`.
+Implement `Module`: a name, a clean slice, a check of slices from files, commands with a JSON Schema, and `call`. Add it to the list in `open` of `crates/rukopys/src/lib.rs`. Its commands are then there for the window and for agents, its slice is kept in files and can be undone. A new setting of the look is one line in `fields`.
 
 Slow work is given back as `Outcome::Later`, so that it does not keep others from the desk.
 

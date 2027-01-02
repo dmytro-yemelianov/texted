@@ -3,27 +3,6 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A setting as its module describes it. The window adds nothing of its own.
-struct Field: Decodable, Identifiable {
-    struct Choice: Decodable, Identifiable {
-        let id, title: String
-    }
-    struct Only: Decodable {
-        let field: String
-        let values: [String]
-        init(from decoder: Decoder) throws {
-            var list = try decoder.unkeyedContainer()
-            field = try list.decode(String.self)
-            values = try list.decode([String].self)
-        }
-    }
-    let id, icon, group, title, kind: String
-    let choices: [Choice]?
-    let min, max, step: Double?
-    let unit: String?
-    let only: Only?
-    let real: Bool
-}
 struct Panels: Decodable {
     struct Look: Decodable {
         struct Group: Decodable {
@@ -54,13 +33,6 @@ struct Pages: Decodable, Equatable {
     let missing: String
     let pages: [Page]
 }
-/// Something that happened, said at the foot of the window.
-struct News: Equatable {
-    let text: String
-    var agent = false
-    var wrong = false
-}
-
 @MainActor @Observable
 final class Model {
     private(set) var panels: Panels
@@ -76,6 +48,8 @@ final class Model {
     /// Ink and paper as they really are, or only the lines.
     var real = true
     var pace = 5.0
+    /// Whether a PDF form is being filled in.
+    var filling = false
 
     @ObservationIgnored private(set) var desk: Desk!
     @ObservationIgnored private var seen: UInt64 = 0
@@ -88,7 +62,9 @@ final class Model {
 
     init() {
         panels = Panels(look: .init(groups: [], fields: [], presets: []), text: .init(styles: []))
-        desk = Desk { [weak self] in
+        // Hands are shared with Suviy.
+        let hands = URL.applicationSupportDirectory.appending(path: "Texted/hands")
+        desk = Desk(rukopys_new(hands.path), name: "Rukopys", other: "RUKOPYS_FOLDER") { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.refresh() } }
         }
         do {
@@ -163,23 +139,12 @@ final class Model {
             if !Task.isCancelled { self.news = nil }
         }
     }
-    func fail(_ error: Error) { say(News(text: Self.explained(error.localizedDescription), wrong: true)) }
-    /// The desk speaks to agents, in English; here is what a person is likely to meet.
-    private static func explained(_ error: String) -> String {
-        let known = [
+    func fail(_ error: Error) {
+        say(News(text: explained(error, [
             "too large for this sheet": "Літери завеликі для цього аркуша й полів",
             "does not fit on its sheets": "Текст не вміщається на аркуші",
             "is the most": "Текст задовгий: можна до 100 000 знаків",
-            "is there already": "Файл із такою назвою вже є",
-            "another Rukopys is open": "Інше вікно Рукопису вже відкрите. Агенти працюють із ним, а не з цим",
-            "from a newer Rukopys": "Файл створено в новішій версії Рукопису",
-            "not a sheet": "Це не файл Рукопису або він пошкоджений",
-            "not a file of Rukopys": "Це не файл Рукопису",
-            "No such file": "Файлу немає на місці",
-            "Permission denied": "Немає дозволу на цю теку чи файл",
-            "No space left": "На диску немає місця",
-        ]
-        return known.first { error.contains($0.key) }?.value ?? "Не вийшло: \(error)"
+        ]), wrong: true))
     }
 
     // MARK: What the person does
@@ -279,16 +244,7 @@ final class Model {
     /// What is not saved comes back with Undo, but nobody has to know that.
     private func mayLeave() -> Bool {
         if saved || (file == nil && text.isEmpty) { return true }
-        let alert = NSAlert()
-        alert.messageText = "Зберегти зміни в «\(name)»?"
-        alert.addButton(withTitle: "Зберегти")
-        alert.addButton(withTitle: "Скасувати")
-        alert.addButton(withTitle: "Не зберігати")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return save()
-        case .alertThirdButtonReturn: return true
-        default: return false
-        }
+        return askToLeave(name) { save() }
     }
     func begin() { if mayLeave() { make("file_new") } }
     func open() {
@@ -306,12 +262,6 @@ final class Model {
             let text = try String(contentsOf: url, encoding: .utf8)
             if make("file_new") { make("text_set", ["text": text]) }
         } catch { fail(error) }
-    }
-    private func ask(for type: UTType, name: String) -> URL? {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [type]
-        panel.nameFieldStringValue = name
-        return panel.runModal() == .OK ? panel.url : nil
     }
     enum Export { case pdf, realPDF, svg, picture }
     func export(_ kind: Export) {
@@ -357,11 +307,11 @@ final class Model {
     }
     /// What to give an agent so that it finds this window.
     func copyDoor() {
-        let door = Bundle.main.bundleURL.appending(path: "Contents/MacOS/rukopys-mcp").path
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("claude mcp add rukopys -- '\(door)'", forType: .string)
+        copyCommand(door: "rukopys-mcp", name: "rukopys")
         say(News(text: "Команду скопійовано: встав її в термінал"))
     }
+    /// The hands there are, for filling in blanks.
+    var hands: [Field.Choice] { panels.look.fields.first { $0.id == "hand" }?.choices ?? [] }
 }
 extension Array {
     subscript(safe at: Int) -> Element? { indices.contains(at) ? self[at] : nil }

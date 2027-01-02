@@ -1,10 +1,7 @@
 //! Takes sheets out: PDF, SVG and pictures.
-use crate::{
-    files,
-    press::{Jpeg, Laid, Layout, Press, RULE, RULING},
-};
+use crate::press::{Jpeg, Laid, Layout, Press, RULE, RULING};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, TextStr};
-use rukopys_kernel::{arguments, Command, Effect, Module, Outcome, State};
+use rukopys_kernel::{arguments, files, Command, Effect, Module, Outcome, State};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{fmt::Write, path::PathBuf, sync::Arc};

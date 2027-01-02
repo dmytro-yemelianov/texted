@@ -1,17 +1,12 @@
 //! One desk for everyone: the window calls it directly, agents through a socket.
 use crate::{
-    export::Export,
     files::{self, Files},
-    hands::Hands,
-    look::Looks,
-    pages::Pages,
-    press::Press,
-    text::Texts,
+    Call, Desk, Module, Reply, State,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rukopys_kernel::{Call, Desk, Module, Reply};
 use serde_json::{json, Value};
 use std::{
+    any::Any,
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
@@ -21,8 +16,24 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
-use suviy_live::Shape;
 
+/// What tells one app from another.
+#[derive(Clone, Copy, Debug)]
+pub struct App {
+    pub name: &'static str,
+    /// The ending of its files.
+    pub extension: &'static str,
+    /// Names another folder, for a trial beside the window in use.
+    pub variable: &'static str,
+}
+impl App {
+    /// Where agents find the desk of an open window.
+    pub fn socket(&self) -> PathBuf {
+        let folder = std::env::var_os(self.variable).map(PathBuf::from);
+        let usual = || home().join("Library/Application Support").join(self.name);
+        folder.unwrap_or_else(usual).join("desk.sock")
+    }
+}
 /// A call is a text and little else.
 const LONGEST_CALL: u64 = 4 << 20;
 const MOST_GUESTS: usize = 16;
@@ -31,8 +42,9 @@ type Watcher = Box<dyn Fn(u64) + Send + Sync>;
 #[derive(Clone)]
 pub struct Host(Arc<Shared>);
 struct Shared {
+    app: App,
     desk: Mutex<Desk>,
-    press: Arc<Press>,
+    parts: Box<dyn Any + Send + Sync>,
     faults: Vec<String>,
     watcher: Mutex<Option<Watcher>>,
 }
@@ -40,43 +52,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 impl Host {
-    /// `hands` is a folder with faces of one's own; it need not exist.
-    pub fn new(hands: &Path) -> Result<Self, String> {
-        let (hands, faults) = Hands::open(hands);
-        let hands = Arc::new(hands);
-        let press = Arc::new(Press::new(hands.clone()));
-        let modules = || -> Vec<Box<dyn Module>> {
-            vec![
-                Box::new(Texts),
-                Box::new(Looks::new(&hands)),
-                Box::new(Pages {
-                    press: press.clone(),
-                }),
-                Box::new(Export {
-                    press: press.clone(),
-                }),
-            ]
-        };
+    /// `modules` makes those of the app; the one that keeps files is added here. `parts` is
+    /// whatever the app itself wants to reach again with [`Host::part`].
+    pub fn new(
+        app: App,
+        modules: impl Fn() -> Vec<Box<dyn Module>>,
+        faults: Vec<String>,
+        parts: impl Any + Send + Sync,
+    ) -> Result<Self, String> {
         let clean = Desk::new(modules())?.clean().clone();
         let mut all = modules();
-        all.push(Box::new(Files::new(clean)));
+        all.push(Box::new(Files::new(clean, app.extension)));
         Ok(Self(Arc::new(Shared {
+            app,
             desk: Mutex::new(Desk::new(all)?),
-            press,
+            parts: Box::new(parts),
             faults,
             watcher: Mutex::default(),
         })))
     }
-    /// Where Suviy keeps hands, which are shared with it.
-    pub fn hands_folder() -> PathBuf {
-        home().join("Library/Application Support/Texted/hands")
+    pub fn part<T: Any>(&self) -> Option<&T> {
+        self.0.parts.downcast_ref()
     }
-    /// Where agents find the desk of an open window. `RUKOPYS_FOLDER` names another folder, for
-    /// a trial beside the window in use.
-    pub fn socket() -> PathBuf {
-        let folder = std::env::var_os("RUKOPYS_FOLDER").map(PathBuf::from);
-        let usual = || home().join("Library/Application Support/Rukopys");
-        folder.unwrap_or_else(usual).join("desk.sock")
+    /// The document as it is now.
+    pub fn state(&self) -> State {
+        lock(&self.0.desk).state().clone()
     }
     /// Does what is asked. Slow work does not keep others from the desk.
     pub fn call(&self, call: Call) -> Result<Reply, String> {
@@ -121,40 +121,17 @@ impl Host {
             Err(error) => json!({ "error": error }),
         }
     }
-    /// The ink of a sheet for a window to fill, as far as the pen comes in `seconds`, or what
-    /// was rubbed out. Ribbons are their count of points and the points; dots are 1, their
-    /// middle and their radius.
-    pub fn ink(&self, page: usize, seconds: f64, trace: bool) -> Result<Vec<f32>, String> {
-        let state = lock(&self.0.desk).state().clone();
-        let layout = self.0.press.lay(&state)?;
-        let sheet = layout.sheet(page)?;
-        let shapes = match trace {
-            true => layout.trace(sheet),
-            false => layout.ink(sheet, seconds),
-        };
-        let mut out = Vec::new();
-        for shape in shapes {
-            match shape {
-                Shape::Ribbon(points) => {
-                    out.push(points.len() as f32);
-                    out.extend(points.into_iter().flatten());
-                }
-                Shape::Dot([x, y], r) => out.extend([1., x, y, r]),
-            }
-        }
-        Ok(out)
-    }
     /// Keeps the document between two runs of the program, saved or not.
     pub fn keep(&self, path: &Path) -> Result<(), String> {
-        let state = lock(&self.0.desk).state().clone();
-        let mut file = files::pack(&state);
+        let state = self.state();
+        let mut file = files::pack(&state, self.0.app.extension);
         file["kept_from"] = state.get(files::SLICE)["path"].clone();
         files::write(path, file.to_string().as_bytes(), true)
     }
     /// Brings back what [`Host::keep`] kept.
     pub fn recall(&self, path: &Path) -> Result<(), String> {
         let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let mut slices = files::unpack(&text)?;
+        let mut slices = files::unpack(&text, self.0.app.extension)?;
         let file: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
         slices.insert(files::SLICE.into(), json!({ "path": file["kept_from"] }));
         lock(&self.0.desk).begin(slices)
@@ -163,7 +140,7 @@ impl Host {
     pub fn serve(&self, path: &Path) -> Result<(), String> {
         let wrong = |e: std::io::Error| format!("{}: {e}", path.display());
         if UnixStream::connect(path).is_ok() {
-            return Err("another Rukopys is open already".into());
+            return Err(format!("another {} is open already", self.0.app.name));
         }
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(wrong)?;
@@ -205,18 +182,18 @@ impl Host {
         }
     }
 }
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 /// Asks the desk of an open window over its socket.
 pub fn ask(stream: &mut BufReader<UnixStream>, call: &Call) -> Result<Value, String> {
     let mut line = serde_json::to_string(call).map_err(|e| e.to_string())?;
     line.push('\n');
-    let gone = |e: std::io::Error| format!("the window of Rukopys is gone: {e}");
+    let gone = |e: std::io::Error| format!("the window is gone: {e}");
     stream.get_mut().write_all(line.as_bytes()).map_err(gone)?;
     let mut answer = String::new();
     if stream.read_line(&mut answer).map_err(gone)? == 0 {
-        return Err("the window of Rukopys is gone".into());
+        return Err("the window is gone".into());
     }
     serde_json::from_str(&answer).map_err(|e| e.to_string())
 }

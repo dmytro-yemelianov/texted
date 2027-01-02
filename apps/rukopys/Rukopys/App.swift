@@ -27,6 +27,8 @@ struct RukopysApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Новий") { model.begin() }.keyboardShortcut("n")
                 Button("Відкрити…") { model.open() }.keyboardShortcut("o")
+                Divider()
+                Button("Заповнити бланк…") { model.filling = true }.keyboardShortcut("b", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Зберегти") { model.save() }.keyboardShortcut("s")
@@ -90,11 +92,12 @@ struct Main: View {
                 .frame(minWidth: 220, idealWidth: 320, maxWidth: 440)
             Sheets(model: model)
                 .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .bottom) { Foot(model: model) }
+                .overlay(alignment: .bottom) { Foot(news: model.news) { model.undo() } }
         }
         .inspector(isPresented: $panel) {
             Panel(model: model).inspectorColumnWidth(min: 270, ideal: 300, max: 380)
         }
+        .sheet(isPresented: $model.filling) { Filling(desk: model.desk, hands: model.hands) }
         .navigationTitle(model.name)
         .navigationSubtitle(subtitle)
         .toolbar {
@@ -131,26 +134,5 @@ struct Main: View {
         default: "аркушів"
         }
         return "\(count) \(form)" + (model.saved ? "" : ", не збережено")
-    }
-}
-/// What just happened. A change by an agent can be taken back right here.
-struct Foot: View {
-    let model: Model
-    var body: some View {
-        Group {
-            if let news = model.news {
-                HStack(spacing: 10) {
-                    if news.wrong { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
-                    Text(news.text).lineLimit(3).textSelection(.enabled)
-                    if news.agent { Button("Скасувати") { model.undo() } }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.regularMaterial, in: .rect(cornerRadius: 10))
-                .padding(16)
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: model.news)
     }
 }

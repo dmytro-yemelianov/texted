@@ -9,7 +9,7 @@ license.workspace = true
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
-base64 = "0.22"
+blank = { path = "../blank" }
 flate2 = "1"
 jpeg-encoder = "0.7"
 pdf-writer = "0.15.0"

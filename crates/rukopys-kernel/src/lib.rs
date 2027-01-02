@@ -1,4 +1,4 @@
-//! The kernel of Rukopys. It knows nothing of handwriting.
+//! The kernel of Rukopys and Blank. It knows nothing of handwriting or forms.
 //!
 //! A [`Desk`] holds a [`State`] in slices, one for each [`Module`] that wants one, and a list of
 //! [`Command`]s. A window, an agent and a test all do things the same way: with a [`Call`].
@@ -6,6 +6,12 @@
 //!
 //! The kernel keeps what every module needs: undo, a count of revisions, and a journal of who
 //! changed what. Slow work is given back as a [`Job`], to be done after the desk is let go.
+//!
+//! A [`Host`] shares one desk between a window, through `desk.h`, and agents, through a socket.
+mod abi;
+pub mod files;
+mod host;
+pub use host::{ask, home, App, Host};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, sync::Arc};
