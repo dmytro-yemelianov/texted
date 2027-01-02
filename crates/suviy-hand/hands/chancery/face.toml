@@ -16,6 +16,7 @@ spacing = 0.05 # added to every letter
 
 [variation]
 stray = 0.014 # how far every point wanders
+shape = 0.8 # how much a letter as a whole differs each time, from 0 to 1
 weight = 0.06 # how much heavier or lighter a letter may be
 
 [hurry] # what writing at full speed adds

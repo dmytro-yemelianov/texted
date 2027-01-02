@@ -623,14 +623,44 @@ impl<'a> Hand<'a> {
             .iter()
             .map(|s| {
                 s.iter()
-                    .map(|n| Node {
-                        x: stray(n.x) + bearing,
-                        y: stray(n.y),
-                        ..*n
+                    .map(|n| {
+                        let [x, y] = self.shaped(n.x, n.y);
+                        Node {
+                            x: stray(x) + bearing,
+                            y: stray(y),
+                            ..*n
+                        }
                     })
                     .collect()
             })
             .collect()
+    }
+    /// Where a point of the form goes in this writing of it. The whole letter is wider or
+    /// narrower, higher or lower, leans its own way, and its loops and tails are longer or
+    /// shorter: points that only stray one by one leave every writing looking like a stamp.
+    fn shaped(&self, x: f32, y: f32) -> [f32; 2] {
+        let much = self.face.variation.shape;
+        // Sweeps vary in their own way, and keep clear of the words around them.
+        if much == 0. || self.face.sweeps.level(self.context.swirl).is_some() {
+            return [x, y];
+        }
+        let own = |salt: u32| much * noise(self.seed ^ hash(salt));
+        let [wide, high, lean, up, down] = [301, 302, 303, 304, 305].map(own);
+        let wave = |salt: u32, along: f32| {
+            let turn = std::f32::consts::PI * noise(self.seed ^ hash(salt));
+            0.035 * much * (2.4 * along + turn).sin()
+        };
+        // The body, and then what goes above and below it.
+        let body = y.clamp(0., 1.);
+        let tall = (y - 1.).max(0.) * (1. + 0.2 * up);
+        let deep = y.min(0.) * (1. + 0.2 * down);
+        [
+            // Long letters lean less, or their tops would run into the neighbours.
+            x + 0.13 * wide * (x - self.letter.width / 2.)
+                + 0.11 * lean * y / y.abs().max(1.)
+                + wave(306, y),
+            body * (1. + 0.12 * high) + tall + deep + wave(307, x) * body,
+        ]
     }
     /// Which stroke lets the pen go to the right.
     fn leaving(strokes: &[Stroke]) -> usize {
@@ -659,7 +689,30 @@ impl<'a> Hand<'a> {
             // The join itself makes the hook.
             strokes[0].drain(..3);
         }
+        if let Some(height) = self.caught(&strokes) {
+            let (a, b) = (strokes[0][0], strokes[0][1]);
+            let t = (height - a.y) / (b.y - a.y);
+            strokes[0][0] = node(a.x + (b.x - a.x) * t, height, a.w);
+        }
         strokes
+    }
+    /// How high a letter that climbs into a loop, such as «в», begins after one that is left
+    /// at the top, such as «о». Down to the foot of the loop and up again the pen would make a
+    /// wedge, black with a broad edge and the same in every «ово».
+    fn caught(&self, strokes: &[Stroke]) -> Option<f32> {
+        let before = self.context.before[0].and_then(|c| self.face.letters.get(&c));
+        let low = matches!(self.letter.entry, Entry::At(_, y) if y < 0.5);
+        if !(self.context.joined && low && before.is_some_and(|l| l.exit == Exit::High)) {
+            return None;
+        }
+        // The model tells: a writing of it may stray to either side of any limit.
+        let model = self.letter.forms[self.form].strokes.first()?;
+        let [a, b, c, ..] = model.as_slice() else {
+            return None;
+        };
+        let climbs = a.y < 0.6 && b.y > 0.85 && c.y > 1.2 && b.x > a.x;
+        let height = 0.8 + 0.08 * noise(self.seed ^ hash(311));
+        climbs.then(|| height.min(strokes[0][1].y - 0.05))
     }
     /// How this writing leans: a point's shift for its height, and how low the hand lies.
     fn lean(&self) -> (f32, f32) {
@@ -730,8 +783,19 @@ impl<'a> Hand<'a> {
         let hair = self.face.pen.hair;
         match next.map(|n| (n, n.letter.entry)) {
             Some((n, Entry::At(x, y))) => {
+                let body = n.body();
+                let caught = n.caught(&n.strokes()).map(|_| body[0][0]);
                 // Over the top into the crown of an oval rather than into its side.
-                let to = if high && y == 0.5 {
+                let to = if let Some(start) = caught {
+                    let to = self.landing(n, start.x, start.y);
+                    // It hangs a little between the two, and swings up into the loop.
+                    path.push(node(
+                        last.x + (to[0] - last.x) * 0.55,
+                        last.y.min(to[1]) - 0.07,
+                        hair,
+                    ));
+                    to
+                } else if high && y == 0.5 {
                     self.landing(n, 0.24, 0.97)
                 } else {
                     self.landing(n, x, y)
@@ -922,6 +986,47 @@ mod tests {
     const LATIN: &str = "abcdefghijklmnopqrstuvwxyz";
     const OTHER: &str = "0123456789.,!?:;-–—()«»";
 
+    /// From the top of «о» the pen goes into the loop of «в» without a way down to its foot.
+    #[test]
+    fn a_loop_after_a_round_letter_has_no_wedge() {
+        for face in [crate::hands::bastarda(), face()] {
+            let chars: Vec<char> = "ов".chars().collect();
+            let lowest = |seed: u32| {
+                let style = Style::default();
+                let join = face
+                    .connection(
+                        &chars,
+                        0,
+                        Context::default(),
+                        (seed, style),
+                        (seed + 1, style),
+                        100.,
+                    )
+                    .expect("they join");
+                let foot = face.baseline() * 100.;
+                let unit = face.x_height() * 100.;
+                let points = crate::check::ink(&join).map(|(p, _)| (foot - p[1]) / unit);
+                points.fold(f32::MAX, f32::min)
+            };
+            let low = (0..50).map(lowest).fold(f32::MAX, f32::min);
+            assert!(low > 0.55, "{}: {low}", face.name);
+        }
+    }
+    /// One form differs as a whole from one writing to the next, not only point by point.
+    #[test]
+    fn letters_are_no_stamps() {
+        for face in [crate::hands::bastarda(), face()] {
+            let height = |seed: u32| {
+                let all = face.render_form('в', 0, seed, 100., Style::default());
+                let ys = || all.iter().flat_map(crate::check::ink).map(|(p, _)| p[1]);
+                ys().fold(f32::MIN, f32::max) - ys().fold(f32::MAX, f32::min)
+            };
+            let all: Vec<f32> = (0..60).map(height).collect();
+            let most = all.iter().copied().fold(f32::MIN, f32::max);
+            let least = all.iter().copied().fold(f32::MAX, f32::min);
+            assert!(most / least > 1.12, "{}: {least} to {most}", face.name);
+        }
+    }
     #[test]
     fn every_character_is_written_in_every_context() {
         let all = [

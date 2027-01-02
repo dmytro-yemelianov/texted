@@ -75,13 +75,19 @@ pub fn made(writer: &Writer, strokes: Vec<Vec<[f32; 3]>>) -> Made {
 /// Long texts in parts that end with a row, so that no movement has to be kept as a whole.
 fn rows(strokes: Vec<Vec<[f32; 3]>>) -> Vec<Vec<Stroke>> {
     const MANY: usize = 150;
+    /// More than any two rows are apart.
+    const FAR: f32 = 25.;
     let mut all: Vec<Vec<Stroke>> = vec![Vec::new()];
     let mut last: Option<[f32; 3]> = None;
     for points in strokes {
         let new = last
             .zip(points.first())
             .is_some_and(|(a, b)| b[0] < a[0] - 25. && b[1] > a[1]);
-        if new && all.last().is_some_and(|part| part.len() >= MANY) {
+        // An arm stays where it was put down and cannot reach over half a page.
+        let far = last
+            .zip(points.first())
+            .is_some_and(|(a, b)| (b[1] - a[1]).abs() > FAR);
+        if far || new && all.last().is_some_and(|part| part.len() >= MANY) {
             all.push(Vec::new());
         }
         last = points.last().copied().or(last);
@@ -90,4 +96,32 @@ fn rows(strokes: Vec<Vec<[f32; 3]>>) -> Vec<Vec<Stroke>> {
         }
     }
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A word put in above the first row is written last, when the hand is far down the page.
+    #[test]
+    fn the_hand_goes_back_up_a_page() {
+        let word = |x: f32, y: f32| -> Vec<[f32; 3]> {
+            let at = |i: i32| [x + i as f32 * 0.5, y - 1.5 * (i as f32 * 0.8).sin(), 0.4];
+            (0..20).map(at).collect()
+        };
+        let mut strokes: Vec<_> = (0..24)
+            .map(|i| word(20. + 14. * (i % 8) as f32, 160. + 10. * (i / 8) as f32))
+            .collect();
+        strokes.push(word(40., 15.));
+        let writer = writer(Hold::Right, 1., 0.5, 1., 0.5, 1);
+        let made = made(&writer, strokes);
+        let high = |p: &&[f32; 3]| p[1] < 17. && (39.0..51.).contains(&p[0]);
+        let last = made.strokes.last().expect("written");
+        let found = last.points.iter().filter(high).count();
+        assert!(
+            2 * found > last.points.len(),
+            "{found} of {}",
+            last.points.len()
+        );
+    }
 }

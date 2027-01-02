@@ -12,6 +12,9 @@ members = [
     "crates/suviy-ios",
     "crates/texted-app",
     "crates/texted-mcp",
+    "crates/rukopys-kernel",
+    "crates/rukopys",
+    "crates/rukopys-mcp",
 ]
 resolver = "2"
 
