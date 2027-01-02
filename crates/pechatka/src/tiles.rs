@@ -3,9 +3,10 @@ use crate::{
     design::{self, Align, Design, Kind, Part, Shape, Style},
     draw::{self, face, pieces, Piece},
     font,
-    look::{png, press, rubber, Points},
+    look::{png, press, Points},
     print::{self, Print},
-    templates,
+    solid::{self, Side},
+    templates, wheels,
 };
 use rukopys_kernel::Picture;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ pub enum Of {
     Part,
     Shape,
     Font,
+    Format,
     Align,
     Sign,
     Style,
@@ -35,9 +37,9 @@ pub enum Of {
     Under,
 }
 impl Of {
-    pub const ALL: [&'static str; 13] = [
-        "template", "kind", "part", "shape", "font", "align", "sign", "style", "preset", "rubber",
-        "ink", "stock", "under",
+    pub const ALL: [&'static str; 14] = [
+        "template", "kind", "part", "shape", "font", "format", "align", "sign", "style", "preset",
+        "rubber", "ink", "stock", "under",
     ];
 }
 /// A tile drawn in one colour, with what is pale beside it.
@@ -172,6 +174,17 @@ fn kind(id: &str) -> Option<Design> {
             size: 3.8,
             ..part
         }),
+        Kind::Date | Kind::Number => alone(Part {
+            date: "2027-01-02".into(),
+            format: "short".into(),
+            label: if kind == Kind::Number { "№" } else { "" }.into(),
+            font: "mono".into(),
+            next: 128,
+            digits: 5,
+            size: 3.1,
+            room: 14.,
+            ..part
+        }),
         Kind::Line => alone(Part {
             length: 13.,
             rows: 2,
@@ -304,6 +317,20 @@ pub fn all(of: Of, design: &Design, print: &Print) -> Result<(Vec<String>, Vec<P
                 tiles.push((text(id), whole(&alone(part), usual)));
             }
         }
+        Of::Format => {
+            for (id, _) in wheels::FORMATS {
+                let part = Part {
+                    kind: Kind::Date,
+                    date: "2027-01-02".into(),
+                    format: text(id),
+                    font: "mono".into(),
+                    size: 2.2,
+                    room: 14.5,
+                    ..Part::default()
+                };
+                tiles.push((text(id), whole(&alone(part), usual)));
+            }
+        }
         Of::Align => {
             for (id, align, x) in [
                 ("start", Align::Start, -6.),
@@ -359,7 +386,12 @@ pub fn all(of: Of, design: &Design, print: &Print) -> Result<(Vec<String>, Vec<P
         Of::Rubber => {
             for (id, _) in suviy_ink::Rubber::ALL {
                 let with = print_with(&|p| p.rubber = text(id));
-                tiles.push((text(id), middle(&rubber(&sample(), &with, DPI / 25.4)?)));
+                let body = solid::body(&sample(), &with, 20., false)?;
+                let side = Side {
+                    tilt: 32.,
+                    turn: -14.,
+                };
+                tiles.push((text(id), middle(&body.seen(side, 215.).0)));
             }
         }
         Of::Ink => {

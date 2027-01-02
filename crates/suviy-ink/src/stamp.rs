@@ -10,6 +10,7 @@ use crate::{
     pencil::disc,
     plane::{rows, Plane},
     random::Random,
+    relief::Face,
 };
 
 /// What the face is made of.
@@ -19,6 +20,8 @@ pub struct Rubber {
     pub round: f32,
     /// How softly it follows the paper, from wood, 0, to sponge, 1.
     pub soft: f32,
+    /// How many millimetres it gives way under an ordinary hand.
+    pub give: f32,
     /// How uneven its surface is, from 0 to 1.
     pub grain: f32,
     /// How much ink it gives back, 1 as rubber does.
@@ -30,6 +33,7 @@ impl Rubber {
     pub const LASER: Self = Self {
         round: 0.035,
         soft: 0.5,
+        give: 0.12,
         grain: 0.45,
         gives: 1.,
         colour: [186, 104, 88],
@@ -38,6 +42,7 @@ impl Rubber {
     pub const POLYMER: Self = Self {
         round: 0.055,
         soft: 0.65,
+        give: 0.16,
         grain: 0.15,
         gives: 0.88,
         colour: [222, 186, 148],
@@ -46,6 +51,7 @@ impl Rubber {
     pub const FLASH: Self = Self {
         round: 0.075,
         soft: 0.95,
+        give: 0.35,
         grain: 0.3,
         gives: 1.1,
         colour: [92, 92, 100],
@@ -54,6 +60,7 @@ impl Rubber {
     pub const LINO: Self = Self {
         round: 0.03,
         soft: 0.2,
+        give: 0.05,
         grain: 0.9,
         gives: 0.95,
         colour: [132, 128, 112],
@@ -62,6 +69,7 @@ impl Rubber {
     pub const BRASS: Self = Self {
         round: 0.02,
         soft: 0.,
+        give: 0.012,
         grain: 0.3,
         gives: 0.8,
         colour: [196, 164, 88],
@@ -142,6 +150,8 @@ pub struct Stamp {
     pub wear: f32,
     /// Lint and old ink on it, from 0 to 1.
     pub dirt: f32,
+    /// How deep the ground between the letters is cut, in millimetres.
+    pub depth: f32,
     pub seed: u32,
 }
 impl Default for Stamp {
@@ -156,6 +166,7 @@ impl Default for Stamp {
             bounce: 0.,
             wear: 0.1,
             dirt: 0.1,
+            depth: 0.6,
             seed: 1,
         }
     }
@@ -165,13 +176,14 @@ fn ease(v: f32) -> f32 {
     v * v * (3. - 2. * v)
 }
 impl Stamp {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         let shares = [self.bounce, self.wear, self.dirt];
         let far = |v: f32| v.abs() <= 5.;
         if !(0.05..=2.).contains(&self.film)
             || !(0.2..=2.5).contains(&self.press)
             || !shares.iter().all(|s| (0. ..=1.).contains(s))
             || !self.lean.iter().all(|v| v.abs() <= 1.)
+            || !(0.05..=3.).contains(&self.depth)
             || !self.slip.iter().all(|v| far(*v))
         {
             return Err("no hand can press a stamp like that".into());
@@ -181,15 +193,20 @@ impl Stamp {
     /// Presses `face` on the sheet once. It has a number for each point of the sheet, by rows: 1
     /// where the rubber stands up and 0 where it is cut away, as the print will lie.
     pub fn press(&self, sheet: &mut Sheet, face: &[f32]) -> Result<(), String> {
+        self.press_body(sheet, Face::flat(face))
+    }
+    /// The same for a face that is not level, or whose ground may touch.
+    pub fn press_body(&self, sheet: &mut Sheet, body: Face) -> Result<(), String> {
         self.check()?;
+        let face = body.stands;
         let [width, height] = sheet.size();
-        if face.len() != width * height {
+        if !body.fits(width * height) {
             return Err("the face must be as large as the sheet".into());
         }
         let Some(frame) = frame(face, width) else {
             return Ok(());
         };
-        let wet = self.film(sheet, face, frame);
+        let wet = self.film(sheet, body, frame);
         let wet = self.lift(wet, sheet.scale);
         // Rubber hardly dents a sheet; metal does.
         let deep = 0.035 * self.press * (1.6 - 1.4 * self.rubber.soft);
@@ -204,7 +221,7 @@ impl Stamp {
         Ok(())
     }
     /// The ink that goes over to the paper, before it creeps.
-    fn film(&self, sheet: &Sheet, face: &[f32], [left, top, right, foot]: [f32; 4]) -> Plane {
+    fn film(&self, sheet: &Sheet, body: Face, frame: [f32; 4]) -> Plane {
         let (scale, [width, height]) = (sheet.scale, sheet.size());
         let seed = u64::from(self.seed) << 8;
         let noise = |sigma: f32, salt: u64| {
@@ -215,33 +232,53 @@ impl Stamp {
         let mut soft = Plane {
             width,
             height,
-            at: face.to_vec(),
+            at: body.stands.to_vec(),
         };
-        self.crumble(&mut soft, scale, &noise);
+        self.crumble(&mut soft, scale, true, &noise);
+        let rest = self.squeeze(
+            Face {
+                stands: &soft.at,
+                ..body
+            },
+            width,
+            scale,
+            frame,
+        );
         let mut near = soft.clone();
-        soft.blur(((self.rubber.round + 0.05 * self.wear) * scale).max(0.45));
+        let round = ((self.rubber.round + 0.05 * self.wear) * scale).max(0.45);
+        // The edge of a letter is as high as the letter, and the ink there as little as it may be.
+        let lift = body.lift.map(|lift| {
+            let mut high = soft.clone();
+            high.at.iter_mut().zip(lift).for_each(|(v, l)| *v *= l);
+            high.blur(round);
+            high
+        });
+        soft.blur(round);
         near.blur(0.4 * scale);
         let mut around = soft.clone();
         around.blur(0.11 * scale);
         let (fine, spots, clouds) = (noise(0.045, 21), noise(0.22, 22), noise(1.3, 23));
-        let sag = noise(5., 24);
         // A dry film breaks up, a wet one closes.
         let broken = (1.35 - 0.75 * self.film).clamp(0.3, 1.25);
         let grain = self.rubber.grain;
         let mut wet = Plane::new(width, height);
         rows(&mut wet.at, width, |y, row| {
-            let down = 2. * (y as f32 - top) / (foot - top).max(1.) - 1.;
             for (x, out) in row.iter_mut().enumerate() {
                 let at = y * width + x;
                 let (soft, near) = (soft.at[at], near.at[at]);
+                if soft < 0.98 && body.ground.is_some_and(|g| g[at] > 0.5) {
+                    // The ground between the letters, where it comes down to the paper.
+                    let rough = 0.02 * fine.at[at] + 0.02 * spots.at[at];
+                    let load = rest.load(x, y, rough - self.depth);
+                    *out = (1. - soft) * 0.55 * self.film * ease(load / 0.7);
+                }
                 if soft < 0.02 {
                     continue;
                 }
-                let across = 2. * (x as f32 - left) / (right - left).max(1.) - 1.;
-                let lean = self.lean[0] * across + self.lean[1] * down;
-                let press = self.press * (1. + 0.75 * lean + 0.06 * sag.at[at]).max(0.);
                 // Little rubber carries all the weight.
-                let rests = press * (1.25 - 0.5 * near);
+                let lift = lift.as_ref().map_or(0., |l| l.at[at] / soft);
+                let press = rest.load(x, y, lift);
+                let rests = press;
                 // Hard faces touch only the hills of the paper.
                 let hills = (sheet.relief.at[at] - 0.5) * (1.9 - 1.3 * self.rubber.soft);
                 let pits = grain * (0.1 * fine.at[at] + 0.06 * spots.at[at]);
@@ -257,20 +294,20 @@ impl Stamp {
                 let film = self.film * self.rubber.gives * even.max(0.);
                 let film =
                     film * (0.72 + 0.75 * fled.min(1.6) * rim - 0.2 * fled.min(1.5) * middle);
-                *out = (cover * touch * film).max(0.);
+                *out = out.max(cover * touch * film);
             }
         });
-        self.soil(
-            &mut wet,
-            &near,
-            scale,
-            [&fine, &spots],
-            [left, top, right, foot],
-        );
+        self.soil(&mut wet, &near, scale, [&fine, &spots], frame);
         wet
     }
-    /// Takes away what has crumbled, most at the edges, and where lint lies.
-    fn crumble(&self, face: &mut Plane, scale: f32, noise: &dyn Fn(f32, u64) -> Plane) {
+    /// Takes away what has crumbled, most at the edges, and where lint lies if it does.
+    pub(crate) fn crumble(
+        &self,
+        face: &mut Plane,
+        scale: f32,
+        lint: bool,
+        noise: &dyn Fn(f32, u64) -> Plane,
+    ) {
         let (width, height) = (face.width, face.height);
         if self.wear > 0. {
             let (chips, large) = (noise(0.07, 25), noise(0.3, 26));
@@ -285,6 +322,9 @@ impl Stamp {
                     *v *= 1. - lost;
                 }
             });
+        }
+        if !lint {
+            return;
         }
         let mut chance = Random::new(u64::from(self.seed) << 8 | 27);
         let area = (width * height) as f32 / (scale * scale);
@@ -406,7 +446,7 @@ impl Stamp {
     }
 }
 /// The left, top, right and foot of what stands up.
-fn frame(face: &[f32], width: usize) -> Option<[f32; 4]> {
+pub(crate) fn frame(face: &[f32], width: usize) -> Option<[f32; 4]> {
     let mut all: Option<[usize; 4]> = None;
     for (y, row) in face.chunks_exact(width).enumerate() {
         let Some(left) = row.iter().position(|v| *v > 0.5) else {

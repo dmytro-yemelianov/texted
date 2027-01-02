@@ -22,7 +22,7 @@ struct Panel: View {
     }
     private static let icons = [
         "Форма": "square.on.circle", "Напис": "textformat", "Знак": "star", "Лінія": "lineweight",
-        "Місце": "move.3d", "Гума": "square.stack.3d.up", "Чорнило": "drop", "Рука": "hand.raised", "Папір": "doc",
+        "Місце": "move.3d", "Дата": "calendar", "Номер": "number", "Набір": "square.grid.3x1.below.line.grid.1x2", "Гума": "square.stack.3d.up", "Чорнило": "drop", "Рука": "hand.raised", "Папір": "doc",
     ]
     var body: some View {
         Form {

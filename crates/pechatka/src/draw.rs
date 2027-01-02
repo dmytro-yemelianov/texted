@@ -1,7 +1,7 @@
 //! Turns a design into outlines, and outlines into the face of a stamp.
 use crate::{
     design::{Align, Design, Kind, Part, Shape, Style},
-    font,
+    font, wheels,
 };
 use serde_json::{json, Value};
 use std::f32::consts::{PI, TAU};
@@ -32,17 +32,45 @@ pub struct Piece {
     pub rule: FillRule,
     pub cut: bool,
 }
+/// What of a part is one body: all of it, or a single letter that was set by hand.
+struct Mark {
+    path: Path,
+    /// How much higher than the rest its middle stands, in millimetres.
+    lift: f32,
+    /// How much higher yet for each millimetre to the right and down.
+    lean: [f32; 2],
+    /// It is not meant to print, but may touch under a heavy hand.
+    low: bool,
+    /// What lies lower is hidden: a wheel shows little of the digits beside the one in use.
+    hidden: f32,
+}
+impl Mark {
+    fn level(path: Path) -> Self {
+        Self {
+            path,
+            lift: 0.,
+            lean: [0.; 2],
+            low: false,
+            hidden: f32::MIN,
+        }
+    }
+}
+fn rule(p: &Part) -> FillRule {
+    match p.kind {
+        Kind::Picture => FillRule::EvenOdd,
+        _ => FillRule::Winding,
+    }
+}
+/// The drawing: each part that has anything to show, as it is meant to print.
 pub fn pieces(design: &Design) -> Vec<Piece> {
     let parts = design.parts.iter();
     parts
         .filter_map(|p| {
+            let marks = marks(design, p).into_iter();
             Some(Piece {
                 id: p.id.clone(),
-                path: part(design, p)?,
-                rule: match p.kind {
-                    Kind::Picture => FillRule::EvenOdd,
-                    _ => FillRule::Winding,
-                },
+                path: join(marks.filter(|m| !m.low).map(|m| Some(m.path)))?,
+                rule: rule(p),
                 cut: p.cut,
             })
         })
@@ -156,8 +184,18 @@ fn join(paths: impl IntoIterator<Item = Option<Path>>) -> Option<Path> {
     }
     all.finish()
 }
+fn place(p: &Part) -> Transform {
+    Transform::from_rotate(p.angle).post_translate(p.x, p.y)
+}
+fn marks(design: &Design, p: &Part) -> Vec<Mark> {
+    match p.kind {
+        Kind::Date | Kind::Number => letters(p),
+        Kind::Text if p.typeset => letters(p),
+        _ => part(design, p).map(Mark::level).into_iter().collect(),
+    }
+}
 fn part(design: &Design, p: &Part) -> Option<Path> {
-    let place = Transform::from_rotate(p.angle).post_translate(p.x, p.y);
+    let place = place(p);
     match p.kind {
         Kind::Plate => edge(design, p.inset),
         Kind::Ring => {
@@ -176,7 +214,7 @@ fn part(design: &Design, p: &Part) -> Option<Path> {
             }
         }
         Kind::Arc => arc(design, p),
-        Kind::Text => text(p)?.transform(place),
+        Kind::Text | Kind::Date | Kind::Number => text(p)?.transform(place),
         Kind::Line => lines(p)?.transform(place),
         Kind::Sign => {
             sign(&p.sign)?.transform(Transform::from_scale(p.size, p.size).post_concat(place))
@@ -198,11 +236,15 @@ fn part(design: &Design, p: &Part) -> Option<Path> {
         }
     }
 }
-fn text(p: &Part) -> Option<Path> {
+/// Where each letter of a part goes: the letter, its row, its place in the row, and how it is
+/// pressed together and moved. Before it is turned and moved with its part.
+fn rows(p: &Part) -> Option<Vec<(char, usize, usize, Transform)>> {
     let font = font::named(&p.font)?;
-    let rows: Vec<&str> = p.label.lines().collect();
+    let words = wheels::words(p);
+    let rows: Vec<&str> = words.lines().collect();
     let first = (p.size - (rows.len() as f32 - 1.) * p.leading) / 2.;
-    let letters = rows.iter().enumerate().flat_map(|(i, row)| {
+    let mut all = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
         let wide = font.width(row, p.size, p.spacing);
         let squeeze = if p.room > 0. && wide > p.room {
             p.room / wide
@@ -216,13 +258,123 @@ fn text(p: &Part) -> Option<Path> {
             Align::End => -wide,
         };
         let y = first + i as f32 * p.leading;
-        row.chars().map(move |ch| {
-            let at = Transform::from_scale(squeeze, 1.).post_translate(x, y);
+        for (j, ch) in row.chars().enumerate() {
+            all.push((
+                ch,
+                i,
+                j,
+                Transform::from_scale(squeeze, 1.).post_translate(x, y),
+            ));
             x += (font.advance(ch, p.size) + p.spacing) * squeeze;
-            font.letter(ch, p.size, at)
-        })
+        }
+    }
+    Some(all)
+}
+fn text(p: &Part) -> Option<Path> {
+    let font = font::named(&p.font)?;
+    join(
+        rows(p)?
+            .into_iter()
+            .map(|(ch, _, _, at)| font.letter(ch, p.size, at)),
+    )
+}
+/// Letters set one by one, and the digits on the wheels of a date or a number. Each stands a
+/// little as it likes, and the same each time: it is the stamp that is uneven, not the hand.
+fn letters(p: &Part) -> Vec<Mark> {
+    let (Some(font), Some(rows)) = (font::named(&p.font), rows(p)) else {
+        return Vec::new();
+    };
+    let place = place(p);
+    let own = p.id.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
     });
-    join(letters)
+    let wheel = p.kind != Kind::Text;
+    let (mut all, mut lowered) = (Vec::new(), Vec::new());
+    let mut ends: Vec<[f32; 3]> = Vec::new();
+    for (count, (ch, row, column, at)) in rows.into_iter().enumerate() {
+        let chance = |salt: u32| {
+            let mixed = own ^ (ch as u32).wrapping_mul(0x9e37_79b1);
+            let mixed = mixed ^ ((row * 64 + column) as u32 * 16 + salt).wrapping_mul(0x85eb_ca77);
+            let mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x2c1b_3c6d);
+            ((mixed >> 11) & 1023) as f32 / 511.5 - 1.
+        };
+        let wide = font.advance(ch, p.size) * at.sx;
+        let middle = [at.tx + wide / 2., at.ty - p.size / 2.];
+        let much = p.play * (p.size / 3.).clamp(0.6, 1.6);
+        // Wheels only turn, so their digits go up and down; single letters do what they like.
+        let moved = [
+            if wheel { 0.02 } else { 0.07 } * chance(1) * much,
+            0.13 * chance(2) * much,
+        ];
+        let turned = if wheel { 0. } else { 2.6 * chance(3) * p.play };
+        let over = if !wheel && usize::from(p.flip) == count + 1 {
+            180.
+        } else {
+            0.
+        };
+        let put = |at: Transform, [x, y]: [f32; 2]| {
+            at.post_concat(Transform::from_rotate_at(
+                turned + over,
+                middle[0],
+                middle[1],
+            ))
+            .post_translate(moved[0] + x, moved[1] + y)
+            .post_concat(place)
+        };
+        let lift = -0.09 * p.play * chance(4).abs();
+        let lean = match wheel {
+            true => [0.; 2],
+            false => [5, 6].map(|i| 0.03 * p.play * chance(i)),
+        };
+        if let Some(path) = font.letter(ch, p.size, put(at, [0.; 2])) {
+            all.push(Mark {
+                lift,
+                lean,
+                ..Mark::level(path)
+            });
+        }
+        if let (true, true, Some(digit)) = (p.edges, wheel, ch.to_digit(10)) {
+            // The digits before and after it go down around the wheel.
+            for (next, way) in [((digit + 9) % 10, -1f32), ((digit + 1) % 10, 1.)] {
+                let next = char::from_digit(next, 10).unwrap_or('0');
+                let far = way * 1.4 * p.size;
+                if let Some(path) = font.letter(next, p.size, put(at, [0., far])) {
+                    let (sin, cos) = p.angle.to_radians().sin_cos();
+                    // Its near side is a sixth of a millimetre lower, its middle far more.
+                    let steep = -0.3 * way;
+                    lowered.push(Mark {
+                        path,
+                        lift: -0.17 - 0.15 * p.size,
+                        lean: [-steep * sin, steep * cos],
+                        low: true,
+                        hidden: -0.17 - 0.09 * p.size,
+                    });
+                }
+            }
+        }
+        match ends.get_mut(row) {
+            Some(end) => end[1] = at.tx + wide,
+            None => ends.push([at.tx, at.tx + wide, at.ty]),
+        }
+    }
+    if p.edges && !wheel {
+        // The rails that hold a row of letters.
+        for [left, right, foot] in ends {
+            for y in [foot + 0.42 * p.size, foot - 1.42 * p.size] {
+                let bar = Rect::from_ltrb(left - 1., y - 0.14, right + 1., y + 0.14);
+                let bar = bar
+                    .map(PathBuilder::from_rect)
+                    .and_then(|b| b.transform(place));
+                lowered.extend(bar.map(|path| Mark {
+                    lift: -0.19,
+                    low: true,
+                    ..Mark::level(path)
+                }));
+            }
+        }
+    }
+    lowered.append(&mut all);
+    lowered
 }
 fn lines(p: &Part) -> Option<Path> {
     let (half, top) = (p.length / 2., -(f32::from(p.rows) - 1.) * p.leading / 2.);
@@ -436,21 +588,110 @@ fn sign(id: &str) -> Option<Path> {
     }
     path.finish()
 }
-/// What of the face stands up, from 0 to 1 by rows of points. `at` puts the middle of the stamp
-/// somewhere on them, with its turn and scale.
+/// Gives `each` the points that a path covers and how much of them.
+fn cover(
+    path: &Path,
+    rule: FillRule,
+    [width, height]: [u32; 2],
+    at: Transform,
+    mut each: impl FnMut(usize, [f32; 2], f32),
+) -> Result<(), String> {
+    let Some(b) = path.bounds().transform(at) else {
+        return Ok(());
+    };
+    // Only where it is: a stamp may have hundreds of letters.
+    let from = |v: f32, most: u32| (v.floor() - 1.).clamp(0., most as f32) as u32;
+    let to = |v: f32, most: u32| (v.ceil() + 1.).clamp(0., most as f32) as u32;
+    let (left, top) = (from(b.left(), width), from(b.top(), height));
+    let (right, foot) = (to(b.right(), width), to(b.bottom(), height));
+    if left >= right || top >= foot {
+        return Ok(());
+    }
+    let (wide, high) = (right - left, foot - top);
+    let mut mask = Mask::new(wide, high).ok_or("the picture is too large")?;
+    let moved = at.post_translate(-(left as f32), -(top as f32));
+    mask.fill_path(path, rule, true, moved);
+    for (i, m) in mask.data().iter().enumerate().filter(|(_, m)| **m > 0) {
+        let (x, y) = (left + i as u32 % wide, top + i as u32 / wide);
+        let place = [x as f32 + 0.5, y as f32 + 0.5];
+        each((y * width + x) as usize, place, f32::from(*m) / 255.);
+    }
+    Ok(())
+}
+/// What of the drawing is inked, from 0 to 1 by rows of points. `at` puts the middle of the
+/// stamp somewhere on them, with its turn and scale.
 pub fn face(pieces: &[Piece], width: u32, height: u32, at: Transform) -> Result<Vec<f32>, String> {
-    let large = "the picture is too large";
     let mut all = vec![0f32; width as usize * height as usize];
-    let mut mask = Mask::new(width, height).ok_or(large)?;
     for piece in pieces {
-        mask.clear();
-        mask.fill_path(&piece.path, piece.rule, true, at);
-        for (v, m) in all.iter_mut().zip(mask.data()) {
-            let m = f32::from(*m) / 255.;
-            *v = if piece.cut { *v * (1. - m) } else { v.max(m) };
-        }
+        cover(&piece.path, piece.rule, [width, height], at, |i, _, m| {
+            all[i] = if piece.cut {
+                all[i] * (1. - m)
+            } else {
+                all[i].max(m)
+            };
+        })?;
     }
     Ok(all)
+}
+/// The stamp as a body, as `suviy_ink::Face` has it.
+pub struct Solid {
+    pub stands: Vec<f32>,
+    pub lift: Vec<f32>,
+    pub ground: Vec<f32>,
+}
+/// With `rim` millimetres of rubber around the stamp.
+pub fn solid(
+    design: &Design,
+    rim: f32,
+    width: u32,
+    height: u32,
+    at: Transform,
+) -> Result<Solid, String> {
+    let count = width as usize * height as usize;
+    let size = [width, height];
+    let (mut stands, mut lift, mut ground) =
+        (vec![0f32; count], vec![0f32; count], vec![0f32; count]);
+    let back = at.invert().ok_or("the stamp has no size")?;
+    let larger = Design {
+        shape: design.shape,
+        width: design.width + 2. * rim,
+        height: design.height + 2. * rim,
+        corner: design.corner + rim,
+        ..Design::default()
+    };
+    if let Some(path) = edge(&larger, 0.) {
+        cover(&path, FillRule::Winding, size, at, |i, _, m| ground[i] = m)?;
+    }
+    for p in &design.parts {
+        for mark in marks(design, p) {
+            let b = mark.path.bounds();
+            let middle = [(b.left() + b.right()) / 2., (b.top() + b.bottom()) / 2.];
+            cover(&mark.path, rule(p), size, at, |i, [x, y], m| {
+                if p.cut {
+                    stands[i] *= 1. - m;
+                    return;
+                }
+                let (x, y) = (
+                    back.sx * x + back.kx * y + back.tx - middle[0],
+                    back.ky * x + back.sy * y + back.ty - middle[1],
+                );
+                let own = mark.lift + mark.lean[0] * x + mark.lean[1] * y;
+                if mark.low && (own < mark.hidden || ground[i] < 0.5) {
+                    return;
+                }
+                // Of two bodies in one place the higher is met first.
+                if stands[i] < 0.5 && m > stands[i] || m >= 0.5 && own > lift[i] {
+                    lift[i] = own;
+                }
+                stands[i] = stands[i].max(m);
+            })?;
+        }
+    }
+    Ok(Solid {
+        stands,
+        lift,
+        ground,
+    })
 }
 pub fn info(design: &Design) -> Result<Value, String> {
     let (w, h) = (design.width / 2. + 0.05, design.height / 2. + 0.05);
@@ -514,17 +755,16 @@ pub fn at(design: &Design, x: f32, y: f32) -> Option<String> {
         }
         least
     };
-    let pieces = pieces(design);
-    let all = pieces
-        .iter()
-        .zip(design.parts.iter().filter(|p| part(design, p).is_some()));
     let mut best: Option<(f32, String)> = None;
-    for (piece, part) in all {
+    for piece in pieces(design) {
+        let Some(part) = design.parts.iter().find(|p| p.id == piece.id) else {
+            continue;
+        };
         let b = piece.path.bounds();
         let inside = (b.left()..=b.right()).contains(&x) && (b.top()..=b.bottom()).contains(&y);
         // Between the letters of a word it is the word still, and a plate is under everything.
         let most = match part.kind {
-            Kind::Text | Kind::Sign | Kind::Picture if inside => 0.3,
+            Kind::Text | Kind::Date | Kind::Number | Kind::Sign | Kind::Picture if inside => 0.3,
             Kind::Plate if inside => NEAR,
             _ => f32::MAX,
         };

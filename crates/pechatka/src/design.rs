@@ -1,5 +1,5 @@
 //! The drawing of a stamp: its shape, and the parts on it.
-use crate::{draw, font, templates, trace};
+use crate::{draw, font, templates, trace, wheels};
 use rukopys_kernel::{
     arguments,
     fields::{choice, field, number, patched, schema, tidy},
@@ -33,6 +33,10 @@ pub enum Kind {
     Arc,
     #[default]
     Text,
+    /// Today, or another day.
+    Date,
+    /// A number that goes on after each print.
+    Number,
     Line,
     Sign,
     Picture,
@@ -92,6 +96,24 @@ pub struct Part {
     pub sign: String,
     /// Cut out of what is under it.
     pub cut: bool,
+    /// A text is set of single letters.
+    pub typeset: bool,
+    /// How unevenly letters and wheels stand.
+    pub play: f32,
+    /// Which letter stands on its head, counted from 1; 0 for none.
+    pub flip: u16,
+    /// Rails of a row, or the digits beside the ones in use, may touch.
+    pub edges: bool,
+    /// As 2027-01-02; empty for today.
+    pub date: String,
+    pub format: String,
+    /// The number of the next print, and how many digits it has.
+    pub next: u32,
+    pub digits: u8,
+    /// How much it goes on, after how many prints with the same number, and how many were made.
+    pub step: u32,
+    pub repeat: u8,
+    pub done: u8,
     /// The edges of a picture, one unit high.
     pub outline: Vec<Vec<[f32; 2]>>,
 }
@@ -120,6 +142,17 @@ impl Default for Part {
             rows: 1,
             sign: "star".into(),
             cut: false,
+            typeset: false,
+            play: 0.4,
+            flip: 0,
+            edges: true,
+            date: String::new(),
+            format: "month".into(),
+            next: 1,
+            digits: 6,
+            step: 1,
+            repeat: 1,
+            done: 0,
             outline: Vec::new(),
         }
     }
@@ -178,7 +211,20 @@ impl Design {
             }
             let font =
                 font::named(&p.font).ok_or_else(|| of(format!("there is no font {}", p.font)))?;
-            if let Some(sign) = p.label.chars().find(|&c| c != '\n' && !font.has(c)) {
+            wheels::date(&p.date).map_err(of)?;
+            if !wheels::FORMATS.iter().any(|f| f.0 == p.format) {
+                return Err(of(format!("a date cannot be written as {}", p.format)));
+            }
+            if !(1..=9).contains(&p.digits) || p.next >= 10u32.pow(p.digits.into()) {
+                return Err(of(
+                    "a number has up to 9 digits, and next must fit in them".into()
+                ));
+            }
+            if p.step > 1000 || !(1..=12).contains(&p.repeat) || p.done > 12 {
+                return Err(of("step goes to 1000, repeat from 1 to 12".into()));
+            }
+            let words = wheels::words(p) + &p.label;
+            if let Some(sign) = words.chars().find(|&c| c != '\n' && !font.has(c)) {
                 return Err(of(format!("the typeface has no {sign:?}")));
             }
             if !draw::SIGNS.iter().any(|s| s.0 == p.sign) {
@@ -198,6 +244,7 @@ impl Design {
                 ("width", p.width, [0.1, 6.]),
                 ("length", p.length, [0.5, 120.]),
                 ("rows", p.rows.into(), [1., 12.]),
+                ("play", p.play, [0., 1.]),
             ];
             for (name, v, range) in ranges {
                 within(name, v, range).map_err(of)?;
@@ -242,7 +289,7 @@ pub fn read(state: &State) -> Result<Design, String> {
     state.read(SLICE)
 }
 /// What a part may be: its id, title, icon, and what an agent is told.
-const KINDS: [(&str, &str, &str, &str); 7] = [
+const KINDS: [(&str, &str, &str, &str); 9] = [
     (
         "ring",
         "Обідок",
@@ -268,6 +315,18 @@ const KINDS: [(&str, &str, &str, &str); 7] = [
         "line.diagonal",
         "one or more straight or wavy lines",
     ),
+    (
+        "date",
+        "Дата",
+        "calendar",
+        "a date on bands: today if date is empty",
+    ),
+    (
+        "number",
+        "Номер",
+        "number",
+        "a number on wheels that goes on after each print: label is what stands before it",
+    ),
     ("sign", "Знак", "star.fill", "a small ornament"),
     (
         "picture",
@@ -276,7 +335,7 @@ const KINDS: [(&str, &str, &str, &str); 7] = [
         "a picture of one's own, added with design_picture",
     ),
 ];
-pub fn kinds() -> [&'static str; 7] {
+pub fn kinds() -> [&'static str; 9] {
     KINDS.map(|k| k.0)
 }
 fn fields() -> [Vec<Value>; 2] {
@@ -348,16 +407,29 @@ fn fields() -> [Vec<Value>; 2] {
             mm(0., 20., 0.5),
         ),
     ];
-    const WORDS: &[&str] = &["arc", "text"];
-    const FREE: &[&str] = &["text", "line", "sign", "picture"];
+    const WORDS: &[&str] = &["arc", "text", "number"];
+    const SET: &[&str] = &["arc", "text", "date", "number"];
+    const ROWS: &[&str] = &["text", "date", "number"];
+    const FREE: &[&str] = &["text", "date", "number", "line", "sign", "picture"];
+    let count = |low: u32, high: u32| json!({"kind": "count", "min": low, "max": high});
     let part = vec![
+        only(field("date", "calendar", "Дата", "День", "As 2027-01-02, or empty for the day it is printed", json!({"kind": "date"})), &["date"]),
+        only(field("format", "calendar.badge.clock", "Дата", "Як записати", "How the date is written", choice(&wheels::FORMATS)), &["date"]),
+        only(field("next", "number", "Номер", "Наступний номер", "The number of the next print. design_advance makes it go on", json!({"kind": "digits", "min": 0, "max": 999_999_999})), &["number"]),
+        only(field("digits", "textformat.123", "Номер", "Скільки цифр", "Zeros stand before a shorter number", count(1, 9)), &["number"]),
+        only(field("step", "plus.forwardslash.minus", "Номер", "Крок", "How much the number goes on", count(0, 1000)), &["number"]),
+        only(field("repeat", "repeat", "Номер", "Відбитків з одним номером", "How many prints have the same number before it goes on", count(1, 12)), &["number"]),
         only(field("label", "textformat", "Напис", "Напис", "The words; a text may have several rows", json!({"kind": "long"})), WORDS),
-        only(field("font", "character", "Напис", "Шрифт", "The typeface", choice(&font::list())), WORDS),
-        only(field("size", "textformat.size", "Напис", "Висота", "The height of a capital letter, a sign or a picture, in millimetres", mm(0.8, 60., 0.1)), &["arc", "text", "sign", "picture"]),
-        only(field("spacing", "arrow.left.and.right.text.vertical", "Напис", "Розрядка", "More room between letters, in millimetres", mm(-1., 5., 0.05)), WORDS),
+        only(field("font", "character", "Напис", "Шрифт", "The typeface", choice(&font::list())), SET),
+        only(field("size", "textformat.size", "Напис", "Висота", "The height of a capital letter, a sign or a picture, in millimetres", mm(0.8, 60., 0.1)), &["arc", "text", "date", "number", "sign", "picture"]),
+        only(field("spacing", "arrow.left.and.right.text.vertical", "Напис", "Розрядка", "More room between letters, in millimetres", mm(-1., 5., 0.05)), SET),
         only(field("leading", "arrow.up.and.down.text.horizontal", "Напис", "Крок рядків", "From one row to the next, in millimetres", mm(1., 30., 0.1)), &["text", "line"]),
-        only(field("align", "text.aligncenter", "Напис", "Вирівнювання", "How its rows stand to each other and to x", aligns), &["text"]),
-        only(field("room", "arrow.right.and.line.vertical.and.arrow.left", "Напис", "Не ширше ніж", "Wider rows are pressed together to this many millimetres; 0 for no limit", mm(0., 120., 0.5)), &["text"]),
+        only(field("align", "text.aligncenter", "Напис", "Вирівнювання", "How its rows stand to each other and to x", aligns), ROWS),
+        only(field("room", "arrow.right.and.line.vertical.and.arrow.left", "Напис", "Не ширше ніж", "Wider rows are pressed together to this many millimetres; 0 for no limit", mm(0., 120., 0.5)), ROWS),
+        only(field("typeset", "square.grid.3x1.below.line.grid.1x2", "Набір", "Набрати з літер", "Single rubber letters in a holder: each stands a little askew, higher or lower", switch()), &["text"]),
+        only(field("play", "arrow.up.and.down.and.arrow.left.and.right", "Набір", "Нерівність", "How unevenly set letters, or the digits on wheels, stand", number(0., 1., 0.01, "")), ROWS),
+        only(field("edges", "rectangle.split.1x2", "Набір", "Сусіднє може торкнутися", "The rails that hold letters, or the next digits on the wheels, stand a little lower: they print under a heavy hand", switch()), ROWS),
+        only(field("flip", "arrow.up.arrow.down", "Набір", "Догори дриґом літера №", "Which letter of a typeset text was put in upside down; 0 for none", count(0, 400)), &["text"]),
         only(field("sign", "star", "Знак", "Знак", "Which ornament", choice(&signs)), &["sign"]),
         only(field("style", "scribble.variable", "Лінія", "Вигляд", "How the line is drawn", styles), &["ring", "line"]),
         only(field("width", "lineweight", "Лінія", "Товщина", "Of the line, in millimetres", mm(0.1, 6., 0.05)), &["ring", "line"]),
@@ -404,6 +476,16 @@ struct Take {
 struct Place {
     x: f32,
     y: f32,
+}
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Turn {
+    prints: usize,
+}
+impl Default for Turn {
+    fn default() -> Self {
+        Self { prints: 1 }
+    }
 }
 pub struct Designs;
 impl Module for Designs {
@@ -501,6 +583,12 @@ impl Module for Designs {
                 effect: Effect::Change,
             },
             Command {
+                name: "design_advance",
+                about: "Turns the wheels of all numbers as after so many prints. export_picture does not do it by itself: call this once the prints are kept.",
+                input: of(json!({"prints": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 1}}), json!([])),
+                effect: Effect::Change,
+            },
+            Command {
                 name: "design_remove",
                 about: "Removes parts.",
                 input: of(json!({"ids": ids}), json!(["ids"])),
@@ -519,7 +607,8 @@ impl Module for Designs {
         let mut told = json!({});
         match command {
             "design_get" => {
-                let mut all = state.get(SLICE).clone();
+                // A file of an earlier version may lack what parts have now.
+                let mut all = tidy(&design)?;
                 for part in all["parts"].as_array_mut().into_iter().flatten() {
                     let lines = part["outline"].as_array().into_iter().flatten();
                     let count: usize = lines.filter_map(Value::as_array).map(Vec::len).sum();
@@ -584,6 +673,18 @@ impl Module for Designs {
                 }
                 let at = design.at(id)?;
                 design.parts[at] = patched(&design.parts[at], patch)?;
+            }
+            "design_advance" => {
+                let Turn { prints } = arguments(args)?;
+                if !(1..=10_000).contains(&prints) {
+                    return Err("prints goes from 1 to 10000".into());
+                }
+                if !design.counts() {
+                    return Err("there is no number on the stamp".into());
+                }
+                design = design.after(prints);
+                let numbers = design.parts.iter().filter(|p| p.kind == Kind::Number);
+                told = json!({"next": numbers.map(wheels::words).collect::<Vec<_>>()});
             }
             "design_remove" => {
                 let Ids { ids, .. } = arguments(args)?;

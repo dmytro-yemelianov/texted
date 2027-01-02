@@ -16,6 +16,7 @@ mod path;
 mod pencil;
 mod plane;
 mod random;
+mod relief;
 mod stamp;
 pub use backing::{Backing, Surface};
 pub use ballpoint::{Ballpoint, Refill};
@@ -25,6 +26,7 @@ pub use palm::{Grip, Loose, Palm, Timed};
 pub use paper::{Sheet, Stock};
 pub use path::{Felt, Hand};
 pub use pencil::Pencil;
+pub use relief::{Face, Relief};
 pub use stamp::{Rubber, Stamp};
 
 /// One movement of a tool without lifting it: `x`, `y` and the width of its line there.

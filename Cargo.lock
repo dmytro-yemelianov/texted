@@ -1572,6 +1572,7 @@ name = "pechatka"
 version = "0.5.0"
 dependencies = [
  "jpeg-encoder",
+ "libc",
  "png 0.18.1",
  "rukopys-kernel",
  "serde",

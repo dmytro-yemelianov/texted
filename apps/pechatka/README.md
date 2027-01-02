@@ -20,7 +20,13 @@ It needs macOS 15. The build is signed for this Mac only.
 
 **Відбиток** is the print. Rubber may be cut by laser, of polymer, of foam, of linoleum or brass, new or crumbled. Ink is on water, alcohol or oil, or with pigment; the pad may be dry or dripping, and each print after it is paler. The hand presses, leans, slips or touches twice. Paper and what lies under it are those of Rukopys. How all this behaves is in [suviy-ink](../../crates/suviy-ink/README.md#a-rubber-stamp).
 
-**Гума** is the face of the stamp itself, mirrored, with ink on it.
+**Гума** is the stamp itself as a body, mirrored, with ink on it. It is turned with the mouse and brought nearer with a pinch. **Під тиском** squeezes it as the paper does, and colours show what each place carries. It is the same relief that prints: letters that stand higher print darker, and if the ground is shallow or the hand heavy, the ground prints too.
+
+### Stamps that change
+
+**Дата** is a date on bands: always today's, or a day you choose, written in six ways. **Номер** is a numerator with a prefix, a step, up to nine digits, and as many prints with one number as you like. It goes on with each new print and after each export; a run of prints has numbers in a row, and the file keeps where it stopped. On both, the digits stand a little unevenly, and the edges of those beside them on the wheel may touch.
+
+A text may be **set of single letters**: each stands a little askew, higher or lower, the rails that hold them print under a heavy hand, and one letter may be put in upside down.
 
 Whatever there is to choose is shown as a picture with its name below: the sides of the stamp, its parts, samples, typefaces, rubbers, inks, papers. They are made by the same modules; agents get them with `look_choices`.
 
@@ -45,10 +51,10 @@ The samples bear made-up names. There is no coat of arms among the ornaments, an
 claude mcp add pechatka -- '/Applications/Pechatka.app/Contents/MacOS/pechatka-mcp'
 ```
 
-A good order is `design_template` or `design_add`, `look_design`, `print_preset`, `look_print` with `zoom`, `export_picture`. The rest is as [in Rukopys](../rukopys/README.md#agents); the trial folder is `PECHATKA_FOLDER`.
+A good order is `design_template` or `design_add`, `look_design`, `print_preset`, `look_print` with `zoom`, `export_picture`, and `design_advance` once numbered prints are kept. The rest is as [in Rukopys](../rukopys/README.md#agents); the trial folder is `PECHATKA_FOLDER`.
 
 ## Limits
 
 - Up to 80 parts, 100 mm a side. Words go along round and oval edges only.
 - Traced pictures have one tone: no halftones.
-- The numbers behind rubber and ink are chosen by eye, not measured.
+- The numbers behind rubber and ink are chosen by eye, not measured. The rubber is reckoned as springs that pull at each other, not as a true solid.

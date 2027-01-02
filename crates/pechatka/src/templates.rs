@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 /// The id, the title and what makes it.
 type Template = (&'static str, &'static str, fn() -> Value);
-pub const ALL: [Template; 8] = [
+pub const ALL: [Template; 10] = [
     ("company", "Кругла фірмова", company),
     ("personal", "Особиста майстра", personal),
     ("paid", "«Оплачено»", paid),
@@ -12,6 +12,8 @@ pub const ALL: [Template; 8] = [
     ("received", "Вхідний із датою", received),
     ("references", "Трикутна «Для довідок»", references),
     ("exlibris", "Екслібрис", exlibris),
+    ("numbering", "Нумератор", numbering),
+    ("typeset", "Набірний штамп", typeset),
     ("postmark", "Поштовий штемпель", postmark),
 ];
 pub fn get(id: &str) -> Result<Design, String> {
@@ -62,9 +64,9 @@ fn received() -> Value {
         {"id": "name", "kind": "text", "label": "МАЙСТЕРНЯ «ЗЕЛЕНИЙ РАВЛИК»", "font": "narrow_bold", "size": 2.3, "y": -9.9, "room": 46},
         {"id": "line1", "kind": "line", "y": -7, "length": 48.8, "width": 0.3},
         {"id": "word", "kind": "text", "label": "ОТРИМАНО", "size": 3.1, "y": -3.3, "spacing": 0.5},
-        {"id": "date", "kind": "text", "label": "02 СІЧ 2027", "font": "mono", "size": 4, "y": 3.5, "spacing": 0.3},
+        {"id": "date", "kind": "date", "font": "mono", "size": 3.4, "y": 3, "spacing": 0.3},
         {"id": "line2", "kind": "line", "y": 7.6, "length": 48.8, "width": 0.3},
-        {"id": "number", "kind": "text", "label": "Вх. № ____________", "font": "sans", "size": 2.1, "x": -22, "y": 10.3, "align": "start"}
+        {"id": "number", "kind": "number", "label": "Вх. № ", "font": "mono", "size": 2.4, "y": 10.6}
     ]})
 }
 fn references() -> Value {
@@ -95,8 +97,18 @@ fn postmark() -> Value {
         {"id": "inner", "kind": "ring", "inset": 4.6, "width": 0.3},
         {"id": "town", "kind": "arc", "inset": 1.35, "size": 2.3, "label": "ВИГАДАНЕ", "font": "sans", "spread": 130},
         {"id": "post", "kind": "arc", "inset": 1.35, "size": 2.3, "label": "ПОШТА МРІЙ", "font": "sans", "at": 180, "foot": true, "spread": 130},
-        {"id": "date", "kind": "text", "label": "02.01.27", "font": "mono", "size": 2.5, "room": 15},
+        {"id": "date", "kind": "date", "format": "short", "font": "mono", "size": 2.5, "room": 15, "edges": false},
         {"id": "hour", "kind": "text", "label": "14", "font": "mono", "size": 2, "y": -4.6},
         {"id": "star", "kind": "sign", "size": 2, "y": 4.8}
+    ]})
+}
+fn numbering() -> Value {
+    json!({"title": "Нумератор", "shape": "rect", "width": 34, "height": 12, "corner": 0.5, "parts": [
+        {"id": "number", "kind": "number", "label": "№ ", "font": "mono", "size": 4.6, "spacing": 0.3, "play": 0.6}
+    ]})
+}
+fn typeset() -> Value {
+    json!({"title": "Набірний", "shape": "rect", "width": 46, "height": 20, "corner": 0.5, "parts": [
+        {"id": "words", "kind": "text", "label": "ЗРАЗКОВА КНИГАРНЯ\nвул. Вигадана, 7\nтел. 000-00-00", "font": "serif_bold", "size": 2.3, "leading": 5.6, "room": 42, "typeset": true, "play": 0.7}
     ]})
 }

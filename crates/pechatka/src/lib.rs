@@ -16,9 +16,11 @@ mod export;
 mod font;
 mod look;
 mod print;
+mod solid;
 mod templates;
 mod tiles;
 mod trace;
+mod wheels;
 use rukopys_kernel::Module;
 pub use rukopys_kernel::{App, Call, Host};
 

@@ -45,7 +45,7 @@ impl Module for Export {
         vec![
             Command {
                 name: "export_picture",
-                about: "The print as a picture in true size: on its paper, or with clear = true the ink alone on nothing. With count there are several files, name-01 and on, each pressed a little differently.",
+                about: "The print as a picture in true size: on its paper, or with clear = true the ink alone on nothing. With count there are several files, name-01 and on, each pressed a little differently, and numbers go on from one to the next. The stamp itself stays at its number: call design_advance with the count when they are kept.",
                 input: json!({"type": "object", "additionalProperties": false, "required": ["path"], "properties": {
                     "path": {"type": "string", "description": "A full path that ends in .png or .jpg; clear needs .png"},
                     "replace": replace,
@@ -112,7 +112,7 @@ impl Module for Export {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("png"));
             for (i, path) in paths.iter().enumerate() {
-                let points = printed(&design, &print.after(i), wish.dpi, wish.clear)?;
+                let points = printed(&design.after(i), &print.after(i), wish.dpi, wish.clear)?;
                 let data = match png_wanted {
                     true => png(&points, wish.dpi / 25.4)?,
                     false => jpeg(&points, wish.dpi)?,

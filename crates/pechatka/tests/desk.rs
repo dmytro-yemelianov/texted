@@ -239,3 +239,150 @@ fn every_choice_has_a_picture_of_its_own() {
         assert_eq!(seen.len(), ids.len(), "{of}: two look the same");
     }
 }
+fn add(host: &Host, part: Value) -> Result<Value, String> {
+    done(host, "design_template", json!({"template": "typeset"}));
+    done(host, "design_remove", json!({"ids": ["words"]}));
+    ask(host, "design_add", json!({"parts": [part]}))
+}
+fn next(host: &Host) -> Value {
+    done(host, "design_get", json!({}))["parts"][0]["next"].clone()
+}
+#[test]
+fn a_number_goes_on_and_comes_around() {
+    let host = open().unwrap();
+    let number = json!({"id": "n", "kind": "number", "next": 97, "digits": 2, "repeat": 2});
+    add(&host, number).unwrap();
+    let on = |prints: u32| done(&host, "design_advance", json!({"prints": prints}));
+    on(1);
+    assert_eq!(next(&host), 97, "each number is printed twice");
+    on(1);
+    assert_eq!(next(&host), 98);
+    assert_eq!(
+        on(4)["next"],
+        json!(["00"]),
+        "after 99 the wheels begin again"
+    );
+    done(&host, "desk_undo", json!({}));
+    assert_eq!(next(&host), 98);
+    let long = json!({"id": "n", "kind": "number", "next": 100, "digits": 2});
+    assert!(add(&host, long).is_err());
+    add(&host, json!({"id": "t", "kind": "text", "label": "А"})).unwrap();
+    assert!(ask(&host, "design_advance", json!({})).is_err());
+}
+#[test]
+fn a_date_is_a_real_day() {
+    let host = open().unwrap();
+    let date = |day: &str, format: &str| {
+        add(
+            &host,
+            json!({"id": "d", "kind": "date", "date": day, "format": format}),
+        )
+    };
+    for day in ["", "2028-02-29", "2027-12-31"] {
+        date(day, "roman").unwrap_or_else(|e| panic!("{day}: {e}"));
+    }
+    for day in [
+        "2027-02-29",
+        "2027-13-01",
+        "2027-1-2",
+        "tomorrow",
+        "0000-01-01",
+    ] {
+        assert!(date(day, "dots").is_err(), "{day}");
+    }
+    assert!(date("", "backwards").is_err());
+}
+#[test]
+fn rails_touch_only_under_a_heavy_hand() {
+    let host = open().unwrap();
+    done(&host, "design_template", json!({"template": "typeset"}));
+    let dark = || {
+        let file = picture(&host, "look_print");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(file))
+            .read_info()
+            .unwrap();
+        let mut data = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut data).unwrap();
+        let points = data.chunks_exact(info.color_type.samples());
+        points.filter(|p| p[0] < 150).count() as f64
+    };
+    // How much more ink there is with the rails than without them.
+    let more = |press: f64| {
+        let hand = json!({"press": press, "dirt": 0, "wear": 0});
+        done(&host, "print_set", hand);
+        let [with, without] = [true, false].map(|edges| {
+            done(
+                &host,
+                "design_change",
+                json!({"id": "words", "edges": edges}),
+            );
+            dark()
+        });
+        with / without
+    };
+    let (light, heavy) = (more(0.6), more(2.));
+    assert!(light < 1.05 && heavy > 1.06, "{light} {heavy}");
+}
+#[test]
+fn a_file_of_an_earlier_version_gets_what_it_lacks() {
+    let host = open().unwrap();
+    done(&host, "design_template", json!({"template": "exlibris"}));
+    let path = place("early.pechatka");
+    done(&host, "file_save", json!({"path": path}));
+    let all = |host: &Host| ["design_get", "print_get"].map(|c| done(host, c, json!({})));
+    let mut file: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    fn forget(v: &mut Value) {
+        match v {
+            Value::Object(all) => {
+                for key in ["depth", "digits", "play", "edges", "repeat"] {
+                    all.remove(key);
+                }
+                all.values_mut().for_each(forget);
+            }
+            Value::Array(all) => all.iter_mut().for_each(forget),
+            _ => {}
+        }
+    }
+    forget(&mut file);
+    fs::write(&path, file.to_string()).unwrap();
+    let other = open().unwrap();
+    done(&other, "file_open", json!({"path": path}));
+    assert_eq!(all(&host), all(&other));
+}
+#[test]
+fn the_rubber_is_seen_from_any_side_and_under_pressure() {
+    let host = open().unwrap();
+    done(&host, "design_template", json!({"template": "company"}));
+    let look = |args: Value| {
+        let call = Call {
+            command: "look_rubber".into(),
+            args,
+            ..Call::default()
+        };
+        host.call(call).map(|mut r| r.pictures.remove(0).data)
+    };
+    let first = look(json!({"side": 300})).unwrap();
+    assert!(first == look(json!({"side": 300})).unwrap());
+    for other in [
+        json!({"turn": 90}),
+        json!({"tilt": 70}),
+        json!({"pressed": true}),
+    ] {
+        let mut args = other.clone();
+        args["side"] = json!(300);
+        assert!(first != look(args).unwrap(), "{other}");
+    }
+    assert!(look(json!({"tilt": 90})).is_err());
+    let call = Call {
+        command: "look_relief".into(),
+        args: json!({}),
+        ..Call::default()
+    };
+    let relief = host.call(call).unwrap();
+    assert_eq!(relief.pictures.len(), 2);
+    assert!(
+        relief.value["low"].as_f64() < Some(-0.5),
+        "{}",
+        relief.value
+    );
+}

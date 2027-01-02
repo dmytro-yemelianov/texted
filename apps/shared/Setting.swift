@@ -150,6 +150,30 @@ struct Setting: View {
             Stepper(value: Binding(get: { value }, set: { set($0, field.id) }), in: Int(field.min ?? 1)...Int(field.max ?? 99)) {
                 LabeledContent { Text("\(value)").monospacedDigit() } label: { name }
             }
+        case "digits":
+            // It is taken when it is whole, as a name is.
+            LabeledContent {
+                TextField(field.title, text: Binding(
+                    get: { draft ?? "\((value as? NSNumber)?.intValue ?? 0)" },
+                    set: { draft = $0.filter(\.isNumber) }
+                ))
+                .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit().focused($typing)
+                .onSubmit(takeDigits)
+            } label: { name }
+            .onChange(of: typing) { if !typing { takeDigits() } }
+        case "date":
+            let own = value as? String ?? ""
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(isOn: Binding(get: { own.isEmpty }, set: { set($0 ? "" : Self.days.string(from: .now), nil) })) {
+                    Label { Text("Завжди сьогоднішня") } icon: { Image(systemName: field.icon).foregroundStyle(.tint).frame(width: 20) }
+                }
+                if !own.isEmpty {
+                    DatePicker(field.title, selection: Binding(
+                        get: { Self.days.date(from: own) ?? .now },
+                        set: { set(Self.days.string(from: $0), field.id) }
+                    ), displayedComponents: .date)
+                }
+            }
         case "long":
             VStack(alignment: .leading, spacing: 5) {
                 name
@@ -203,6 +227,17 @@ struct Setting: View {
             } label: { name }
         default: EmptyView()
         }
+    }
+    private static let days: DateFormatter = {
+        let days = DateFormatter()
+        days.locale = Locale(identifier: "en_US_POSIX")
+        days.calendar = Calendar(identifier: .gregorian)
+        days.dateFormat = "yyyy-MM-dd"
+        return days
+    }()
+    private func takeDigits() {
+        if let draft, let new = Int(draft), new != (value as? NSNumber)?.intValue { set(min(new, Int(field.max ?? 999_999_999)), nil) }
+        draft = nil
     }
     private func take() {
         if let draft, draft != value as? String ?? "" { set(draft, nil) }

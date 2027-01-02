@@ -68,7 +68,9 @@ pub fn schema(fields: &[Value]) -> Map<String, Value> {
         }
         let mut one = match f["kind"].as_str() {
             Some("switch") => json!({"type": "boolean"}),
-            Some("count") => json!({"type": "integer", "minimum": f["min"], "maximum": f["max"]}),
+            Some("count" | "digits") => {
+                json!({"type": "integer", "minimum": f["min"], "maximum": f["max"]})
+            }
             Some("number") if f["own"] == true => {
                 json!({"type": ["number", "null"], "minimum": f["min"], "maximum": f["max"]})
             }

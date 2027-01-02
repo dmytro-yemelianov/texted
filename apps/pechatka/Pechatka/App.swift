@@ -144,7 +144,7 @@ struct Main: View {
             VStack(spacing: 0) {
                 Sides(model: model)
                 Divider()
-                Board(model: model)
+                if model.side == .rubber { Rubber(model: model) } else { Board(model: model) }
             }
                 .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {

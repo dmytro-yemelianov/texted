@@ -72,9 +72,12 @@ The outer side of the hand lies on the sheet and goes along with the pen. `Palm:
 |---|---|
 | `Rubber` | `LASER`, `POLYMER`, `FLASH`, `LINO`, `BRASS`: how sharp, soft and even the face is. Hard ones touch only the hills of the paper |
 | `Ink` | `PAD`, `QUICK`, `OIL`, `PIGMENT` |
+| `depth` | how deep the ground between the letters is cut, in millimetres |
 | `film`, `press`, `lean` | how much ink, how heavy the hand, and which side it leans on |
 | `slip`, `bounce` | it slid, or touched twice |
 | `wear`, `dirt` | crumbled edges; lint, hairs and ink between the letters |
+
+`Stamp::press_body` takes a `Face`: what stands up, how much higher or lower each place is, and where the ground is. The rubber is a bed of springs, each pulling down its neighbours: a lone line sinks deep, a broad field carries little in its middle, and under a heavy hand the ground comes down and prints. `Rubber::give` is how far it yields. `Stamp::relief` gives the same body as heights, at rest or squeezed, with the load on each place.
 
 `next.take_dents(&sheet)` gives the next page the grooves of the one above. A pencil that passes over them leaves them pale.
 

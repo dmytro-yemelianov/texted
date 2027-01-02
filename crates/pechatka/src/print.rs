@@ -14,6 +14,8 @@ const SLICE: &str = "print";
 #[serde(default, deny_unknown_fields)]
 pub struct Print {
     pub rubber: String,
+    /// How deep the ground is cut, in millimetres.
+    pub depth: f32,
     pub wear: f32,
     pub dirt: f32,
     pub ink: String,
@@ -44,6 +46,7 @@ impl Default for Print {
     fn default() -> Self {
         Self {
             rubber: "laser".into(),
+            depth: 0.6,
             wear: 0.1,
             dirt: 0.1,
             ink: "water".into(),
@@ -110,6 +113,7 @@ impl Print {
             own => rgb(own).ok_or("color must look like #1f2a5a, or be empty")?,
         };
         let ranges = [
+            ("depth", self.depth, [0.05, 2.]),
             ("wear", self.wear, [0., 1.]),
             ("dirt", self.dirt, [0., 1.]),
             ("pad", self.pad, [0.15, 2.]),
@@ -147,6 +151,7 @@ impl Print {
             bounce: self.bounce,
             wear: self.wear,
             dirt: self.dirt,
+            depth: self.depth,
             seed: self.seed.into(),
         };
         Ok(Set {
@@ -211,6 +216,7 @@ fn fields() -> Vec<Value> {
     let turn = |low: f64, high: f64| number(low, high, 1., "°");
     vec![
         field("rubber", "square.stack.3d.up", "Гума", "Матеріал", "What the face is made of: laser-cut rubber, smooth polymer, foam that holds ink in itself, hand-cut linoleum, or brass", choice(&[("laser", "Гума, лазер"), ("polymer", "Фотополімер"), ("flash", "Флеш, сама з чорнилом"), ("lino", "Лінолеум, вручну"), ("brass", "Латунь")])),
+        field("depth", "arrow.up.and.line.horizontal.and.arrow.down", "Гума", "Глибина рельєфу", "How deep the ground between the letters is cut, in millimetres. If it is shallow and the hand heavy, the ground prints too", number(0.05, 2., 0.05, "мм")),
         field("wear", "circle.dotted", "Гума", "Зношеність", "How much of its edges has crumbled away", share()),
         field("dirt", "aqi.medium", "Гума", "Бруд і ворсинки", "Lint that leaves white specks and hairs, and ink between the letters", share()),
         field("ink", "drop", "Чорнило", "Чорнило", "water: an ordinary pad. quick: on alcohol. oil: thick, for metal. pigment: lies on the paper", choice(&[("water", "Водне"), ("quick", "Спиртове"), ("oil", "Олійне"), ("pigment", "Пігментне")])),
@@ -281,7 +287,7 @@ impl Module for Prints {
     fn call(&mut self, command: &str, args: Value, state: &mut State) -> Result<Outcome, String> {
         let old = read(state)?;
         let new = match command {
-            "print_get" => return Ok(state.get(SLICE).clone().into()),
+            "print_get" => return Ok(tidy(&old)?.into()),
             "print_preset" => {
                 let Pick { preset } = arguments(args)?;
                 self::preset(&preset, &old)?

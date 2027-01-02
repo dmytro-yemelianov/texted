@@ -44,7 +44,7 @@ struct Part: Identifiable {
     var kind: String { all["kind"] as? String ?? "" }
     /// The words of those that have any.
     var label: String {
-        ["arc", "text"].contains(kind) ? (all["label"] as? String ?? "").replacing("\n", with: " ") : ""
+        ["arc", "text", "number"].contains(kind) ? (all["label"] as? String ?? "").replacing("\n", with: " ") : ""
     }
     func number(_ key: String) -> Double { (all[key] as? NSNumber)?.doubleValue ?? 0 }
 }
@@ -69,6 +69,10 @@ final class Model {
     private(set) var tiles: [String: [String: CGImage]] = [:]
     /// The stamp from each of its sides, small.
     private(set) var sides: [Side: CGImage] = [:]
+    /// The rubber in space, while it is looked at.
+    private(set) var solid: Solid?
+    /// Whether it is shown as the paper squeezes it.
+    var pressed = false { didSet { if pressed != oldValue { look() } } }
     private(set) var file: URL?
     private(set) var saved = true
     private(set) var news: News?
@@ -94,7 +98,7 @@ final class Model {
         do { try desk.serve() } catch { fail(error) }
         refresh()
         Task {
-            for of in ["template", "kind", "shape", "font", "align", "sign", "style", "preset", "rubber", "ink", "stock", "under"] {
+            for of in ["template", "kind", "shape", "font", "format", "align", "sign", "style", "preset", "rubber", "ink", "stock", "under"] {
                 await draw(of)
             }
         }
@@ -172,6 +176,17 @@ final class Model {
                 stale = false
                 let side = side
                 do {
+                    if side == .rubber {
+                        let answer = try await desk.later("look_relief", ["pressed": pressed])
+                        if let value = answer.value as? [String: Any], answer.pictures.count == 2,
+                           let heights = Self.image(answer.pictures[0]), let colours = Self.image(answer.pictures[1]) {
+                            nonisolated(unsafe) let value = value
+                            let built = await Task.detached(priority: .userInitiated) { Solid(value: value, heights: heights, colours: colours) }.value
+                            if let built { solid = built }
+                        }
+                        if !stale { await drawSmall() }
+                        continue
+                    }
                     let args: [String: Any] = side == .print ? ["dpi": 700] : ["side": 2000]
                     let answer = try await desk.later("look_\(side.rawValue)", args)
                     guard let size = (answer.value as? [String: Any])?["size"] as? [Double], size.count == 2,
@@ -196,6 +211,7 @@ final class Model {
     }
     func fail(_ error: Error) {
         say(News(text: explained(error, [
+            "must fit in them": "Номер має вміщатися у вибрану кількість цифр",
             "typeface has no": "У цьому шрифті немає такого знака",
             "nothing on the stamp": "На печатці ще нічого немає",
             "nothing to print in the picture": "На малюнку немає нічого темного",
@@ -226,6 +242,8 @@ final class Model {
         case "picture": return addPicture()
         case "arc": (new["label"], new["inset"]) = ("НАПИС ПО КОЛУ", 2.5)
         case "text": new["label"] = "НАПИС"
+        case "date": (new["font"], new["size"]) = ("mono", 3.5)
+        case "number": (new["label"], new["font"], new["size"]) = ("№ ", "mono", 3.5)
         case "sign": new["size"] = 4
         default: break
         }
@@ -303,10 +321,13 @@ final class Model {
     }
     func template(_ id: String) { make("design_template", ["template": id]) }
     func preset(_ id: String) { make("print_preset", ["preset": id]) }
-    /// Presses the stamp once more.
+    /// Whether a number on the stamp goes on with each print.
+    private var counts: Bool { parts.contains { $0.kind == "number" } }
+    /// Presses the stamp once more: its wheels turn, as they would.
     func again() {
         let seed = (print["seed"] as? NSNumber)?.intValue ?? 1
-        make("print_set", ["seed": seed % 9999 + 1])
+        if counts { make("design_advance", group: "again-\(seed)") }
+        make("print_set", ["seed": seed % 9999 + 1], group: "again-\(seed)")
         if side == .design { side = .print }
     }
     func undo() { turn("desk_undo") }
@@ -342,17 +363,21 @@ final class Model {
     }
     func open(_ url: URL) { if mayLeave() { make("file_open", ["path": url.path]) } }
 
-    private func export(_ command: String, _ args: [String: Any], to url: URL, said: String? = nil) {
+    private func export(_ command: String, _ args: [String: Any], to url: URL, said: String? = nil, prints: Int = 0) {
         Task {
             do {
                 _ = try await desk.later(command, args.merging(["path": url.path]) { $1 })
-                say(News(text: said ?? "Готово: \(url.lastPathComponent)"))
+                var said = said ?? "Готово: \(url.lastPathComponent)"
+                // These numbers are used now.
+                if prints > 0, counts, let told = make("design_advance", ["prints": prints]) as? [String: Any],
+                   let next = (told["next"] as? [String])?.first { said += ". Далі буде \(next)" }
+                say(News(text: said))
             } catch { fail(error) }
         }
     }
     func exportPrint(clear: Bool) {
         guard let url = ask(for: clear ? .png : .jpeg, name: name + (clear ? " чорнило" : " відбиток")) else { return }
-        export("export_picture", ["clear": clear, "replace": true], to: url)
+        export("export_picture", ["clear": clear, "replace": true], to: url, prints: 1)
     }
     /// Files of their own for each print, none of them over another.
     func exportMany() {
@@ -369,7 +394,7 @@ final class Model {
         let many = min(max(count.integerValue, 1), 50)
         guard let url = ask(for: .png, name: name) else { return }
         say(News(text: "Притискаю \(many)…"))
-        export("export_picture", ["clear": true, "count": many], to: url, said: "Готово, відбитків: \(many)")
+        export("export_picture", ["clear": true, "count": many], to: url, said: "Готово, відбитків: \(many)", prints: many)
     }
     func exportDrawing(mirror: Bool) {
         guard let url = ask(for: .svg, name: name + (mirror ? " дзеркально" : " макет")) else { return }
