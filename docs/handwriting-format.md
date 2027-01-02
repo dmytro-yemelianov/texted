@@ -93,6 +93,10 @@ Its edge lies `angle` degrees from the line of writing, so a stroke is wide acro
 thin along it, and the letters need no widths. A width given to a point still holds as the least
 width there, which is how dots keep their weight.
 
+`[variation]` keeps two writings of a letter from being alike. `stray` is how far every point
+wanders, in x-heights, and `weight` how much heavier or lighter a letter may be. `shape`, from 0
+to 1, changes the letter as a whole: its width, height and lean, its loops and tails.
+
 An optional `[ink]` makes the line less perfect. Everything is 0 unless given:
 
 | Property | Meaning |
@@ -123,6 +127,8 @@ An optional `[ink]` makes the line less perfect. Everything is 0 unless given:
   the `entry`. From a `high` exit the pen lifts before a `low` entry, because the line would
   turn «ол» into «оп»; `sag = 0.38` under `[joins]` in `face.toml` joins them instead and
   gives the line that much room.
+- After a `high` exit a letter whose first stroke climbs from low into a loop, as «в» does, is
+  entered at the top: the line does not go down to the foot of the loop and back.
 - `letter т after с` is a shape for «т» straight after «с».
 - A line that begins with `#` is a comment.
 

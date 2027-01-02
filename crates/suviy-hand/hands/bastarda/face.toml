@@ -18,6 +18,7 @@ nib = { angle = 32, width = 0.165 } # a broad edge: strokes across it are wide
 
 [variation]
 stray = 0.028 # how far every point wanders
+shape = 1.0 # how much a letter as a whole differs each time, from 0 to 1
 weight = 0.14 # how much heavier or lighter a letter may be
 
 [hurry] # what writing at full speed adds

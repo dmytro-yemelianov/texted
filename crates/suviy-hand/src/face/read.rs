@@ -99,6 +99,8 @@ pub(super) struct Nib {
 #[serde(deny_unknown_fields, default)]
 pub(super) struct Variation {
     pub stray: f32,
+    /// How much a letter as a whole differs from its form, from 0 to 1.
+    pub shape: f32,
     pub weight: f32,
 }
 #[derive(Deserialize, Default, Debug)]
@@ -791,6 +793,7 @@ fn check_passport(p: &Passport) -> Result<(), String> {
         within(nib.width, 0. ..=1., "nib.width")?;
     }
     within(p.variation.stray, 0. ..=0.2, "stray")?;
+    within(p.variation.shape, 0. ..=1., "shape")?;
     within(p.variation.weight, 0. ..=0.5, "weight")?;
     p.ink.check()?;
     within(p.hurry.slant, -1. ..=1., "hurry.slant")?;
