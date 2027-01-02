@@ -1,10 +1,11 @@
 //! What a person and an agent do with sheets, from outside.
-use rukopys::{ask, Call, Host};
+use rukopys::{ink, open, Call, Host};
+use rukopys_kernel::ask;
 use serde_json::{json, Value};
 use std::{io::BufReader, os::unix::net::UnixStream, path::PathBuf};
 
 fn host() -> Host {
-    Host::new("/nowhere".as_ref()).unwrap()
+    open("/nowhere".as_ref()).unwrap()
 }
 fn call(command: &str, args: Value) -> Call {
     Call {
@@ -48,13 +49,13 @@ fn ink_before_a_change_stays_where_it_is() {
     let host = host();
     done(&host, "look_set", json!({"format": "a6", "margin": 10}));
     done(&host, "text_set", json!({"text": LINE.repeat(40)}));
-    let old = host.ink(1, f64::INFINITY, false).unwrap();
+    let old = ink(&host, 1, f64::INFINITY, false).unwrap();
     done(
         &host,
         "text_set",
         json!({"text": LINE.repeat(40) + "Кінець."}),
     );
-    assert_eq!(old, host.ink(1, f64::INFINITY, false).unwrap());
+    assert_eq!(old, ink(&host, 1, f64::INFINITY, false).unwrap());
     // What is kept between calls never differs from what is written anew.
     let fresh = self::host();
     let state = done(&host, "desk_state", json!({}));
@@ -71,7 +72,7 @@ fn ink_before_a_change_stays_where_it_is() {
         .unwrap()
         .len();
     for page in 1..=count {
-        let ink = |h: &Host| h.ink(page, f64::INFINITY, false).unwrap();
+        let ink = |h: &Host| ink(h, page, f64::INFINITY, false).unwrap();
         assert!(ink(&host) == ink(&fresh), "sheet {page}");
     }
 }
@@ -88,7 +89,7 @@ fn ink_stays_on_its_sheet() {
                 info["ruling"].as_array().unwrap().is_empty(),
                 paper == "plain"
             );
-            let ink = host.ink(1, f64::INFINITY, false).unwrap();
+            let ink = rukopys::ink(&host, 1, f64::INFINITY, false).unwrap();
             let mut at = 0;
             while at < ink.len() {
                 let count = ink[at] as usize;

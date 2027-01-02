@@ -1,7 +1,7 @@
 //! The hands that come with the engine and those in the folder Suviy keeps them in.
+use crate::{Live, Options};
 use std::{path::Path, sync::Arc};
 use suviy_hand::{hands, Face};
-use suviy_live::{Live, Options};
 
 #[derive(Default)]
 pub struct Hands {

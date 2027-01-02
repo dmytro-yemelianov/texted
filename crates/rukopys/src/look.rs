@@ -1,10 +1,10 @@
 //! How it is written. Every setting is described once, in [`fields`]: the window builds its
 //! panel from that, and agents their schema.
-use crate::hands::Hands;
 use rukopys_kernel::{Command, Effect, Module, Outcome, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
+use suviy_live::hands::Hands;
 
 pub const SLICE: &str = "look";
 

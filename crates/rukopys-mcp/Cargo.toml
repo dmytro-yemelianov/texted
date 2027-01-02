@@ -6,7 +6,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-io"] }
 rukopys = { path = "../rukopys" }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+rukopys-door = { path = "../rukopys-door" }

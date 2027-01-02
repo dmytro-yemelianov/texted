@@ -101,8 +101,14 @@ jobs:
           path: apps/ios/build/*.xcresult
           if-no-files-found: ignore
 
-  rukopys:
-    name: Window of Rukopys
+  windows:
+    name: Window of ${{ matrix.app.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - { name: Rukopys, folder: rukopys }
+          - { name: Blank, folder: blank }
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -114,14 +120,14 @@ jobs:
           rustup toolchain install 1.88.0 --profile minimal
           brew install xcodegen
       - name: Build the window and its door for agents
-        working-directory: apps/rukopys
+        working-directory: apps/${{ matrix.app.folder }}
         run: |
           xcodegen
-          xcodebuild -project Rukopys.xcodeproj -scheme Rukopys -configuration Release \
+          xcodebuild -project ${{ matrix.app.name }}.xcodeproj -scheme ${{ matrix.app.name }} -configuration Release \
             -derivedDataPath build ARCHS=arm64 build
-          app=build/Build/Products/Release/Rukopys.app
+          app=build/Build/Products/Release/${{ matrix.app.name }}.app
           codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/rukopys-mcp" --version
+          "$app/Contents/MacOS/${{ matrix.app.folder }}-mcp" --version
 
   package:
     name: Universal macOS delivery

@@ -1,5 +1,5 @@
-//! Keeps the document in a `.rukopys` file: JSON with a slice for each module.
-use rukopys_kernel::{arguments, Command, Effect, Module, Outcome, State};
+//! Keeps the document in a file: JSON with a slice for each module. Every app has its own ending.
+use crate::{arguments, Command, Effect, Module, Outcome, State};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
@@ -10,7 +10,6 @@ use std::{
 };
 
 pub const SLICE: &str = "file";
-pub const EXTENSION: &str = "rukopys";
 const LARGEST: u64 = 16 << 20;
 const VERSION: u64 = 1;
 
@@ -51,21 +50,21 @@ pub fn ends(path: &Path, endings: &[&str]) -> Result<(), String> {
     Err(format!("the name must end in .{}", endings.join(" or .")))
 }
 /// What goes into the file. Where it is does not.
-pub fn pack(state: &State) -> Value {
+pub fn pack(state: &State, extension: &str) -> Value {
     let mut slices = state.to_json();
     if let Some(slices) = slices.as_object_mut() {
         slices.remove(SLICE);
     }
-    json!({"format": EXTENSION, "version": VERSION, "document": slices})
+    json!({"format": extension, "version": VERSION, "document": slices})
 }
 /// The slices in a file.
-pub fn unpack(text: &str) -> Result<Map<String, Value>, String> {
-    let mut file: Value = serde_json::from_str(text).map_err(|e| format!("not a sheet: {e}"))?;
-    if file["format"] != EXTENSION {
-        return Err("this is not a file of Rukopys".into());
+pub fn unpack(text: &str, extension: &str) -> Result<Map<String, Value>, String> {
+    let mut file: Value = serde_json::from_str(text).map_err(|e| format!("not a document: {e}"))?;
+    if file["format"] != extension {
+        return Err("this file is from another program".into());
     }
     if file["version"].as_u64().is_none_or(|v| v > VERSION) {
-        return Err("the file is from a newer Rukopys".into());
+        return Err("the file is from a newer version of this program".into());
     }
     match file["document"].take() {
         Value::Object(mut slices) => {
@@ -77,14 +76,19 @@ pub fn unpack(text: &str) -> Result<Map<String, Value>, String> {
 }
 
 pub struct Files {
+    extension: &'static str,
     clean: State,
     /// What the file held when it was last read or written.
     kept: Option<Value>,
 }
 impl Files {
     /// `clean` is a new document of the other modules.
-    pub fn new(clean: State) -> Self {
-        Self { clean, kept: None }
+    pub fn new(clean: State, extension: &'static str) -> Self {
+        Self {
+            extension,
+            clean,
+            kept: None,
+        }
     }
 }
 #[derive(Deserialize)]
@@ -111,7 +115,7 @@ impl Module for Files {
     }
     fn commands(&self) -> Vec<Command> {
         let nothing = json!({"type": "object", "properties": {}, "additionalProperties": false});
-        let path = json!({"type": "string", "description": "A full path that ends in .rukopys"});
+        let path = json!({"type": "string", "description": format!("A full path that ends in .{}", self.extension)});
         vec![
             Command {
                 name: "file_info",
@@ -146,7 +150,7 @@ impl Module for Files {
             "file_new" => {
                 *state = self.clean.clone();
                 state.put(SLICE, json!({ "path": null }))?;
-                self.kept = Some(pack(state));
+                self.kept = Some(pack(state, self.extension));
             }
             "file_open" => {
                 let Open { path } = arguments(args)?;
@@ -154,10 +158,10 @@ impl Module for Files {
                 if fs::metadata(&path).map_err(wrong)?.len() > LARGEST {
                     return Err("the file is too large".into());
                 }
-                let slices = unpack(&fs::read_to_string(&path).map_err(wrong)?)?;
+                let slices = unpack(&fs::read_to_string(&path).map_err(wrong)?, self.extension)?;
                 state.replace(slices, &self.clean);
                 state.put(SLICE, json!({ "path": path }))?;
-                self.kept = Some(pack(state));
+                self.kept = Some(pack(state, self.extension));
             }
             "file_save" => {
                 let Save { path, replace } = arguments(args)?;
@@ -165,8 +169,8 @@ impl Module for Files {
                 let path = path
                     .or_else(|| own.clone())
                     .ok_or("the document has no file yet: give a path")?;
-                ends(&path, &[EXTENSION])?;
-                let file = pack(state);
+                ends(&path, &[self.extension])?;
+                let file = pack(state, self.extension);
                 let text = serde_json::to_string(&file).map_err(|e| e.to_string())?;
                 write(
                     &path,
@@ -178,10 +182,10 @@ impl Module for Files {
             }
             _ => {}
         }
-        let now = pack(state);
+        let now = pack(state, self.extension);
         let saved = match &self.kept {
             Some(kept) => *kept == now,
-            None => now == pack(&self.clean),
+            None => now == pack(&self.clean, self.extension),
         };
         Ok(json!({"path": place(state), "saved": saved}).into())
     }

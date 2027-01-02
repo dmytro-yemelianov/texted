@@ -10,6 +10,8 @@
 mod abi;
 mod arm;
 mod grain;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hands;
 mod ink;
 mod layout;
 mod movement;

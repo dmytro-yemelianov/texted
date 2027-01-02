@@ -1,0 +1,10 @@
+[package]
+name = "blank-mcp"
+description = "Blank for agents: every command of its modules as a tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blank = { path = "../blank" }
+rukopys-door = { path = "../rukopys-door" }
