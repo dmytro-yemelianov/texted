@@ -16,6 +16,7 @@ mod path;
 mod pencil;
 mod plane;
 mod random;
+mod stamp;
 pub use backing::{Backing, Surface};
 pub use ballpoint::{Ballpoint, Refill};
 pub use eraser::Eraser;
@@ -24,6 +25,7 @@ pub use palm::{Grip, Loose, Palm, Timed};
 pub use paper::{Sheet, Stock};
 pub use path::{Felt, Hand};
 pub use pencil::Pencil;
+pub use stamp::{Rubber, Stamp};
 
 /// One movement of a tool without lifting it: `x`, `y` and the width of its line there.
 pub type Stroke = [[f32; 3]];

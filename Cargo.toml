@@ -17,6 +17,8 @@ members = [
     "crates/rukopys-mcp",
     "crates/blank",
     "crates/blank-mcp",
+    "crates/pechatka",
+    "crates/pechatka-mcp",
 ]
 resolver = "2"
 

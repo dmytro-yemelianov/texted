@@ -142,10 +142,10 @@ pub struct Nib {
     pub catches: usize,
 }
 /// What strokes leave before it dries.
-struct Wet {
-    ink: Plane,
+pub(crate) struct Wet {
+    pub ink: Plane,
     /// How much the fibres are torn up.
-    torn: Plane,
+    pub torn: Plane,
 }
 impl Nib {
     pub fn new(ink: Ink, point: Point, seed: u32) -> Self {
@@ -279,7 +279,7 @@ impl Nib {
 ///
 /// The sheet is worked in bands, each with some rows of its neighbours around it. Ink creeps
 /// less far than that, so the bands fit together.
-fn dry(sheet: &mut Sheet, wet: &Wet, ink: Ink) {
+pub(crate) fn dry(sheet: &mut Sheet, wet: &Wet, ink: Ink) {
     const BAND: usize = 256;
     const EDGE: usize = 48;
     let [width, height] = sheet.size();

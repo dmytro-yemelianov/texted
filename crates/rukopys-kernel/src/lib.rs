@@ -1,4 +1,4 @@
-//! The kernel of Rukopys and Blank. It knows nothing of handwriting or forms.
+//! The kernel of Rukopys, Blank and Pechatka. It knows nothing of handwriting, forms or stamps.
 //!
 //! A [`Desk`] holds a [`State`] in slices, one for each [`Module`] that wants one, and a list of
 //! [`Command`]s. A window, an agent and a test all do things the same way: with a [`Call`].
@@ -9,6 +9,7 @@
 //!
 //! A [`Host`] shares one desk between a window, through `desk.h`, and agents, through a socket.
 mod abi;
+pub mod fields;
 pub mod files;
 mod host;
 pub use host::{ask, home, App, Host};

@@ -109,6 +109,7 @@ jobs:
         app:
           - { name: Rukopys, folder: rukopys }
           - { name: Blank, folder: blank }
+          - { name: Pechatka, folder: pechatka }
     runs-on: macos-15
     timeout-minutes: 30
     steps:
