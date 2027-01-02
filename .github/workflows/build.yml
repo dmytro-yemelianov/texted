@@ -101,6 +101,28 @@ jobs:
           path: apps/ios/build/*.xcresult
           if-no-files-found: ignore
 
+  rukopys:
+    name: Window of Rukopys
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and XcodeGen
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          brew install xcodegen
+      - name: Build the window and its door for agents
+        working-directory: apps/rukopys
+        run: |
+          xcodegen
+          xcodebuild -project Rukopys.xcodeproj -scheme Rukopys -configuration Release \
+            -derivedDataPath build ARCHS=arm64 build
+          app=build/Build/Products/Release/Rukopys.app
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/rukopys-mcp" --version
+
   package:
     name: Universal macOS delivery
     needs: checks

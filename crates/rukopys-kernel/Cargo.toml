@@ -1,0 +1,10 @@
+[package]
+name = "rukopys-kernel"
+description = "A desk of modules: their state, their commands, undo and a journal, and nothing else"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
