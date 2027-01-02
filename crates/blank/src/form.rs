@@ -1,5 +1,6 @@
 //! What a blank consists of: blocks one under another, or side by side when they share a row.
 use crate::{font, templates};
+use rukopys_kernel::fields::{patched, schema};
 use rukopys_kernel::{arguments, Command, Effect, Module, Outcome, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -328,18 +329,6 @@ const LINE: [f32; 2] = [4., 20.];
 pub fn read(state: &State) -> Result<Form, String> {
     state.read(SLICE)
 }
-/// Lays `patch` over what `old` is. An unknown name is an error.
-fn patched<T: Serialize + for<'a> Deserialize<'a>>(
-    old: &T,
-    patch: Map<String, Value>,
-) -> Result<T, String> {
-    let mut all = serde_json::to_value(old).map_err(|e| e.to_string())?;
-    if let Some(all) = all.as_object_mut() {
-        all.extend(patch);
-    }
-    T::deserialize(all).map_err(|e| e.to_string())
-}
-
 pub struct Forms {
     /// The hands there are, with what they are called.
     pub hands: Vec<(String, String)>,
@@ -574,39 +563,6 @@ const KINDS: [(&str, &str, &str, &str); 13] = [
         "what follows is on a new sheet or on the back",
     ),
 ];
-/// The JSON Schema of settings.
-fn schema(fields: &[Value]) -> Map<String, Value> {
-    let mut all = Map::new();
-    for f in fields {
-        let choices = || -> Vec<&Value> {
-            f["choices"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|c| &c["id"])
-                .collect()
-        };
-        let mut about = f["about"].as_str().unwrap_or("").to_owned();
-        if let Some(kinds) = f["for"].as_array().filter(|k| k.len() < 10) {
-            let kinds: Vec<_> = kinds.iter().filter_map(Value::as_str).collect();
-            about += &format!(". For: {}", kinds.join(", "));
-        }
-        let mut one = match f["kind"].as_str() {
-            Some("switch") => json!({"type": "boolean"}),
-            Some("count") => json!({"type": "integer", "minimum": f["min"], "maximum": f["max"]}),
-            Some("number") if f["own"] == true => {
-                json!({"type": ["number", "null"], "minimum": f["min"], "maximum": f["max"]})
-            }
-            Some("number") => json!({"type": "number", "minimum": f["min"], "maximum": f["max"]}),
-            Some("choice") => json!({"type": "string", "enum": choices()}),
-            Some("list") => json!({"type": "array", "items": {"type": "string"}}),
-            _ => json!({"type": "string"}),
-        };
-        one["description"] = about.into();
-        all.insert(f["id"].as_str().unwrap_or("").into(), one);
-    }
-    all
-}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Add {

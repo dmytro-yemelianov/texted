@@ -25,6 +25,48 @@ struct Field: Decodable, Identifiable {
     /// Left empty, it takes what the whole document says.
     let own: Bool?
 }
+/// Something to choose: its picture, and what it is called below.
+struct Tile: View {
+    let title: String
+    let image: CGImage?
+    /// Shown when there is no picture.
+    var icon = "square.dashed"
+    var chosen = false
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 3) {
+                Group {
+                    if let image {
+                        Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fit)
+                    } else {
+                        Color(white: 0.97).aspectRatio(184 / 128, contentMode: .fit)
+                            .overlay { Image(systemName: icon).font(.title2).foregroundStyle(Color(red: 0.17, green: 0.24, blue: 0.58)) }
+                    }
+                }
+                .clipShape(.rect(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(chosen ? Color.accentColor : .gray.opacity(0.35), lineWidth: chosen ? 2.5 : 1) }
+                Text(title).font(.caption).multilineTextAlignment(.center).lineLimit(2)
+                    .foregroundStyle(chosen ? .primary : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .help(title)
+    }
+}
+/// Tiles in even columns.
+struct Tiles<Content: View>: View {
+    var least = 76.0
+    @ViewBuilder let content: Content
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: least), spacing: 8, alignment: .top)], spacing: 8) { content }
+    }
+}
 /// One setting, with the control that suits it.
 struct Setting: View {
     let field: Field
@@ -33,6 +75,8 @@ struct Setting: View {
     var ink: [Double]?
     /// What the whole document says, for a setting that may be left empty.
     var whole: Double?
+    /// What the choices look like, by their ids. With them they are tiles, not a menu.
+    var pictures: [String: CGImage] = [:]
     /// Changes of one group are undone together.
     let set: (Any, String?) -> Void
     /// Counts the pulls of the slider: each is undone at once.
@@ -50,6 +94,15 @@ struct Setting: View {
     }
     var body: some View {
         switch field.kind {
+        case "choice" where !pictures.isEmpty:
+            VStack(alignment: .leading, spacing: 7) {
+                name
+                Tiles {
+                    ForEach(field.choices ?? []) { choice in
+                        Tile(title: choice.title, image: pictures[choice.id], chosen: value as? String == choice.id) { set(choice.id, nil) }
+                    }
+                }
+            }
         case "choice":
             Picker(selection: Binding(
                 get: { value as? String ?? "" },
@@ -96,6 +149,30 @@ struct Setting: View {
             let value = (value as? NSNumber)?.intValue ?? 1
             Stepper(value: Binding(get: { value }, set: { set($0, field.id) }), in: Int(field.min ?? 1)...Int(field.max ?? 99)) {
                 LabeledContent { Text("\(value)").monospacedDigit() } label: { name }
+            }
+        case "digits":
+            // It is taken when it is whole, as a name is.
+            LabeledContent {
+                TextField(field.title, text: Binding(
+                    get: { draft ?? "\((value as? NSNumber)?.intValue ?? 0)" },
+                    set: { draft = $0.filter(\.isNumber) }
+                ))
+                .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit().focused($typing)
+                .onSubmit(takeDigits)
+            } label: { name }
+            .onChange(of: typing) { if !typing { takeDigits() } }
+        case "date":
+            let own = value as? String ?? ""
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(isOn: Binding(get: { own.isEmpty }, set: { set($0 ? "" : Self.days.string(from: .now), nil) })) {
+                    Label { Text("Завжди сьогоднішня") } icon: { Image(systemName: field.icon).foregroundStyle(.tint).frame(width: 20) }
+                }
+                if !own.isEmpty {
+                    DatePicker(field.title, selection: Binding(
+                        get: { Self.days.date(from: own) ?? .now },
+                        set: { set(Self.days.string(from: $0), field.id) }
+                    ), displayedComponents: .date)
+                }
             }
         case "long":
             VStack(alignment: .leading, spacing: 5) {
@@ -150,6 +227,17 @@ struct Setting: View {
             } label: { name }
         default: EmptyView()
         }
+    }
+    private static let days: DateFormatter = {
+        let days = DateFormatter()
+        days.locale = Locale(identifier: "en_US_POSIX")
+        days.calendar = Calendar(identifier: .gregorian)
+        days.dateFormat = "yyyy-MM-dd"
+        return days
+    }()
+    private func takeDigits() {
+        if let draft, let new = Int(draft), new != (value as? NSNumber)?.intValue { set(min(new, Int(field.max ?? 999_999_999)), nil) }
+        draft = nil
     }
     private func take() {
         if let draft, draft != value as? String ?? "" { set(draft, nil) }

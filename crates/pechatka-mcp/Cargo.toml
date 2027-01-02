@@ -1,0 +1,10 @@
+[package]
+name = "pechatka-mcp"
+description = "Pechatka for agents: every command of its modules as a tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pechatka = { path = "../pechatka" }
+rukopys-door = { path = "../rukopys-door" }

@@ -1,0 +1,66 @@
+# The Xcode project is made from this file: run `xcodegen` in this folder.
+name: Pechatka
+options:
+  bundleIdPrefix: dev.texted
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Pechatka:
+    type: application
+    platform: macOS
+    sources:
+      - Pechatka
+      - path: ../shared
+        excludes: [Filling.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.texted.pechatka
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: ../../crates/pechatka/pechatka.h
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        ENABLE_HARDENED_RUNTIME: true
+        CODE_SIGN_IDENTITY: "-"
+        LIBRARY_SEARCH_PATHS: $(DERIVED_FILE_DIR)
+        OTHER_LDFLAGS: [-lpechatka]
+    preBuildScripts:
+      - name: Build the desk
+        script: '"$SRCROOT/build-rust.sh"'
+        basedOnDependencyAnalysis: false
+        outputFiles: [$(DERIVED_FILE_DIR)/libpechatka.a]
+    postBuildScripts:
+      - name: Put in the door for agents
+        script: |
+          cp "$DERIVED_FILE_DIR/pechatka-mcp" "$CODESIGNING_FOLDER_PATH/Contents/MacOS/"
+          codesign --force --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$CODESIGNING_FOLDER_PATH/Contents/MacOS/pechatka-mcp"
+        basedOnDependencyAnalysis: false
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Печатка
+        CFBundleDevelopmentRegion: uk
+        CFBundleLocalizations: [uk]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        LSApplicationCategoryType: public.app-category.graphics-design
+        NSHumanReadableCopyright: Copyright © 2027 Dmytro Yemelianov
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: dev.texted.pechatka.stamp
+            UTTypeDescription: Печатка
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [pechatka]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Печатка
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [dev.texted.pechatka.stamp]
+schemes:
+  Pechatka:
+    build:
+      targets: { Pechatka: all }

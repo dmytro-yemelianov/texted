@@ -64,6 +64,21 @@ The outer side of the hand lies on the sheet and goes along with the pen. `Palm:
 
 `Eraser::CLEAN.rub(&mut sheet, strokes)` goes over the sheet along strokes as wide as its edge. It takes graphite off the tops of the relief, reaches less of what lies in hollows and grooves, spreads a grey haze, and leaves the fibres a little rougher. `Eraser::OLD` is the hard end of an old pencil: it smears more than it takes. `Eraser::INK` has sand in it and grinds ink off with the top of the paper. For the others ink and paste hardly come off. A pencil may write over the place again.
 
+### A rubber stamp
+
+`Stamp::press(&mut sheet, &face)` prints a face: a number for each point of the sheet, 1 where the rubber stands up. Ink flees to the edges, so they are dark and the middle of broad parts is pale. Thin lines carry all the weight and print whole. A dry film breaks up, a wet one closes and spreads along the fibres.
+
+| | |
+|---|---|
+| `Rubber` | `LASER`, `POLYMER`, `FLASH`, `LINO`, `BRASS`: how sharp, soft and even the face is. Hard ones touch only the hills of the paper |
+| `Ink` | `PAD`, `QUICK`, `OIL`, `PIGMENT` |
+| `depth` | how deep the ground between the letters is cut, in millimetres |
+| `film`, `press`, `lean` | how much ink, how heavy the hand, and which side it leans on |
+| `slip`, `bounce` | it slid, or touched twice |
+| `wear`, `dirt` | crumbled edges; lint, hairs and ink between the letters |
+
+`Stamp::press_body` takes a `Face`: what stands up, how much higher or lower each place is, and where the ground is. The rubber is a bed of springs, each pulling down its neighbours: a lone line sinks deep, a broad field carries little in its middle, and under a heavy hand the ground comes down and prints. `Rubber::give` is how far it yields. `Stamp::relief` gives the same body as heights, at rest or squeezed, with the load on each place.
+
 `next.take_dents(&sheet)` gives the next page the grooves of the one above. A pencil that passes over them leaves them pale.
 
 From a terminal, with `hand` of `suviy-hand-tool`:
