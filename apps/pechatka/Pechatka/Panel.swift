@@ -28,15 +28,15 @@ struct Panel: View {
         Form {
             if model.side != .design {
                 Section {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 6)], spacing: 6) {
+                    Tiles {
                         ForEach(model.panels.print.presets) { preset in
-                            Button { model.preset(preset.id) } label: { Text(preset.title).lineLimit(1).frame(maxWidth: .infinity) }
+                            Tile(title: preset.title, image: model.tiles["preset"]?[preset.id]) { model.preset(preset.id) }
                         }
                     }
                 } header: { Label("Готові відбитки", systemImage: "wand.and.stars").font(.headline) }
                 ForEach(groups(model.panels.print.print)) { group in
                     section(group) { field in
-                        Setting(field: field, value: model.print[field.id], ink: model.ink) {
+                        Setting(field: field, value: model.print[field.id], ink: model.ink, pictures: model.tiles[field.id] ?? [:]) {
                             model.set("print_set", field.id, $0, group: $1)
                         }
                     }
@@ -47,7 +47,7 @@ struct Panel: View {
                 Section { Label(kind?.title ?? "", systemImage: kind?.icon ?? "square").font(.headline) }
                 ForEach(groups(fields)) { group in
                     section(group) { field in
-                        Setting(field: field, value: part.all[field.id]) {
+                        Setting(field: field, value: part.all[field.id], pictures: model.tiles[field.id] ?? [:]) {
                             model.change(part.id, [field.id: $0], group: $1)
                         }
                     }
@@ -56,7 +56,7 @@ struct Panel: View {
             } else {
                 ForEach(groups(model.panels.design.design)) { group in
                     section(group) { field in
-                        Setting(field: field, value: model.design[field.id]) {
+                        Setting(field: field, value: model.design[field.id], pictures: model.tiles[field.id] ?? [:]) {
                             model.set("design_set", field.id, $0, group: $1)
                         }
                     }

@@ -65,6 +65,10 @@ final class Model {
     /// Where parts lie, in millimetres from the middle.
     private(set) var places: [String: CGRect] = [:]
     private(set) var shown: Shown?
+    /// Pictures of what there is to choose from: by what it is, then by id.
+    private(set) var tiles: [String: [String: CGImage]] = [:]
+    /// The stamp from each of its sides, small.
+    private(set) var sides: [Side: CGImage] = [:]
     private(set) var file: URL?
     private(set) var saved = true
     private(set) var news: News?
@@ -89,6 +93,11 @@ final class Model {
         do { try desk.recall() } catch { fail(error) }
         do { try desk.serve() } catch { fail(error) }
         refresh()
+        Task {
+            for of in ["template", "kind", "shape", "font", "align", "sign", "style", "preset", "rubber", "ink", "stock", "under"] {
+                await draw(of)
+            }
+        }
     }
 
     // MARK: What the desk says
@@ -133,6 +142,26 @@ final class Model {
         default: "Агент змінив макет"
         }
     }
+    private static func image(_ data: Data?) -> CGImage? {
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+    /// Without a picture a choice still has its name, so nothing is said of a failure.
+    private func draw(_ of: String) async {
+        guard let answer = try? await desk.later("look_choices", ["of": of]),
+              let ids = (answer.value as? [String: Any])?["ids"] as? [String] else { return }
+        tiles[of] = Dictionary(zip(ids, answer.pictures).compactMap { id, data in Self.image(data).map { (id, $0) } }) { $1 }
+    }
+    /// The small pictures of this stamp, when the large one is done.
+    private func drawSmall() async {
+        await draw("part")
+        for side in Side.allCases {
+            // A newer change goes first.
+            if stale { return }
+            let args: [String: Any] = side == .print ? ["dpi": 200] : ["side": 320]
+            if let answer = try? await desk.later("look_\(side.rawValue)", args) { sides[side] = Self.image(answer.pictures.first) }
+        }
+    }
     /// Draws what is looked at. While one picture is made, changes wait and are drawn at once.
     private func look() {
         stale = true
@@ -146,11 +175,10 @@ final class Model {
                     let args: [String: Any] = side == .print ? ["dpi": 700] : ["side": 2000]
                     let answer = try await desk.later("look_\(side.rawValue)", args)
                     guard let size = (answer.value as? [String: Any])?["size"] as? [Double], size.count == 2,
-                          let data = answer.pictures.first,
-                          let source = CGImageSourceCreateWithData(data as CFData, nil),
-                          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { continue }
+                          let image = Self.image(answer.pictures.first) else { continue }
                     if side == self.side { shown = Shown(side: side, image: image, size: CGSize(width: size[0], height: size[1])) }
                 } catch { fail(error) }
+                if !stale { await drawSmall() }
             }
             looking = false
         }

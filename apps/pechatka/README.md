@@ -22,6 +22,8 @@ It needs macOS 15. The build is signed for this Mac only.
 
 **Гума** is the face of the stamp itself, mirrored, with ink on it.
 
+Whatever there is to choose is shown as a picture with its name below: the sides of the stamp, its parts, samples, typefaces, rubbers, inks, papers. They are made by the same modules; agents get them with `look_choices`.
+
 Out come pictures in true size, on paper or as ink alone on nothing; a run of prints, each a little different; and the drawing as SVG, mirrored if it goes to whoever cuts the rubber.
 
 The samples bear made-up names. There is no coat of arms among the ornaments, and the program puts no print on a document by itself. Make stamps that are yours to use: a copied seal of somebody else is a forgery.

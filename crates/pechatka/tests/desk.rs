@@ -205,3 +205,37 @@ fn a_stamp_comes_back_from_its_file() {
     done(&other, "file_open", json!({"path": path}));
     assert_eq!(all(&host), all(&other));
 }
+#[test]
+fn every_choice_has_a_picture_of_its_own() {
+    let host = open().unwrap();
+    done(&host, "design_template", json!({"template": "company"}));
+    let about = host.about();
+    let (design, print) = (&about["panels"]["design"], &about["panels"]["print"]);
+    let field = |id: &str| {
+        let all = [&design["design"], &design["part"], &print["print"]];
+        let mut all = all.into_iter().flat_map(|f| f.as_array().unwrap());
+        ids(&all.find(|f| f["id"] == id).unwrap()["choices"])
+    };
+    let parts = ids(&done(&host, "design_get", json!({}))["parts"]);
+    let mut wanted = vec![
+        ("template", ids(&design["templates"])),
+        ("preset", ids(&print["presets"])),
+        ("part", parts),
+    ];
+    for of in [
+        "shape", "font", "align", "sign", "style", "rubber", "ink", "stock", "under",
+    ] {
+        wanted.push((of, field(of)));
+    }
+    for (of, ids) in wanted {
+        let call = Call {
+            command: "look_choices".into(),
+            args: json!({"of": of}),
+            ..Call::default()
+        };
+        let reply = host.call(call).unwrap();
+        assert_eq!(reply.value["ids"], json!(ids), "{of}");
+        let seen: std::collections::BTreeSet<_> = reply.pictures.iter().map(|p| &p.data).collect();
+        assert_eq!(seen.len(), ids.len(), "{of}: two look the same");
+    }
+}

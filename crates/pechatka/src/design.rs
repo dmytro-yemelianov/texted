@@ -276,6 +276,9 @@ const KINDS: [(&str, &str, &str, &str); 7] = [
         "a picture of one's own, added with design_picture",
     ),
 ];
+pub fn kinds() -> [&'static str; 7] {
+    KINDS.map(|k| k.0)
+}
 fn fields() -> [Vec<Value>; 2] {
     let only = |mut field: Value, kinds: &[&str]| {
         field["for"] = json!(kinds);

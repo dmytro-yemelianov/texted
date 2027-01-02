@@ -160,7 +160,7 @@ pub fn read(state: &State) -> Result<Print, String> {
     state.read(SLICE)
 }
 /// The id, the title, and what differs from an ordinary print.
-fn presets() -> [(&'static str, &'static str, Value); 7] {
+pub fn presets() -> [(&'static str, &'static str, Value); 7] {
     [
         (
             "neat",
@@ -194,6 +194,17 @@ fn presets() -> [(&'static str, &'static str, Value); 7] {
             json!({"rubber": "lino", "ink": "pigment", "color": "#1d1b1a", "stock": "kraft", "pad": 1.1, "wear": 0.1, "dirt": 0.2}),
         ),
     ]
+}
+/// A print by a preset. The colour stays unless the preset has its own.
+pub fn preset(id: &str, old: &Print) -> Result<Print, String> {
+    let found = presets().into_iter().find(|p| p.0 == id);
+    let (_, _, patch) = found.ok_or_else(|| format!("there is no preset {id}"))?;
+    let base = Print {
+        color: old.color.clone(),
+        seed: old.seed,
+        ..Print::default()
+    };
+    patched(&base, arguments(patch)?)
 }
 fn fields() -> Vec<Value> {
     let share = || number(0., 1., 0.01, "");
@@ -273,14 +284,7 @@ impl Module for Prints {
             "print_get" => return Ok(state.get(SLICE).clone().into()),
             "print_preset" => {
                 let Pick { preset } = arguments(args)?;
-                let found = presets().into_iter().find(|p| p.0 == preset);
-                let (_, _, patch) = found.ok_or_else(|| format!("there is no preset {preset}"))?;
-                let base = Print {
-                    color: old.color,
-                    seed: old.seed,
-                    ..Print::default()
-                };
-                patched(&base, arguments(patch)?)?
+                self::preset(&preset, &old)?
             }
             _ => patched(&old, arguments::<Map<String, Value>>(args)?)?,
         };

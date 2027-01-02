@@ -17,6 +17,7 @@ mod font;
 mod look;
 mod print;
 mod templates;
+mod tiles;
 mod trace;
 use rukopys_kernel::Module;
 pub use rukopys_kernel::{App, Call, Host};

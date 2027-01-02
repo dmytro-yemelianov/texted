@@ -3,6 +3,7 @@ use crate::{
     design::{self, Design},
     draw::{edge, face, pieces},
     print::{self, Print},
+    tiles::{self, Of},
 };
 use rukopys_kernel::{arguments, Command, Effect, Module, Outcome, Picture, Reply, State};
 use serde::Deserialize;
@@ -260,6 +261,11 @@ fn close(points: Points, zoom: f32, [x, y]: [f32; 2]) -> Points {
         clear: false,
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choices {
+    of: Of,
+}
 pub struct Looks;
 impl Module for Looks {
     fn name(&self) -> &'static str {
@@ -291,10 +297,25 @@ impl Module for Looks {
                 input: nothing,
                 effect: Effect::Read,
             },
+            Command {
+                name: "look_choices",
+                about: "Small pictures of all there is to choose from, in the order of the ids it gives: for a person to choose by eye, or to compare them. part shows each part of the stamp that is open.",
+                input: json!({"type": "object", "additionalProperties": false, "required": ["of"], "properties": {
+                    "of": {"type": "string", "enum": Of::ALL}}}),
+                effect: Effect::Read,
+            },
         ]
     }
     fn call(&mut self, command: &str, args: Value, state: &mut State) -> Result<Outcome, String> {
         let (design, print) = (design::read(state)?, print::read(state)?);
+        if command == "look_choices" {
+            let Choices { of } = arguments(args)?;
+            return Ok(Outcome::Later(Box::new(move || {
+                let (ids, pictures) = tiles::all(of, &design, &print)?;
+                let value = json!({ "ids": ids });
+                Ok(Reply { value, pictures })
+            })));
+        }
         let look: Look = arguments(args)?;
         if !(200. ..=1200.).contains(&look.dpi) || !(1. ..=12.).contains(&look.zoom) {
             return Err("dpi goes from 200 to 1200 and zoom from 1 to 12".into());

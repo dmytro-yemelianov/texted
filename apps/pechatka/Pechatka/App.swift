@@ -86,20 +86,72 @@ struct Kinds: View {
         }
     }
 }
+/// Samples to begin with, as pictures.
+struct Samples: View {
+    let model: Model
+    var body: some View {
+        Tiles(least: 116) {
+            ForEach(model.panels.design.templates) { template in
+                Tile(title: template.title, image: model.tiles["template"]?[template.id]) { model.template(template.id) }
+            }
+        }
+    }
+}
+/// The three sides of the stamp, each as it is now.
+struct Sides: View {
+    let model: Model
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(Side.allCases, id: \.self) { side in
+                let chosen = model.side == side
+                Button { model.side = side } label: {
+                    VStack(spacing: 4) {
+                        ZStack {
+                            Color.white
+                            if let image = model.sides[side] {
+                                Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fit)
+                            } else {
+                                Image(systemName: side.icon).foregroundStyle(.gray)
+                            }
+                        }
+                        .frame(width: 104, height: 72)
+                        .clipShape(.rect(cornerRadius: 7))
+                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(chosen ? Color.accentColor : .gray.opacity(0.35), lineWidth: chosen ? 2.5 : 1) }
+                        Text(side.title).font(.callout).fontWeight(chosen ? .semibold : .regular)
+                            .foregroundStyle(chosen ? .primary : .secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(side.title)
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+}
 struct Main: View {
     @Bindable var model: Model
     @State private var panel = true
+    @State private var adding = false
+    @State private var sampling = false
 
     var body: some View {
         HSplitView {
             list.frame(minWidth: 190, idealWidth: 230, maxWidth: 340)
-            Board(model: model)
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                Sides(model: model)
+                Divider()
+                Board(model: model)
+            }
+                .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if model.parts.isEmpty {
                         VStack(spacing: 14) {
                             Text("Почни зі зразка або додай першу частину").font(.headline)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170))]) { Templates(model: model) }.frame(maxWidth: 540)
+                            Samples(model: model).frame(maxWidth: 540)
                         }
                         .padding(24)
                         .background(.regularMaterial, in: .rect(cornerRadius: 12))
@@ -114,15 +166,27 @@ struct Main: View {
         .navigationTitle(model.name)
         .navigationSubtitle(model.saved ? "" : "не збережено")
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Вигляд", selection: $model.side) {
-                    ForEach(Side.allCases, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0) }
-                }
-                .pickerStyle(.segmented).labelStyle(.titleAndIcon)
-            }
             ToolbarItemGroup {
-                Menu("Додати частину", systemImage: "plus") { Kinds(model: model) }
+                Button("Зразки", systemImage: "square.grid.2x2") { sampling = true }
+                    .help("Почати зі зразка")
+                    .popover(isPresented: $sampling, arrowEdge: .bottom) {
+                        // What is there is not lost: one undo brings it back.
+                        Samples(model: model).frame(width: 400).padding(14)
+                            .onChange(of: model.design["title"] as? String) { sampling = false }
+                    }
+                Button("Додати частину", systemImage: "plus") { adding = true }
                     .help("Додати частину поверх вибраної")
+                    .popover(isPresented: $adding, arrowEdge: .bottom) {
+                        Tiles(least: 92) {
+                            ForEach(model.panels.design.kinds) { kind in
+                                Tile(title: kind.title, image: model.tiles["kind"]?[kind.id], icon: kind.icon) {
+                                    adding = false
+                                    model.add(kind)
+                                }
+                            }
+                        }
+                        .frame(width: 420).padding(14)
+                    }
                 Button("Інший відбиток", systemImage: "dice") { model.again() }
                     .help("Притиснути ще раз: кожен відбиток трохи інший")
                 Menu("Експортувати", systemImage: "square.and.arrow.up") { Exports(model: model) }
@@ -133,13 +197,17 @@ struct Main: View {
     private var list: some View {
         List(selection: $model.chosen) {
             ForEach(model.parts) { part in
-                let kind = model.kind(part.kind)
-                Label {
-                    Text(part.label.isEmpty ? kind?.title ?? "" : part.label)
-                        .lineLimit(1)
-                        .foregroundStyle(part.label.isEmpty ? .secondary : .primary)
-                } icon: { Image(systemName: kind?.icon ?? "square") }
-                    .help(kind?.title ?? "")
+                let title = part.label.isEmpty ? model.kind(part.kind)?.title ?? "" : part.label
+                VStack(spacing: 3) {
+                    if let image = model.tiles["part"]?[part.id] {
+                        Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fit).frame(height: 54)
+                            .clipShape(.rect(cornerRadius: 5))
+                    }
+                    Text(title).font(.caption).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 2)
+                .help(model.kind(part.kind)?.title ?? "")
+                .accessibilityElement().accessibilityLabel(title)
             }
             .onMove { model.move($0, $1) }
         }
